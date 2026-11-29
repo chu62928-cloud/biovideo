@@ -67,7 +67,7 @@ class LessonRun:
             storyboard_path = self.root / "storyboard.json"
             storyboard = load(storyboard_path)
             if storyboard is None:
-                storyboard = plan(self.task, facts, self.ask)
+                storyboard = plan(self.task, facts, self.ask, self.state.event)
                 if self.task.get("require_mixed") and not any(
                         scene["modality_route"] == GENERATIVE for scene in storyboard["scenes"]):
                     raise ValueError("This evaluation requires a mixed storyboard")

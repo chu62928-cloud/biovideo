@@ -70,6 +70,14 @@ def test_validate_plan_state_consistency():
     first["states"][0]["visual_state"] = "Objects already overlap"
     with pytest.raises(ValueError, match="Opening visual state"):
         validate_plan(payload, FACTS, 18)
+    del first["states"][0]["visual_state"]
+    first["captions"] = [{"text": "Opening caption", "state_id": first["states"][0]["state_id"]}]
+    corrected = validate_plan(payload, FACTS, 18)["scenes"][0]
+    assert corrected["states"][0]["visual_state"] == first["observable_contract"]["initial_state"]
+    assert (corrected["captions"][0]["start"], corrected["captions"][0]["end"]) == (0, 3)
+    first["captions"][0].update(start=0, end=4)
+    with pytest.raises(ValueError, match="Caption extends"):
+        validate_plan(payload, FACTS, 18)
 
 
 def test_manim_code_sanitizer_and_schema_error():

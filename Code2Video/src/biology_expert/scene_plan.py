@@ -73,16 +73,22 @@ def validate_states(scene, duration):
     states = scene.get("states", [])
     if not isinstance(states, list) or not 1 <= len(states) <= 4:
         raise ValueError("Invalid condition timeline")
+    opening = scene["observable_contract"]["initial_state"]
+    if "visual_state" not in states[0]:
+        states = [states[0] | {"visual_state": opening}, *states[1:]]
     seen, previous = set(), 0
     for state in states:
         name, start, end, label, pose = (state[k] for k in
             ("state_id", "start", "end", "condition_label", "visual_state"))
-        if (not isinstance(name, str) or not name.strip() or name in seen
-            or not isinstance(label, str) or not 1 <= len(label.strip()) <= 48
-            or not isinstance(pose, str) or not 1 <= len(pose.strip()) <= 220
-            or type(start) not in (int, float) or type(end) not in (int, float)
+        if not isinstance(name, str) or not name.strip() or name in seen:
+            raise ValueError("State IDs must be nonempty and unique")
+        if not isinstance(label, str) or not 1 <= len(label.strip()) <= 48:
+            raise ValueError(f"State {name} condition_label must contain 1–48 characters")
+        if not isinstance(pose, str) or not 1 <= len(pose.strip()) <= 220:
+            raise ValueError(f"State {name} visual_state must contain 1–220 characters")
+        if (type(start) not in (int, float) or type(end) not in (int, float)
             or not (start == previous < end <= duration)):
-            raise ValueError("Overlapping, out-of-range or invalid condition state")
+            raise ValueError(f"Overlapping or out-of-range condition state {name}; expected start={previous}")
         seen.add(name)
         previous = end
     if previous != duration:
@@ -129,19 +135,25 @@ def validate_plan(value, facts, total_duration, backend="auto", scene_max_durati
         cues = scene["captions"]
         if not isinstance(cues, list) or not 1 <= len(cues) <= 3:
             raise ValueError("Expected one to three timed captions")
-        for cue in cues:
-            if (not isinstance(cue["text"], str) or not cue["text"].strip()
-                or not 0 <= cue["start"] < cue["end"] <= duration):
-                raise ValueError("Invalid caption text or interval")
         states = validate_states(scene, duration)
-        if states:
-            ranges = {state["state_id"]: state for state in states}
-            for cue in cues:
-                if cue.get("state_id") is None:
-                    continue
-                state = ranges.get(cue["state_id"])
-                if state is None or not state["start"] <= cue["start"] < cue["end"] <= state["end"]:
-                    raise ValueError("Caption extends beyond its declared biological state")
+        ranges = {state["state_id"]: state for state in states}
+        timed_cues = []
+        for cue in cues:
+            if not isinstance(cue["text"], str) or not cue["text"].strip():
+                raise ValueError("Invalid caption text")
+            state_id = cue.get("state_id")
+            if state_id is not None and state_id not in ranges:
+                raise ValueError(f"Caption references unknown state {state_id!r}")
+            state = ranges.get(state_id)
+            lo, hi = (state["start"], state["end"]) if state is not None else (0, duration)
+            if "start" not in cue and "end" not in cue:
+                cue = cue | {"start": lo, "end": hi}
+            if ("start" not in cue or "end" not in cue
+                or type(cue["start"]) not in (int, float) or type(cue["end"]) not in (int, float)
+                or not lo <= cue["start"] < cue["end"] <= hi):
+                raise ValueError(f"Caption extends beyond its declared biological state {state_id!r}: "
+                                 f"expected interval inside [{lo}, {hi}]")
+            timed_cues.append(cue)
         labels = scene.get("diagram_labels", [])
         if (not isinstance(labels, list) or len(labels) > 5 or any(
             not isinstance(label, str) or not 1 <= len(label.strip()) <= 35 for label in labels
@@ -150,10 +162,10 @@ def validate_plan(value, facts, total_duration, backend="auto", scene_max_durati
         if labels and route != DIAGRAM:
             raise ValueError("Generated visuals cannot contain diagram labels")
         timeline.append({
-            **{k: scene[k] for k in ("title", "design", "captions", "modality_route",
+            **{k: scene[k] for k in ("title", "design", "modality_route",
                                     "duration", "observable_contract")},
             **({"diagram_labels": scene["diagram_labels"]} if "diagram_labels" in scene else {}),
-            "states": states, "route_reason": scene.get("route_reason", ""),
+            "states": states, "captions": timed_cues, "route_reason": scene.get("route_reason", ""),
             "entity_style_guide": styles,
             "scene_id": f"scene_{index:02}", "start": start, "end": start + duration,
         })
@@ -165,10 +177,10 @@ def validate_plan(value, facts, total_duration, backend="auto", scene_max_durati
     return {"fact_sheet_sha256": digest(facts), "entity_style_guide": styles, "scenes": timeline}
 
 
-def plan(task, facts, ask):
+def plan(task, facts, ask, event=None):
     prompt = """Build a storyboard using only frozen claims. Return JSON {entity_style_guide:[{entity,geometry,color}],scenes:[{
 title, design, duration, modality_route, route_reason, diagram_labels:[string],
-states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,start,end,state_id}],
+states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
 Use exactly the scheduled scene count and integer durations from scene_durations, in order.
 The validator permits one to three timed caption cues per scene. Prefer two concise
@@ -177,10 +189,14 @@ rather than adding cues. Use at most five plain diagram_labels, 1–35 character
 each, and an empty list for generated visuals. Use at most four chronological
 non-overlapping states with distinct IDs and condition_label of 1–48 characters.
 Each scene needs at least one state, partitioning all time from zero to full length
-with exact boundaries, no holes or overlap. Copy observable_contract.initial_state
-verbatim to the first state's visual_state. Describe only what is already visible in
-that first state, never a result from later motion. For subsequent states give the
-observable pose on entry. A state-bound caption must lie wholly inside that state.
+with exact boundaries, no holes or overlap. Write the opening pose once as
+observable_contract.initial_state and omit visual_state from the first state; the
+system copies it to that state. Limit every pose description to 220 characters.
+Describe only what is already visible at the start of each state. Write captions
+with text and state_id only, omitting start and end. The system uses the referenced
+state interval exactly. For a caption that is true throughout the shot, omit state_id.
+When a shot should show a natural macro action, put its microscopic causal mechanism
+in another diagram and allocate a continuous shot to the macro action.
 Define one shared palette with 1–12 unique task entities, shape/geometry descriptions
 and #RRGGBB colors. Each repeated entity keeps its geometry and color across routes.
 Check these counts and ranges before returning JSON.
@@ -220,6 +236,8 @@ state-specific captions to their state_id (omit it for all-scene captions).
             return storyboard | {"review": audit}
         except (KeyError, ValueError, TypeError) as error:
             feedback = str(error)
+            if event:
+                event("scene_plan", "REJECTED", {"attempt": attempt + 1, "reason": feedback})
             if attempt == 2:
                 raise
 
