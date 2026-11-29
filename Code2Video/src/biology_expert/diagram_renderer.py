@@ -23,7 +23,7 @@ BLOCKED_ATTRIBUTES = {"background_color", "get_area", "camera", "config"}
 METHODS = set("""play wait add remove move_to shift scale stretch rotate next_to align_to
 to_edge set_color set_fill set_stroke set_opacity set_z_index arrange copy
 get_center get_left get_right get_top get_bottom get_start get_end point_from_proportion
-set_points_as_corners set_points_smoothly c2p get_origin""".split())
+set_points_as_corners set_points_smoothly c2p get_origin append""".split())
 NODES = (ast.Module, ast.ImportFrom, ast.alias, ast.ClassDef, ast.FunctionDef, ast.arguments,
          ast.arg, ast.Expr, ast.Assign, ast.Name, ast.Load, ast.Store, ast.Attribute, ast.Call,
          ast.keyword, ast.Constant, ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div,

@@ -39,6 +39,7 @@ from math import sqrt
 class Demo(Scene):
     def construct(self):
         values = [sqrt(i) if i % 2 else 0 for i in range(4)]
+        values.append(4)
         for value in values:
             self.add(Dot(point=[value, 0, 0]))
 """

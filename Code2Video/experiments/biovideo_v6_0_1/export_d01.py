@@ -1,12 +1,12 @@
 """Write the small evidence pack without raw provider payloads or movie files."""
 import argparse
 import json
+import re
 import subprocess
 from pathlib import Path
 
 from PIL import Image
 
-from biology_expert.state import digest
 from biology_expert.v6_state import load, save
 
 
@@ -42,7 +42,8 @@ def export(root, package, tests, base):
     test_log = tests.read_text(encoding="utf-8")
     checks = git("diff", "--stat", base, "HEAD") + "\n" + git("diff", "--name-status", base, "HEAD")
     (package / "5_diff_and_tests.txt").write_text(checks + "\n" + test_log, encoding="utf-8")
-    tests_status = next((row for row in reversed(test_log.splitlines()) if "passed" in row), "请查阅测试输出")
+    counts = re.findall(r"(\d+) passed", test_log)
+    tests_status = f"{counts[-1]}/{counts[-1]} 通过" if counts else "请查阅测试输出"
     approved = result["release_status"] == "VIDEO_APPROVED"
     final_status = "APPROVED" if approved else "REVISE"
     media = result.get("media")
@@ -56,7 +57,9 @@ def export(root, package, tests, base):
              "| 分镜 | 复用 | 本轮返工提交 | L0 | L1 |",
              "| --- | --- | --- | --- | --- |"]
     attempt_records = {}
-    errors = []
+    errors = [json.dumps({k: row.get(k) for k in ("call_id", "provider", "purpose", "status", "http_status",
+                                                    "error_type", "provider_code")}, ensure_ascii=False)
+              for row in ledger if row.get("status") in {"error", "pending"}]
     for line in trace.splitlines():
         row = json.loads(line)
         if row.get("domain_status") in {"FAILED", "REJECTED", "ROLLED_BACK"}:
@@ -75,6 +78,8 @@ def export(root, package, tests, base):
                     record = load(path)
                     name = path.relative_to(folder).as_posix()
                     records[name] = record
+                    if path.name.startswith("visual_spec_") and not record.get("passed"):
+                        errors.append(f"{sid}/{name}: " + str(record["review"].get("actionable_fix")))
                     if path.name == "evaluation.json" and not record.get("passed"):
                         errors.append(f"{sid}/{name}: " + str(record.get("actionable_fix") or
                                                                  record.get("review_error") or "待复核"))
@@ -117,6 +122,10 @@ def export(root, package, tests, base):
         if not current.get("passed"):
             detail = str(current.get("actionable_fix") or current.get("review_error") or "未满足审核条件")
             lines.append(f"- {sid} 待修改。{detail[:210]}")
+    if not (images / "keyframe_scene_03_new.jpg").exists():
+        lines.append("- 第三段没有通过拓扑审核的首帧，因此缺少新版首帧与修复后视频宫格。")
+    if not media:
+        lines.append("- 缺少可发布评估的第三段视频，本轮不生成成片或全片总览。")
     if result.get("failure"):
         lines.append("- 阻塞阶段为 " + result["failure"]["stage"] + "，完整细节见错误清单。")
     (package / "1_SUMMARY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
