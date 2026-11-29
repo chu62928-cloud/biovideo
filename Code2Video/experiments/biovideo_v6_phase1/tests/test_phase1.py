@@ -23,6 +23,8 @@ def scene(route=GENERATIVE, claim="C1"):
             "captions": [{"text": "First", "start": 0, "end": 3},
                          {"text": "Second", "start": 3, "end": 6}],
             "design": "Geometry changes", "modality_route": route,
+            "states": [{"state_id": "s1", "start": 0, "end": 6,
+                        "condition_label": "Initial appearance", "visual_state": "before"}],
             "observable_contract": {"claim_ids": [claim], "initial_state": "before",
                                    "visible_action": "shape changes", "end_state": "after",
                                    "forbidden_errors": ["different object"]}}
@@ -31,13 +33,14 @@ def scene(route=GENERATIVE, claim="C1"):
 def test_claim_bound_multiscene_plan():
     facts = {"claims": [{"id": "C1"}, {"id": "C2"}]}
     scenes = [scene(), scene(DIAGRAM, "C2"), scene()]
-    plan = validate_plan({"scenes": scenes}, facts, 18)
+    guide = [{"entity": "shape", "geometry": "circle", "color": "#FFFFFF"}]
+    plan = validate_plan({"entity_style_guide": guide, "scenes": scenes}, facts, 18)
     assert [(s["scene_id"], s["start"], s["end"]) for s in plan["scenes"]] == [
         ("scene_01", 0, 6), ("scene_02", 6, 12), ("scene_03", 12, 18)]
     with pytest.raises(ValueError, match="Manim backend"):
-        validate_plan({"scenes": scenes}, facts, 18, "manim")
+        validate_plan({"entity_style_guide": guide, "scenes": scenes}, facts, 18, "manim")
     with pytest.raises(ValueError, match="unknown claims"):
-        validate_plan({"scenes": [scene(claim="C0"), *scenes[1:]]}, facts, 18)
+        validate_plan({"entity_style_guide": guide, "scenes": [scene(claim="C0"), *scenes[1:]]}, facts, 18)
 
 
 def test_working_candidate_can_advance_before_release(tmp_path):
@@ -149,7 +152,7 @@ def test_routes_and_manim_gate():
 
 
 def test_overlay_geometry_and_label_lifetime():
-    placed = measure_layout(scene())
+    placed = measure_layout(scene() | {"states": []})
     assert not placed["unplaced"]
     assert placed["overlap_count"] == placed["out_of_bounds_count"] == 0
     first, second = placed["elements"][1:]

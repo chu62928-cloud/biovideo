@@ -8,7 +8,7 @@ import pytest
 from biology_expert.diagram_renderer import diagram_prompt, validate_manim
 from biology_expert.scene_critic import critic
 from biology_expert.v6_models import CallLedger, add_limit_arguments, limit_overrides
-from biology_expert.visual_spec import DISALLOWED_INITIAL, VisualSpecCompiler
+from biology_expert.visual_spec import VisualSpecCompiler
 from biology_expert.wan_visual_engine import WanVisualEngine
 
 VESSEL = {"scene_id": "scene_03", "modality_route": "GENERATIVE_VISUAL",
@@ -25,10 +25,9 @@ def test_wan_parameters_physically_separate(tmp_path):
     key.write_bytes(b"fixture")
     image = engine.image_request(VESSEL, SPEC)
     positive = image["input"]["messages"][0]["content"][0]["text"]
-    assert 60 <= len(positive.split()) <= 90
-    assert not DISALLOWED_INITIAL.search(positive)
+    assert SPEC["entity_morphology"] in positive
     assert "jagged cyan" not in positive
-    assert "broken vessel" in image["parameters"]["negative_prompt"]
+    assert "text, labels" in image["parameters"]["negative_prompt"]
     assert "jagged cyan" in image["parameters"]["negative_prompt"]
     image_generic = engine.image_request({}, SPEC)
     assert image_generic["input"]["messages"][0]["content"][0]["text"].count(
@@ -36,7 +35,7 @@ def test_wan_parameters_physically_separate(tmp_path):
     video = engine.video_request(VESSEL, SPEC, key)
     assert "negative_prompt" not in video["input"] and "negative_prompt" not in video["parameters"]
     assert "jagged cyan" not in video["input"]["prompt"]
-    assert "final second" in video["input"]["prompt"] and "detached" not in video["input"]["prompt"]
+    assert SPEC["single_motion_action"] in video["input"]["prompt"] and "detached" not in video["input"]["prompt"]
 
 
 def test_duplicate_preflight_stops_before_second_review(tmp_path):

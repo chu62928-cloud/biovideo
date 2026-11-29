@@ -115,7 +115,7 @@ def test_keyframe_topology_must_be_boolean_true(tmp_path, flag):
         "initial_state": "Red blood cell inside capillary lumen", "forbidden_errors": []}}
     def vision(stage, prompt, *_):
         assert stage == "keyframe_review"
-        assert "translucent longitudinal cutaway cross-section" in prompt
+        assert "For a stated containment or connection" in prompt
         return {"morphology_pass": True, "no_embedded_text_pass": True, "spatial_topology_pass": flag}
     models = SimpleNamespace(vision=vision)
     assert not review_keyframe(models, scene, {"entity_morphology": "red cell"}, image)["passed"]

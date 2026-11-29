@@ -30,7 +30,8 @@ def repair_route(category, scene):
 
 
 def _repaired_check(category, before):
-    return {"LAYOUT": "visual_clarity_pass" if before["checks"].get("visual_clarity_pass") is False else
+    return {"LAYOUT": "in_canvas_layout" if before["checks"].get("in_canvas_layout") is False else
+                      "visual_clarity_pass" if before["checks"].get("visual_clarity_pass") is False else
                       "layout" if before["checks"].get("layout") is False else "visual_layout",
             "CODE": "decode_and_duration", "MORPHOLOGY": "morphology_pass",
             "MOTION": "motion" if before["checks"].get("motion") is False else
@@ -243,7 +244,7 @@ class LessonRun:
             try:
                 reply = raw["choices"][0]["message"]["content"]
                 code = decode_diagram_response(reply)["code"]
-                validate_manim(unwrap_code_fence(code), scene.get("diagram_labels", ()))
+                validate_manim(unwrap_code_fence(code), scene.get("diagram_labels", ()), facts)
             except (KeyError, IndexError, ValueError, TypeError, SyntaxError):
                 continue
             folder.mkdir(exist_ok=True)
@@ -265,7 +266,7 @@ class LessonRun:
             if not source.exists():
                 continue
             try:
-                validate_manim(source.read_text(encoding="utf-8"), scene.get("diagram_labels", ()))
+                validate_manim(source.read_text(encoding="utf-8"), scene.get("diagram_labels", ()), facts)
             except (SyntaxError, ValueError):
                 continue
             folder = scene_dir / "code_revalidation"
@@ -318,13 +319,14 @@ class LessonRun:
                     if route == "revalidate_code":
                         code = inputs["previous_code"]
                     elif route is None and (folder / "lesson.py").exists():
-                        code = (folder / "lesson.py").read_text(encoding="utf-8")
+                        source = folder / "model_lesson.py"
+                        code = (source if source.is_file() else folder / "lesson.py").read_text(encoding="utf-8")
                         self.state.event("diagram_code", "REUSED_INTERRUPTED_CODE",
                                          {"source_sha256": digest(code)}, sid)
                     else:
                         code = self.ask("diagram_repair" if before else "diagram_code",
                                         diagram_prompt(scene.get("diagram_labels", ())), inputs)["code"]
-                    raw = render_diagram(code, folder, labels=scene.get("diagram_labels", ()))
+                    raw = render_diagram(code, folder, labels=scene.get("diagram_labels", ()), facts=facts, scene=scene)
                     mode = "MANIM"
                 if raw is None:
                     raise ValueError("No audited visual plate available")
@@ -340,7 +342,7 @@ class LessonRun:
                 })
         current = scene
         if mode == "DEGRADED_STATIC":
-            caption = ("静态示意：未展示折叠和恢复过程" if self.task.get("language", "").startswith("zh")
+            caption = ("静态示意：未展示运动过程" if self.task.get("language", "").startswith("zh")
                        else "Static illustration only. Movement is not shown.")
             current = scene | {"captions": [{"text": caption, "start": 0, "end": scene["duration"]}]}
         if route == "overlay" and mode != "DEGRADED_STATIC" and not scene.get("states"):
@@ -355,7 +357,9 @@ class LessonRun:
             return self.save_candidate(scene, folder, {"passed": False, "checks": {"layout": False},
                 "defect_category": "LAYOUT", "actionable_fix": "Timed text cannot fit its safe zone",
                 "raw": self.relative(raw), "render_mode": mode})
-        l0 = l0_check(movie, raw, scene["duration"], geometry)
+        canvas = load(raw.parent / "render_canvas_l0.json", {"pass": False, "issues": [
+            {"type": "missing_in_canvas_audit"}]}) if mode == "MANIM" else None
+        l0 = l0_check(movie, raw, scene["duration"], geometry, canvas)
         save(folder / "l0.json", l0)
         sheet = sample_sheet(movie, scene, folder / "contact_sheet.jpg")
         record = {"passed": False, "video": self.relative(movie), "video_sha256": digest(movie),
@@ -365,8 +369,11 @@ class LessonRun:
             return self.save_candidate(scene, folder, record | {"passed": False,
                 "actionable_fix": "Only a static illustration is available; mechanism unverified."})
         if not l0["passed"]:
-            return self.save_candidate(scene, folder, record | {"actionable_fix": l0["error"] or
-                                        json.dumps(l0["checks"])})
+            details = l0["error"] or json.dumps(l0["checks"])
+            if l0["checks"].get("in_canvas_layout") is False:
+                details = "Correct these in-canvas geometry findings (keep approved biological meaning): " + json.dumps(
+                    l0["in_canvas"]["issues"][:10], ensure_ascii=False)
+            return self.save_candidate(scene, folder, record | {"actionable_fix": details})
         try:
             supplement = load(folder / "supplemental_evidence.json") if route == "research" else None
             review = critic(self.models, current, facts, sheet, movie, supplement=supplement)

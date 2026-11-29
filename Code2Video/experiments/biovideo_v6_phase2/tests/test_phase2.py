@@ -11,6 +11,7 @@ from biology_expert.v6_models import decode_diagram_response
 from biology_expert.v6_state import load
 from biology_expert.visual_spec import PREFLIGHT_TEMPLATES, VisualSpecCompiler
 
+STYLE = [{"entity": "shape", "geometry": "circle", "color": "#FFFFFF"}]
 FACTS = {"claims": [{"id": "C1", "statement": "An entity moves during the process."}]}
 SCENE = {"scene_id": "scene_01", "duration": 6, "title": "State transition",
          "design": "Show the direction of transfer.",
@@ -19,8 +20,8 @@ SCENE = {"scene_id": "scene_01", "duration": 6, "title": "State transition",
              "visible_action": "The entity moves from left to right", "end_state": "Entity is on the right",
              "forbidden_errors": ["Incorrect direction"]},
          "states": [
-             {"state_id": "a", "start": 0, "end": 3, "condition_label": "Condition A"},
-             {"state_id": "b", "start": 3, "end": 6, "condition_label": "Condition B"},
+             {"state_id": "a", "start": 0, "end": 3, "condition_label": "Condition A", "visual_state": "Initial entity position"},
+             {"state_id": "b", "start": 3, "end": 6, "condition_label": "Condition B", "visual_state": "Entity is on the right"},
          ],
          "captions": [{"text": "Before change", "start": 0, "end": 3, "state_id": "a"},
                       {"text": "After change", "start": 3, "end": 6, "state_id": "b"}]}
@@ -64,7 +65,7 @@ def test_state_interval_switch_is_exclusive_and_no_overlap():
     assert active(6) == []
     invalid = SCENE | {"captions": [{"text": "stale", "start": 0, "end": 4, "state_id": "a"}]}
     with pytest.raises(ValueError, match="beyond"):
-        validate_plan({"scenes": [invalid, SCENE, SCENE]}, FACTS, 18, scene_max_duration=6)
+        validate_plan({"entity_style_guide": STYLE, "scenes": [invalid, SCENE, SCENE]}, FACTS, 18, scene_max_duration=6)
 
 
 def source(id, url, title, text, tier):
@@ -129,12 +130,14 @@ def test_relevance_blocks_irrelevant_abstract_and_agent_switches_back(tmp_path):
     assert any(row[:2] == ("research_replan", "SELECTED") for row in entries)
 
 def test_planner_contract_names_validation_limits():
-    def ask(_, prompt, context):
+    def ask(purpose, prompt, context):
+        if purpose == "scene_plan_review":
+            return {"decision": "PASS"}
         assert "never produce more than three" in prompt
         assert "at most five plain diagram_labels" in prompt
         assert "condition_label of 1–48 characters" in prompt
         assert context["scene_durations"] == [6, 6, 6, 6]
-        return {"scenes": [SCENE] * 4}
+        return {"entity_style_guide": STYLE, "scenes": [SCENE] * 4}
     result = plan({"duration": 24, "scene_max_duration": 6, "backend": "auto"}, FACTS, ask)
     assert len(result["scenes"]) == 4
 

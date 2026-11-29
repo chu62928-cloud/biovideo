@@ -35,11 +35,16 @@ def media_metrics(video):
             "sampled_frames": len(frames)}
 
 
-def l0_check(video, base, expected_duration, layout):
+def l0_check(video, base, expected_duration, layout, canvas_audit=None):
     metrics, error = {}, None
     checks = {"decode_and_duration": False, "motion": False, "continuity": False}
     counts = layout_report(layout["elements"])
     checks["layout"] = not (layout.get("unplaced") or any(counts.values()))
+    if canvas_audit is not None:
+        checks["in_canvas_layout"] = (
+            canvas_audit.get("pass") is True and bool(canvas_audit.get("sampling_times"))
+            and not canvas_audit.get("issues")
+        )
     try:
         info = probe(video)
         checks["decode_and_duration"] = (abs(info["duration"] - expected_duration) <= .12
@@ -48,10 +53,10 @@ def l0_check(video, base, expected_duration, layout):
         checks.update(motion=metrics["motion_score"] >= .00065, continuity=not metrics["jump_times"])
     except Exception as exception:
         error = str(exception)[:1300]
-    category = (None if all(checks.values()) else "LAYOUT" if not checks["layout"] else
+    category = (None if all(checks.values()) else "LAYOUT" if not checks["layout"] or checks.get("in_canvas_layout") is False else
                 "CODE" if not checks["decode_and_duration"] else "MOTION")
     return {"passed": category is None, "checks": checks, "category": category,
-            "metrics": metrics, "error": error, **counts}
+            "metrics": metrics, "error": error, "in_canvas": canvas_audit, **counts}
 
 
 def contact_sheet(items, target, columns=2):
@@ -82,13 +87,15 @@ def sample_sheet(video, scene, target, window=None):
 def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=None):
     diagram = scene.get("modality_route") == DIAGRAM
     clarity_rules = (
-        "Central Manim diagram labels and a small legend are allowed and required. Check that neither "
-        "entity nor legend is obscured, no numeric measurements or rates are invented, same-class "
-        "particles are exactly the same color on both sides, both comparison entities are visible "
-        "in the opening tile around 0.15s, and any anucleate comparator avoids a misleading "
-        "nucleus-like inner circle. Set visual_clarity_pass false if any applicable criterion fails. "
-        "For oxygen conventions O2 and O₂ are chemical labels, not quantitative measurements. "
-        "Return visual_clarity_pass (bool)."
+        "Central Manim entity labels and a small legend are allowed and required where appropriate. "
+        "Check clear spatial reference: each label sits beside, inside or is linked by a short leader "
+        "to its exact target. Fail readability or visual_clarity_pass if lettering is obscured, "
+        "arrows or other graphics cross it, color/shape identity changes erroneously, anatomy is "
+        "ambiguous, or any numeric axis or rate is invented. The main entities must appear in the "
+        "opening tile around 0.15s. For every sampled timestamp, compare the observable state, "
+        "in-canvas state labels and outer condition/subtitle tracks to the state time anchors. "
+        "A stale or early label fails visual_clarity_pass and state/mechanism mismatch fails "
+        "mechanism_pass. Name the timestamp and exact timeline correction. Return visual_clarity_pass (bool)."
         if diagram else "The central Wan visual must have no embedded text. Return no_embedded_text_pass (bool)."
     )
     prompt = """Inspect four chronological timestamps from this actual composed scene.
@@ -96,11 +103,10 @@ The controlled title and bottom subtitle tracks and the grid timestamp strips ar
 allowed. Require the observable
 action, with visually distinct initial and end states. Do not credit captions,
 camera zoom, arrows or generic particles alone as a biological mechanism.
-When the contract calls for membrane diffusion, verify particle positions change
-from one side of the actual drawn membrane to the other; verify the qualitative
-site comparison and do not infer a measured rate. For vessel transit, confirm
-the same cell remains inside the continuous lumen and judge the restored shape
-on the last tile. No spherical endpoint, detached vessel or cell outside the wall.
+When the contract specifies translocation, verify that the visible subject or
+particles actually cross the declared boundary or traverse the declared route.
+Keep the ongoing containment or attachment relationship and terminal shape accountable
+at the measured time points. Use the style guide to check persistent entity identity.
 Return JSON {morphology_pass:bool,mechanism_pass:bool,
 verdict:PASS|REVISE|UNCERTAIN,defect_category:LAYOUT|CODE|MORPHOLOGY|MOTION|EVIDENCE|null,
 actionable_fix:string,time_range:[relative start,relative end]}.

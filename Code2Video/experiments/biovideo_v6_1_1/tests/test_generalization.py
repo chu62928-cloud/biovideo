@@ -1,0 +1,118 @@
+import re
+from pathlib import Path
+
+import pytest
+
+from biology_expert.canvas_geometry import inspect_frame, luminance
+from biology_expert.diagram_renderer import diagram_prompt, sanitize_python_code, validate_manim
+from biology_expert.scene_plan import DIAGRAM, GENERATIVE, plan, scene_context, validate_plan
+from biology_expert.v6_models import decode_diagram_response
+
+STYLE = [{"entity": "Primary structure", "geometry": "rounded shape", "color": "#E2E8F0"}]
+FACTS = {"claims": [{"id": "C", "statement": "Membranes enclose particles in the model."}]}
+
+
+def scene(route=DIAGRAM, title="Process"):
+    return {"title": title, "design": "An observable change", "duration": 6, "modality_route": route,
+            "route_reason": "Required spatial appearance",
+            "states": [
+                {"state_id": "a", "start": 0, "end": 3, "condition_label": "Before", "visual_state": "A separate object"},
+                {"state_id": "b", "start": 3, "end": 6, "condition_label": "After", "visual_state": "Objects overlap"}],
+            "captions": [{"text": "Change", "start": 0, "end": 3, "state_id": "a"}],
+            "observable_contract": {"initial_state": "A separate object", "visible_action": "An object approaches",
+                                    "end_state": "Objects overlap", "claim_ids": ["C"], "forbidden_errors": ["No motion"]}}
+
+
+def test_no_topic_hardcoding_in_prompts():
+    root = Path(__file__).resolve().parents[3]
+    files = [*root.joinpath("src/biology_expert").rglob("*.py"),
+             *root.joinpath("src/biology_expert").rglob("*.md"),
+             root / "generate_biology_video.py"]
+    banned = re.compile(r"\b(?:erythrocyte|red blood cell|red cell|plasmolysis|plant cells?|"
+                        r"biconcave|capillary|turgor|oxygen|o2|o₂|spectrin)\b", re.I)
+    hits = [(str(path.relative_to(root)), match.group()) for path in files
+            if (match := banned.search(path.read_text(encoding="utf-8")))]
+    assert not hits
+
+
+@pytest.mark.parametrize("topic,route", [
+    ("Enzyme-substrate binding mechanisms with a symbolic comparison", DIAGRAM),
+    ("Guard-cell aperture movement in a realistic three-dimensional surface", GENERATIVE),
+    ("Physical engulfment by an immune cell in three dimensions", GENERATIVE),
+    ("Directional transmission of particles at a neuronal synapse", DIAGRAM),
+])
+def test_general_modality_routing_across_unseen_topics(topic, route):
+    def ask(label, prompt, context):
+        if label == "scene_plan_review":
+            assert context["storyboard"]["entity_style_guide"] == STYLE
+            assert "premature result" in prompt
+            return {"decision": "PASS", "issues": []}
+        assert "natural macro organism, organ or tissue posture" in prompt
+        assert "abstract micro mechanisms, gradients" in prompt
+        assert "one dominant movement" in prompt
+        assert context["task"]["request"] == topic
+        return {"entity_style_guide": STYLE, "scenes": [scene(route, topic), scene(), scene()]}
+    result = plan({"request": topic, "duration": 18, "backend": "auto"}, FACTS, ask)
+    main = result["scenes"][0]
+    assert main["modality_route"] == route
+    assert scene_context(main, FACTS)["entity_style_guide"] == STYLE
+    assert scene_context(main, FACTS)["state_time_anchors"][1]["start"] == 3
+
+
+def test_validate_plan_state_consistency():
+    first = scene()
+    payload = {"entity_style_guide": STYLE, "scenes": [first, scene(), scene()]}
+    assert validate_plan(payload, FACTS, 18)["scenes"][0]["states"][0]["start"] == 0
+    first["states"][1]["start"] = 4
+    with pytest.raises(ValueError, match="condition state"):
+        validate_plan(payload, FACTS, 18)
+    first["states"][1]["start"] = 3
+    first["states"][0]["visual_state"] = "Objects already overlap"
+    with pytest.raises(ValueError, match="Opening visual state"):
+        validate_plan(payload, FACTS, 18)
+
+
+def test_manim_code_sanitizer_and_schema_error():
+    body = "from manim import *\nclass Example(Scene):\n    def construct(self):\n        self.wait(1)\n"
+    fences = chr(96)*3
+    assert sanitize_python_code("Here is the animation.\n" + fences + "python\n" + body +
+                                fences + "\nThis is the file.") == body
+    assert sanitize_python_code("Here is the animation.\n" + body + "This is the file.") == body
+    with pytest.raises(ValueError, match="missing required string field 'code'"):
+        decode_diagram_response('{"notes":"No code"}')
+
+
+def test_manim_sandbox_numpy_and_fact_grounded_labels():
+    body = """from manim import *
+import math
+import numpy as np
+def position(radius):
+    return np.array([radius*math.cos(0), 0, 0])
+class Example(Scene):
+    def construct(self):
+        self.add(Dot(point=position(1)))
+        self.add(Text("MEMBRANE"))
+        self.wait(1)
+"""
+    assert validate_manim(body, facts=FACTS) == "Example"
+    assert "three numeric coordinates" in diagram_prompt()
+    with pytest.raises(ValueError, match="Unsupported Manim label"):
+        validate_manim(body.replace("MEMBRANE", "Pressure 10 kPa"), ["Pressure 10 kPa"], FACTS)
+    with pytest.raises(ValueError, match="Pure helper"):
+        validate_manim(body.replace("np.array", "np.load"), facts=FACTS)
+    with pytest.raises(ValueError, match="numerical axis"):
+        validate_manim(body.replace("Dot(point=position(1))", "Axes(axis_config={\"include_numbers\": True})"), facts=FACTS)
+
+
+def test_in_canvas_l0_overlap_bounds_and_contrast():
+    objects = [{"name": "Dim", "kind": "text", "box": [-1,-.5,1,.5], "colors": [[.2,.2,.2]]},
+               {"name": "Bright", "kind": "text", "box": [.4,-.3,1.5,.4], "colors": [[1,1,1]]},
+               {"name": "Clipped", "kind": "shape", "box": [-9,-1,-6,1]},
+               {"name": "Arrow", "kind": "arrow", "box": [-2,-.1,2,.1],
+                "start": [-2,0], "end": [2,0]}]
+    issues = inspect_frame(objects, [-6,-3.5,6,3.5], 3.2)
+    assert {item["type"] for item in issues} == {
+        "text_overlap", "out_of_bounds", "low_luminance", "arrow_through_text"}
+    assert all(item["time_s"] == 3.2 for item in issues)
+    assert luminance([1,1,1]) == pytest.approx(1.)
+    assert inspect_frame([objects[1]], [-6,-3.5,6,3.5], 0) == []

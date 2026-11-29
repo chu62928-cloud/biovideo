@@ -140,7 +140,7 @@ def decode_diagram_response(raw):
         if tail not in {"}", "'}", "</s>", chr(96) * 3}:
             raise ValueError("Unrecognized trailing diagram response content")
     if not isinstance(value, dict) or not isinstance(value.get("code"), str) or not value["code"].strip():
-        raise ValueError("Diagram response has no code string")
+        raise ValueError("Response JSON missing required string field 'code'; return a complete JSON object containing valid Manim Python code.")
     return value
 
 

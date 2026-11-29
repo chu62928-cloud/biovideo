@@ -1,10 +1,12 @@
 """Restricted Manim diagrams with a low-resolution probe in the existing sandbox."""
 import ast
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 from .code2video_adapter import probe
@@ -21,7 +23,7 @@ BUILTINS = {"range", "abs", "min", "max", "round", "len", "enumerate", "zip", "s
 NUMPY = {"array", "linspace", "sin", "cos", "sqrt", "clip", "pi", "arctan2"}
 CONTAINER_METHODS = {"append", "extend", "pop", "insert", "clear", "copy", "keys",
                      "values", "items", "get", "format", "join", "strip", "lower", "upper"}
-FUNCTIONS = SHAPES | ANIMATIONS | MATH | BUILTINS | (NUMPY - {"pi"}) | {"linear", "smooth", "Text"}
+FUNCTIONS = SHAPES | ANIMATIONS | MATH | BUILTINS | (NUMPY - {"pi"}) | {"linear", "smooth", "Text", "MarkupText"}
 BLOCKED_SYNTAX = {"While", "Lambda", "Try", "With", "AsyncFor", "Await"}
 BLOCKED_CALLS = {"open", "eval", "exec", "compile", "__import__", "getattr", "setattr",
                  "globals", "locals", "input", "breakpoint", "os", "subprocess"}
@@ -35,27 +37,95 @@ NODES = (ast.Module, ast.ImportFrom, ast.Import, ast.alias, ast.ClassDef, ast.Fu
          ast.keyword, ast.Constant, ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div,
          ast.USub, ast.UAdd, ast.Mod, ast.Pow, ast.FloorDiv, ast.AugAssign, ast.If, ast.IfExp,
          ast.Compare, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.BoolOp,
-         ast.And, ast.Or, ast.Not, ast.ListComp, ast.comprehension, ast.Pass, ast.Dict, ast.Set, ast.Tuple, ast.List, ast.For, ast.Starred, ast.Subscript, ast.Slice)
+         ast.And, ast.Or, ast.Not, ast.ListComp, ast.comprehension, ast.Pass, ast.Return, ast.Dict, ast.Set, ast.Tuple, ast.List, ast.For, ast.Starred, ast.Subscript, ast.Slice)
 CONSTANTS = set("""ORIGIN UP DOWN LEFT RIGHT UL UR DL DR PI TAU DEGREES BLUE BLUE_A BLUE_B
 BLUE_C BLUE_D BLUE_E RED RED_A RED_B RED_C RED_D RED_E WHITE BLACK GRAY GREY YELLOW
 YELLOW_A GOLD GREEN TEAL PURPLE PINK ORANGE MAROON LIGHT_GRAY DARK_GRAY""".split())
 
 
-def validate_manim(code, labels=()):
+def _label_tokens(text):
+    def stem(word):
+        if len(word) > 4 and word.endswith("ies"):
+            return word[:-3] + "y"
+        if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+            return word[:-1]
+        return word
+    return tuple(stem(w) for w in re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold()))
+
+
+def fact_label_vocabulary(facts):
+    phrases = [claim.get("statement", "") for claim in (facts or {}).get("claims", [])]
+    phrases.extend((facts or {}).get("learning_objectives", []))
+    return [text for text in phrases if isinstance(text, str) and text.strip()]
+
+
+def _label_allowed(label, labels, facts):
+    if not isinstance(label, str) or len(label.strip()) > 60 or any(c in label for c in "<>\n\r"):
+        return False
+    tokens = _label_tokens(label)
+    if not 1 <= len(tokens) <= 6:
+        return False
+    normalize = lambda text: unicodedata.normalize("NFKC", text).casefold()
+    corpus = fact_label_vocabulary(facts)
+    if any(c.isdigit() for c in normalize(label)) or any(c in label for c in "%°="):
+        term = re.escape(normalize(label.strip()))
+        return any(c.isalpha() for c in label) and any(
+            re.search(r"(?<![\w.])" + term + r"(?![\w.])", normalize(text)) for text in corpus)
+    if tokens in {_label_tokens(text) for text in labels}:
+        return True
+    return any(any(candidate[i:i+len(tokens)] == tokens for i in range(len(candidate)))
+               for candidate in map(_label_tokens, corpus))
+
+
+def _pure_helpers(helpers):
+    pure_calls = (MATH | BUILTINS | NUMPY) - {"set", "dict"}
+    for function in helpers:
+        if function.decorator_list or function.returns or any(
+            arg.annotation for arg in function.args.args + function.args.posonlyargs
+        ) or function.args.defaults or function.args.kw_defaults or function.args.vararg or function.args.kwarg:
+            raise ValueError("Pure helper needs plain parameters and no decorators or defaults")
+        nodes = list(ast.walk(function))
+        if len(nodes) > 100 or not any(isinstance(x, ast.Return) for x in nodes):
+            raise ValueError("Pure helper must be short and return a computed value")
+        locals_ = {x.id for x in nodes if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)}
+        locals_.update(arg.arg for arg in function.args.args + function.args.posonlyargs)
+        for node in nodes:
+            if isinstance(node, ast.Name) and node.id not in locals_ | pure_calls | {"math", "np"}:
+                raise ValueError("Pure helper references external state: " + node.id)
+            if isinstance(node, ast.Attribute) and not (
+                isinstance(node.value, ast.Name) and node.value.id in {"math", "np"}
+                and node.attr in (MATH if node.value.id == "math" else NUMPY)
+                and isinstance(node.ctx, ast.Load)
+            ):
+                raise ValueError("Pure helper cannot modify or inspect external objects")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id not in pure_calls:
+                raise ValueError("Pure helper cannot call " + node.func.id)
+            if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
+                raise ValueError("Pure helper cannot mutate argument containers")
+
+
+def validate_manim(code, labels=(), facts=None):
     tree = ast.parse(code)
     imports = [node for node in tree.body if isinstance(node, (ast.ImportFrom, ast.Import))]
     classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
-    if (len(classes) != 1 or len(tree.body) != len(imports) + 1
+    helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
+    _pure_helpers(helpers)
+    helper_names = {node.name for node in helpers}
+    if len(helper_names) != len(helpers) or helper_names & (FUNCTIONS | BLOCKED_CALLS | {"np", "math", "Scene"}):
+        raise ValueError("Invalid or conflicting pure helper name")
+    if (len(classes) != 1 or len(tree.body) != len(imports) + len(helpers) + 1
         or sum(getattr(node, "module", None) == "manim" for node in imports) != 1
-        or len(imports) not in (1, 2, 3) or tree.body[-1] is not classes[0]):
+        or not 1 <= len(imports) <= 6 or tree.body[-1] is not classes[0]):
         raise ValueError("Expected Manim imports followed by one Scene class")
     for imported in imports:
         if isinstance(imported, ast.Import):
-            if len(imported.names) != 1 or imported.names[0].name != "numpy" or imported.names[0].asname != "np":
+            if len(imported.names) != 1 or (imported.names[0].name, imported.names[0].asname) not in {
+                ("numpy", "np"), ("math", None)
+            }:
                 raise ValueError("Only allowed Manim, math and numpy symbols can be imported")
             continue
         symbols = NUMPY if imported.module == "numpy" else MATH if imported.module == "math" else (
-            SHAPES | ANIMATIONS | CONSTANTS | {"Scene", "*", "linear", "smooth", "Text"}
+            SHAPES | ANIMATIONS | CONSTANTS | {"Scene", "*", "linear", "smooth", "Text", "MarkupText"}
             if imported.module == "manim" else set()
         )
         if imported.level or any(token.asname or token.name not in symbols for token in imported.names):
@@ -76,39 +146,67 @@ def validate_manim(code, labels=()):
         if isinstance(node, ast.Name) and (node.id.startswith("_") or node.id in BLOCKED_CALLS):
             raise ValueError("Unsupported Manim name: " + node.id)
         if isinstance(node, ast.Attribute):
-            allowed = (NUMPY if isinstance(node.value, ast.Name) and node.value.id == "np" else METHODS | {"animate"})
+            namespace = node.value.id if isinstance(node.value, ast.Name) else None
+            allowed = {"np": NUMPY, "math": MATH}.get(namespace, METHODS | {"animate"})
             if node.attr in BLOCKED_ATTRIBUTES or node.attr not in allowed or isinstance(node.ctx, ast.Store):
                 raise ValueError("Unsupported Manim API: " + node.attr)
         if isinstance(node, ast.comprehension) and node.is_async:
             raise ValueError("Unsupported Manim syntax: async comprehension")
         if isinstance(node, (ast.ImportFrom, ast.Import)) and node not in imports:
             raise ValueError("Only top-level imports are allowed")
-        if isinstance(node, ast.FunctionDef) and node is not entry:
+        if isinstance(node, ast.FunctionDef) and node is not entry and node not in helpers:
             raise ValueError("Nested functions are not supported")
         if isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Name) and node.func.id == "Text":
-                if (not node.args or not isinstance(node.args[0], ast.Constant)
-                    or node.args[0].value not in labels):
-                    actual = repr(node.args[0].value) if node.args and isinstance(node.args[0], ast.Constant) else "<nonliteral>"
-                    raise ValueError("Unsupported Manim label " + actual +
-                                     "; exact allowed labels: " + repr(list(labels)))
-            if isinstance(node.func, ast.Name) and node.func.id not in FUNCTIONS:
+            if isinstance(node.func, ast.Name) and node.func.id in {"Text", "MarkupText"}:
+                value = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
+                if not _label_allowed(value, labels, facts):
+                    raise ValueError(f"Unsupported Manim label {value!r}; use a declared or fact-grounded short label: {list(labels)!r}")
+            if isinstance(node.func, ast.Name) and node.func.id not in FUNCTIONS | helper_names:
                 raise ValueError("Unsupported Manim call: " + node.func.id)
             if not isinstance(node.func, (ast.Name, ast.Attribute)):
                 raise ValueError("Unsupported computed call")
             if any(arg.arg is None for arg in node.keywords):
                 raise ValueError("Unsupported keyword expansion")
+        numeric = {"include_numbers", "numbers_to_include"}
+        if isinstance(node, ast.keyword) and node.arg in numeric:
+            if not isinstance(node.value, ast.Constant) or node.value.value is not False:
+                raise ValueError("Unsupported numerical axis labels")
+        if isinstance(node, ast.Dict):
+            for k, v in zip(node.keys, node.values):
+                if isinstance(k, ast.Constant) and k.value in numeric:
+                    if not isinstance(v, ast.Constant) or v.value is not False:
+                        raise ValueError("Unsupported numerical axis labels")
     return scene.name
 
 
-def unwrap_code_fence(code):
-    """Remove transport-only fence lines; preserve the Python body verbatim."""
+def sanitize_python_code(code):
+    """Extract one Python body from a possible explanatory transport envelope."""
+    fence = chr(96) * 3
     lines = code.strip().splitlines()
-    if lines and lines[0].strip().casefold() in {"```python", "```py", "```"}:
-        lines.pop(0)
-    if lines and lines[-1].strip() == "```":
-        lines.pop()
-    return "\n".join(lines) + "\n"
+    opening = next((i for i, line in enumerate(lines)
+                    if line.strip().casefold() in {fence, fence+"py", fence+"python"}), None)
+    if opening is not None and opening < len(lines)-1:
+        closing = next((i for i in range(opening+1, len(lines)) if lines[i].strip() == fence), len(lines))
+        if any(line.strip().startswith(fence) for line in lines[closing+1:]):
+            raise ValueError("Multiple code blocks are ambiguous")
+        lines = lines[opening+1:closing]
+    else:
+        first = next((i for i, line in enumerate(lines) if re.match(r"^(from |import |class |def )", line)), 0)
+        if first and any(line.strip().startswith(("@", "#!")) for line in lines[:first]):
+            raise ValueError("Executable leading content cannot be discarded")
+        lines = lines[first:]
+        if lines and lines[-1].strip() == fence:
+            lines.pop()
+        while (lines and re.match(r"^[A-Za-z][A-Za-z -]{4,}[.!:]$", lines[-1])
+               and not re.match(r"^(return|import|from|raise|assert|yield)\b", lines[-1])):
+            lines.pop()
+    result = "\n".join(lines).strip("\n")
+    if not result:
+        raise ValueError("No Python code body found")
+    return result + "\n"
+
+
+unwrap_code_fence = sanitize_python_code
 
 
 def render_error(stderr):
@@ -118,7 +216,7 @@ def render_error(stderr):
     return diagnoses[-1] if diagnoses else clear[-1100:]
 
 
-def render_diagram(code, folder, labels=()):
+def render_diagram(code, folder, labels=(), facts=None, scene=None):
     folder.mkdir(parents=True, exist_ok=True)
     script = folder / "lesson.py"
     original = code
@@ -126,21 +224,41 @@ def render_diagram(code, folder, labels=()):
     if original.strip() != code.strip():
         (folder / "lesson_transport.txt").write_text(original, encoding="utf-8")
     script.write_text(code, encoding="utf-8")
-    name = validate_manim(code, labels)
+    name = validate_manim(code, labels, facts)
     sandbox = Path(os.environ.get("BIOVIDEO_SANDBOX", "/autodl-tmp/code2biovideo/sandbox_exec.py"))
     if not sandbox.is_file():
         raise RuntimeError("The existing Manim sandbox launcher is required")
+    sandbox_script = script
+    if scene is not None:
+        for filename in ("canvas_geometry.py", "canvas_probe.py"):
+            shutil.copyfile(Path(__file__).with_name(filename), folder / filename)
+        # Trusted executor, not part of any untrusted model response.
+        sandbox_script = folder / "audited_lesson.py"
+        sandbox_script.write_text(
+            "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parent))\n"
+            f"from lesson import {name} as OriginalScene\nfrom canvas_probe import CanvasAuditMixin\n"
+            f"class {name}(CanvasAuditMixin, OriginalScene):\n    pass\n", encoding="utf-8")
+        standard = "from manim import *\nimport math\nimport numpy as np\n"
+        runtime_source = standard + code
+        script.write_text(runtime_source, encoding="utf-8")
+        (folder / "model_lesson.py").write_text(code, encoding="utf-8")
     for phase, quality, fps, dimensions in (
         ("probe", "-ql", 15, "426,240"), ("render", "-qm", 30, "1280,720")
     ):
+        if scene is not None:
+            (folder / "canvas_audit_settings.json").write_text(json.dumps({
+                "phase": phase, "duration": scene["duration"], "states": scene.get("states", []),
+            }), encoding="utf-8")
         output = subprocess.run(
             [sys.executable, str(sandbox), str(folder), "manim", quality, "--fps", str(fps),
-             "--resolution", dimensions, "--disable_caching", "--media_dir", phase, script.name, name],
+             "--resolution", dimensions, "--disable_caching", "--media_dir", phase, sandbox_script.name, name],
             capture_output=True, timeout=150,
         )
         (folder / (phase + ".log")).write_bytes(output.stdout + output.stderr)
         if output.returncode:
             raise RuntimeError(render_error(output.stderr.decode(errors="replace")))
+        if scene is not None and not (folder / (phase + "_canvas_l0.json")).is_file():
+            raise RuntimeError("Manim geometry audit output missing; do not release")
         path = next((folder / phase).rglob(name + ".mp4"), None)
         if path is None:
             raise RuntimeError("Manim produced no MP4 in " + phase)
@@ -157,15 +275,17 @@ def diagram_prompt(labels=None):
 Put raw Python in the string, with no Markdown fences or explanations. Aim for 45–85
 lines; prefer simple shapes, bounded loops, and a small number of animations.
 TEXT ALLOWLIST for this scene: {literals}
-Each Text call MUST use one exact literal from that allowlist, with identical
-capitalization, spelling and punctuation. Do not invent any other in-image text.
+Each Text uses a short declared or directly fact-grounded literal. Matching is
+case-insensitive and permits ordinary singular/plural variations. Do not invent
+labels, numbers, units, ratios, rates or numbered axis ticks.
 If the planned condition label is needed, it is already a timed overlay; no Text call.
 If repairing a reported nonallowlisted Text, replace it with an exact allowed label,
 or omit that Text if it repeats a condition or adds no new meaning. Keep the objects
 and mechanism visible. Do not re-submit the same rejected syntax or disallowed label.
 Use one Scene class with construct(self), beginning with from manim import *.
-No nested or additional functions, lambdas or helper classes. Use loops inside
-construct for repeated operations. Every point/vector has three numeric coordinates
+Start from the standard imports from manim import *, import math, and import numpy as np.
+Top-level short pure numeric helpers have plain parameters, no closure or outside state.
+No nested functions, lambdas, helper classes, file or system operations. Use bounded loops. Every point/vector has three numeric coordinates
 [x, y, 0], even in a flat 2D scene. If using an array constructor use np.array only
 after import numpy as np, or explicitly import the allowed function. Do not include
 a trailing token or extra brace.
@@ -173,14 +293,17 @@ Optionally use from math import {', '.join(sorted(MATH))} (choose needed names);
 numpy may be imported as np or with from numpy import <name> using only
 {', '.join(sorted(NUMPY))}. All other imports are blocked.
 Draw the observable action directly in geometry and fit x=[-5.8,5.8], y=[-3,3].
-Use plain Text with only the exact declared diagram_labels; use no numeric labels,
-TeX, external assets, network or file access. Use static readable entity captions below
-the shapes and a small oxygen legend in unused space. Generic real data may have
-units in the surrounding lesson, never invent ticks, rates or measurements.
+Use vector text and a small legend with light palette colors (#FFFFFF, #E2E8F0,
+#F5C542, #7DD3FC). Keep text/key shapes inside the safe area and arrows outside
+text boxes. Label each exact target nearby, inside, or with a short leader.
+If a label changes, use one slot and remove the old label with self.remove,
+FadeOut or ReplacementTransform before showing the new label at its state anchor.
+Never put TeX, external assets or file I/O in the generated scene.
 Present the necessary shapes with self.add at frame zero. Match the declared
 condition and caption timing exactly. Use event-aligned calls to self.play and
-self.wait. For time-varying conditions, the renderer handles the declared timed
-condition label. Do not embed that condition as a permanent Text object.
+self.wait. For time-varying conditions, the renderer handles the declared timed outer condition label. Never bake that
+same label permanently into the drawing. Complete shape changes at the anchor
+before the corresponding outer state text switches. Honor the shared entity palette.
 Show the actual mechanism in geometry, not arrows, highlights, or labels alone.
 Use a short, complete code module, avoid needless intermediate declarations and
 compute the timeline from the scene duration in seconds.

@@ -1,0 +1,56 @@
+"""Deterministic content checks shared by the sandbox probe and unit tests."""
+from itertools import combinations
+
+
+def luminance(rgb):
+    return sum(weight * (value / 12.92 if value <= 0.04045 else ((value + .055) / 1.055)**2.4)
+               for value, weight in zip(rgb, (.2126, .7152, .0722)))
+
+
+def _segment_intersects(start, end, box):
+    left, bottom, right, top = box
+    left, bottom, right, top = left+.02, bottom+.02, right-.02, top-.02
+    if left >= right or bottom >= top:
+        return False
+    low, high = 0.0, 1.0
+    for a, b, lo, hi in ((start[0], end[0], left, right), (start[1], end[1], bottom, top)):
+        delta = b-a
+        if delta == 0:
+            if not lo < a < hi:
+                return False
+            continue
+        enter, leave = sorted(((lo-a)/delta, (hi-a)/delta))
+        low, high = max(low, enter), min(high, leave)
+        if low >= high:
+            return False
+    return high > max(0., low)
+
+
+def inspect_frame(objects, safe_box, time_s):
+    """Boxes use displayed Manim axes; time refers to the scene video timeline."""
+    flagged = []
+    labels = [item for item in objects if item["kind"] == "text"]
+    def issue(kind, items, **data):
+        flagged.append({"type": kind, "time_s": round(time_s, 4),
+                        "objects": [item["name"] for item in items], **data})
+    for item in objects:
+        x0, y0, x1, y1 = item["box"]
+        sx0, sy0, sx1, sy1 = safe_box
+        if not (sx0 <= x0 <= x1 <= sx1 and sy0 <= y0 <= y1 <= sy1):
+            issue("out_of_bounds", [item], box=item["box"], safe_box=safe_box)
+    for item in labels:
+        light = min(luminance(rgb) for rgb in item["colors"])
+        if light < .35:
+            issue("low_luminance", [item], luminance=round(light, 5), threshold=.35)
+    for a, b in combinations(labels, 2):
+        x0, y0, x1, y1 = a["box"]
+        a0, b0, a1, b1 = b["box"]
+        overlap = max(0., min(x1,a1)-max(x0,a0))*max(0., min(y1,b1)-max(y0,b0))
+        areas = (max(0., x1-x0)*max(0., y1-y0), max(0., a1-a0)*max(0., b1-b0))
+        if min(areas) > 0 and overlap / min(areas) > .1:
+            issue("text_overlap", [a,b], intersection_fraction=round(overlap/min(areas),5))
+    for arrow in (item for item in objects if item["kind"] == "arrow"):
+        for item in labels:
+            if _segment_intersects(arrow["start"], arrow["end"], item["box"]):
+                issue("arrow_through_text", [arrow,item])
+    return flagged

@@ -13,7 +13,7 @@ from PIL import Image
 from .state import digest
 from .v6_models import _require
 from .v6_state import load, save
-from .visual_spec import VESSEL_FRAME, is_red_cell_in_vessel, negative_prompt, visual_prompt
+from .visual_spec import negative_prompt, visual_prompt
 
 IMAGE_MODEL = "wan2.6-t2i"
 VIDEO_MODEL = "wan3.0-video"
@@ -168,15 +168,12 @@ def review_keyframe(models, scene, spec, keyframe):
     context = {"entity_morphology": spec["entity_morphology"],
                "forbidden_errors": scene["observable_contract"]["forbidden_errors"],
                "initial_state": scene["observable_contract"]["initial_state"]}
-    if is_red_cell_in_vessel(scene):
-        context["required_topology"] = VESSEL_FRAME
     review = models.vision("keyframe_review", """Inspect this actual no-text biomedical image.
 Return JSON {morphology_pass:bool,no_embedded_text_pass:bool,spatial_topology_pass:bool,
 actionable_fix:string}. Independently verify the visible object morphology, absence of text,
-and containment, attachment and connectivity relationships. If a translucent longitudinal cutaway cross-section or continuous translucent vessel
-is specified, both visible walls must trace a connected path through the narrowing and the
-entire red cell must be inside the translucent lumen, not outside, in front of the outer wall,
-or between separated vessel ends. Ambiguous or uninspectable containment must fail.
+and containment, attachment and connectivity relationships. For a stated containment or connection, the entire subject and relevant boundaries
+must visibly demonstrate the specified spatial relationship. Reject separated boundaries,
+missing contacts, or subjects in front of or outside their required enclosing space. Ambiguous or uninspectable containment must fail.
 On a topology failure, name the concrete composition change needed. Isolated subjects with
 no container must still have coherent spatial relationships.
 Context: """ + json.dumps(context, ensure_ascii=False), keyframe, scene["scene_id"])

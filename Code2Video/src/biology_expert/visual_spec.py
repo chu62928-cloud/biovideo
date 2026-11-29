@@ -8,33 +8,8 @@ from .v6_state import load, save
 CLEAN_VISUAL = "Clean 3D biomedical scientific illustration on a pure dark background."
 FIELDS = ("entity_morphology", "single_motion_action", "camera_and_lighting",
           "negative_constraints", "no_text_constraint")
-VESSEL_FRAME = (
-    "Clean 3D biomedical scientific illustration on a pure dark background: one continuous smooth "
-    "semi-transparent pale-red glass-like horizontal blood vessel spans the entire frame left to right. "
-    "Its upper and lower walls gently taper into a narrow central waist like an hourglass tunnel. "
-    "Within the wider left lumen is one smooth red biconcave erythrocyte with a plump rounded rim "
-    "and a shallow central dimple. Orthographic side view, even studio lighting, central framing."
-)
-VESSEL_MOTION = (
-    "Locked orthographic side view. The same single red blood cell gently advances rightward inside "
-    "the smooth continuous translucent vessel. The wall stays fixed and both sides remain connected. "
-    "The disc visibly folds into a soft U shape while squeezing through the narrow middle. "
-    "It unfolds within the wider right lumen and holds a wide red biconcave disc in oblique frontal view, "
-    "its shallow central depression and thick continuous rim clear throughout the final second. "
-    "The cell remains wholly inside the translucent walls. Clean pictorial scientific animation."
-)
-NEGATIVE_VESSEL = ("broken vessel, detached cylinders, severed tube ends, gaps, hexagonal mesh, "
-                   "grid overlay, spectrin lattice, cell outside vessel, sphere, ball, nucleus")
 NEGATIVE_TEXT = "text, labels, arrows, numbers, watermark"
-DISALLOWED_INITIAL = re.compile(r"\b(cutaway|severed|detached|gaps?|lattice|mesh|spectrin)\b", re.I)
 NEGATED = re.compile(r"\b(no|not|without|avoid|never|don't|cannot|mustn't|forbid|exclude)\b", re.I)
-
-
-def is_red_cell_in_vessel(scene):
-    text = str(scene.get("observable_contract", {})).casefold()
-    return any(word in text for word in ("vessel", "capillary", "lumen")) and any(
-        word in text for word in ("red cell", "red blood cell", "erythrocyte", "biconcave")
-    )
 
 
 def positive_fragment(text):
@@ -43,13 +18,6 @@ def positive_fragment(text):
 
 
 def visual_prompt(spec, moving, scene=None):
-    if is_red_cell_in_vessel(scene or {}):
-        if not moving:
-            return VESSEL_FRAME
-        correction = positive_fragment(spec.get("repair_positive_action", ""))
-        if correction and not DISALLOWED_INITIAL.search(correction):
-            return VESSEL_MOTION + " " + correction
-        return VESSEL_MOTION
     description = positive_fragment(spec["entity_morphology"])
     camera = positive_fragment(spec["camera_and_lighting"])
     action = positive_fragment(spec["single_motion_action"]) if moving else "Show only the required initial state."
@@ -57,8 +25,7 @@ def visual_prompt(spec, moving, scene=None):
 
 
 def negative_prompt(spec, scene):
-    clauses = [NEGATIVE_VESSEL] if is_red_cell_in_vessel(scene) else []
-    clauses += [NEGATIVE_TEXT] + [re.sub(r"^(?:no|avoid|without)\s+", "", text, flags=re.I)
+    clauses = [NEGATIVE_TEXT] + [re.sub(r"^(?:no|avoid|without)\s+", "", text, flags=re.I)
                                   for text in spec.get("negative_constraints", [])]
     return ", ".join(dict.fromkeys(clauses))[:500]
 
@@ -108,9 +75,14 @@ class VisualSpecCompiler:
                 proposal = self.ask("visual_spec", """Return JSON with entity_morphology,
 single_motion_action, camera_and_lighting, negative_constraints (array of strings)
 and no_text_constraint (true). Put only positive descriptions in the first three
-fields, put exclusions only in negative_constraints. For initial phase describe
-static containment, morphology and framing only. For motion describe one coherent
-action and its final state. Repair feedback may contain guesses or conflicting
+fields, put exclusions only in negative_constraints. Honor the task entity style
+guide (geometry and palette) and the exact state time anchors. For initial phase
+describe static containment, morphology and framing only in a concise visual
+description. For an enclosed subject positively describe the enclosing structure as
+continuous and the subject entirely inside it. Use no negatives in the description.
+For motion describe one coherent action, the physical transition, and final state;
+preserve the declared boundary/shape relationships and relative timing across states.
+In a five or six second shot center on one directional change, not opposed actions. Repair feedback may contain guesses or conflicting
 proposals; retain the factual defect and follow the current scene contract.""", context)
                 valid = (all(isinstance(proposal.get(field), str) and proposal[field].strip()
                              for field in FIELDS[:3])

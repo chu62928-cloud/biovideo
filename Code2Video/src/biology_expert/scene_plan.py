@@ -1,4 +1,6 @@
 """Validated, claim-bound plans for independently rendered short scenes."""
+import re
+
 from .state import digest
 
 GENERATIVE = "GENERATIVE_VISUAL"
@@ -17,10 +19,49 @@ never show stale state labels. The system can draw declared condition labels fro
 states on the timeline. Use in-diagram Text for stable entity labels/legends only."""
 
 
+ROUTING_TAXONOMY = """Route by what the viewer must actually see. GENERATIVE_VISUAL
+is for natural macro organism, organ or tissue posture and for true 3D organic
+deformation or physical passage of biological structures. Never replace a realistic
+organism with stick figures or simple line segments. PROGRAMMATIC_DIAGRAM is for
+abstract micro mechanisms, gradients, directional particle flow, force vectors and
+controlled comparisons. A short generated shot should show one dominant movement.
+If the teaching request includes opposed macro changes, use separate adjacent
+shots if the schedule permits, or visually show one dominant change and leave a
+secondary condition to a clearly scoped caption. Do not require both directions in
+one five or six second physical shot. Choose routes from the task, not from keywords."""
+
+PLAN_AUDIT = """Return JSON {decision:PASS|REVISE, issues:[string]}. Independently
+verify the scene contracts before generation. Check that each opening state contains
+only features already present before the described action, and that transitions end
+in the right visual state, with no premature result or contradictory condition text.
+Review route choices using the provided taxonomy and shared entity style. Catch
+mistimed captions and opposed physical actions in one short generated scene. Do not
+demand new mechanisms beyond the requested task and frozen statements."""
+
+
+def validate_style_guide(value):
+    if not isinstance(value, list) or not 1 <= len(value) <= 12:
+        raise ValueError("Provide 1–12 recurring entity style entries")
+    seen = set()
+    for item in value:
+        entity, shape, color = (item[k] for k in ("entity", "geometry", "color"))
+        if (not isinstance(entity, str) or not 1 <= len(entity.strip()) <= 60
+            or entity.strip().casefold() in seen or not isinstance(shape, str)
+            or not 1 <= len(shape.strip()) <= 100 or not isinstance(color, str)
+            or not re.fullmatch(r"#[0-9a-fA-F]{6}", color)):
+            raise ValueError("Each entity style needs a unique name, geometry and hexadecimal color")
+        seen.add(entity.strip().casefold())
+    return value
+
+
+
 def scene_context(scene, facts):
     ids = set(scene["observable_contract"]["claim_ids"])
     return {
         "scene": scene,
+        "entity_style_guide": scene.get("entity_style_guide", []),
+        "state_time_anchors": [{k: state[k] for k in ("state_id", "start", "end", "visual_state")
+                                if k in state} for state in scene.get("states", [])],
         "fact_sheet_sha256": digest(facts),
         "claims": [claim for claim in facts["claims"] if claim["id"] in ids],
         "forbidden_outcomes": facts.get("forbidden_outcomes", []),
@@ -30,17 +71,26 @@ def scene_context(scene, facts):
 
 def validate_states(scene, duration):
     states = scene.get("states", [])
-    if not isinstance(states, list) or len(states) > 4:
+    if not isinstance(states, list) or not 1 <= len(states) <= 4:
         raise ValueError("Invalid condition timeline")
     seen, previous = set(), 0
     for state in states:
-        name, start, end, label = (state[k] for k in ("state_id", "start", "end", "condition_label"))
+        name, start, end, label, pose = (state[k] for k in
+            ("state_id", "start", "end", "condition_label", "visual_state"))
         if (not isinstance(name, str) or not name.strip() or name in seen
             or not isinstance(label, str) or not 1 <= len(label.strip()) <= 48
-            or not previous <= start < end <= duration):
+            or not isinstance(pose, str) or not 1 <= len(pose.strip()) <= 220
+            or type(start) not in (int, float) or type(end) not in (int, float)
+            or not (start == previous < end <= duration)):
             raise ValueError("Overlapping, out-of-range or invalid condition state")
         seen.add(name)
         previous = end
+    if previous != duration:
+        raise ValueError("State intervals must cover the complete scene without gaps")
+    first = " ".join(states[0]["visual_state"].casefold().split())
+    contract = " ".join(scene["observable_contract"]["initial_state"].casefold().split())
+    if first != contract:
+        raise ValueError("Opening visual state contradicts or differs from observable_contract.initial_state")
     return states
 
 
@@ -48,6 +98,7 @@ def validate_plan(value, facts, total_duration, backend="auto", scene_max_durati
     scenes = value["scenes"]
     if not isinstance(scenes, list) or len(scenes) not in (3, 4):
         raise ValueError("Expected three or four independent scenes")
+    styles = validate_style_guide(value["entity_style_guide"])
     known = {claim["id"] for claim in facts["claims"]}
     covered, routes, timeline = set(), set(), []
     start = 0
@@ -103,6 +154,7 @@ def validate_plan(value, facts, total_duration, backend="auto", scene_max_durati
                                     "duration", "observable_contract")},
             **({"diagram_labels": scene["diagram_labels"]} if "diagram_labels" in scene else {}),
             "states": states, "route_reason": scene.get("route_reason", ""),
+            "entity_style_guide": styles,
             "scene_id": f"scene_{index:02}", "start": start, "end": start + duration,
         })
         start += duration
@@ -110,13 +162,13 @@ def validate_plan(value, facts, total_duration, backend="auto", scene_max_durati
         raise ValueError("Uncovered frozen claim IDs: " + ", ".join(sorted(known - covered)))
     if start != total_duration or DIAGRAM not in routes:
         raise ValueError("Plan must match total duration and include a programmatic diagram")
-    return {"fact_sheet_sha256": digest(facts), "scenes": timeline}
+    return {"fact_sheet_sha256": digest(facts), "entity_style_guide": styles, "scenes": timeline}
 
 
 def plan(task, facts, ask):
-    prompt = """Build a storyboard using only frozen claims. Return a JSON object {scenes:[{
+    prompt = """Build a storyboard using only frozen claims. Return JSON {entity_style_guide:[{entity,geometry,color}],scenes:[{
 title, design, duration, modality_route, route_reason, diagram_labels:[string],
-states:[{state_id,start,end,condition_label}], captions:[{text,start,end,state_id}],
+states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,start,end,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
 Use exactly the scheduled scene count and integer durations from scene_durations, in order.
 The validator permits one to three timed caption cues per scene. Prefer two concise
@@ -124,12 +176,17 @@ captions, and never produce more than three. Merge closely related explanations
 rather than adding cues. Use at most five plain diagram_labels, 1–35 characters
 each, and an empty list for generated visuals. Use at most four chronological
 non-overlapping states with distinct IDs and condition_label of 1–48 characters.
-A state-bound caption interval must fall wholly within that state. Check these
-counts and ranges for each scene before returning JSON.
+Each scene needs at least one state, partitioning all time from zero to full length
+with exact boundaries, no holes or overlap. Copy observable_contract.initial_state
+verbatim to the first state's visual_state. Describe only what is already visible in
+that first state, never a result from later motion. For subsequent states give the
+observable pose on entry. A state-bound caption must lie wholly inside that state.
+Define one shared palette with 1–12 unique task entities, shape/geometry descriptions
+and #RRGGBB colors. Each repeated entity keeps its geometry and color across routes.
+Check these counts and ranges before returning JSON.
 Every frozen claim ID MUST be covered; group compatible claims in a diagram if necessary.
 Before replying, verify that no supplied claim ID was omitted. Each scene
-must visibly change over time. Use GENERATIVE_VISUAL for realistic morphology or
-one clearly readable organic deformation, and PROGRAMMATIC_DIAGRAM for precise comparisons, charts and teaching mechanisms.
+must visibly change over time.
 Declare short non-numeric diagram_labels for visible entities and legends. No labels
 in generated Wan visuals. For comparison diagrams show both subjects from frame zero,
 use one color per scientific entity class, and show anucleate comparators with a single
@@ -141,7 +198,7 @@ For a qualitative comparison use clearly stated relative conditions and no inven
 axis values. An explanatory caption supplements a visible mechanism. For a genuine
 change of conditions within the scene, declare non-overlapping states and bind any
 state-specific captions to their state_id (omit it for all-scene captions).
-""" + DIAGRAM_CLARITY
+""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY
     ceiling = task.get("scene_max_duration", 10)
     count = next((n for n in (3, 4) if 5*n <= task["duration"] <= ceiling*n), None)
     if count is None:
@@ -149,16 +206,20 @@ state-specific captions to their state_id (omit it for all-scene captions).
     seconds, remainder = divmod(task["duration"], count)
     schedule = [seconds + (index < remainder) for index in range(count)]
     feedback = None
-    for attempt in range(2):
+    for attempt in range(3):
         proposal = ask("scene_plan", prompt, {"task": task, "facts": facts, "scene_durations": schedule,
                                                "feedback": feedback})
         try:
             storyboard = validate_plan(proposal, facts, task["duration"], task["backend"], ceiling)
             if task.get("require_mixed") and not any(s["modality_route"] == GENERATIVE for s in storyboard["scenes"]):
                 raise ValueError("This evaluation requires a mixed storyboard")
-            return storyboard
+            audit = ask("scene_plan_review", PLAN_AUDIT, {"task": task, "facts": facts,
+                        "taxonomy": ROUTING_TAXONOMY, "storyboard": storyboard})
+            if audit.get("decision") != "PASS":
+                raise ValueError("Independent storyboard audit: " + str(audit.get("issues", [])))
+            return storyboard | {"review": audit}
         except (KeyError, ValueError, TypeError) as error:
             feedback = str(error)
-            if attempt == 1:
+            if attempt == 2:
                 raise
 
