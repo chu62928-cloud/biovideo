@@ -14,7 +14,7 @@ Arc Arrow DoubleArrow Annulus Triangle VMobject VGroup Group NumberLine Axes
 SurroundingRectangle""".split())
 ANIMATIONS = set("""Create Uncreate FadeIn FadeOut GrowFromCenter GrowArrow Transform
 ReplacementTransform TransformFromCopy MoveAlongPath Indicate AnimationGroup LaggedStart""".split())
-MATH = {"sqrt", "sin", "cos", "tan", "asin", "acos", "atan2", "hypot"}
+MATH = {"sqrt", "sin", "cos", "tan", "asin", "acos", "atan2", "hypot", "pi"}
 BUILTINS = {"range", "abs", "min", "max", "round", "len", "enumerate", "zip", "sum",
             "list", "tuple", "dict", "set"}
 NUMPY = {"array", "linspace", "sin", "cos", "sqrt", "clip", "pi", "arctan2"}
@@ -58,7 +58,8 @@ def validate_manim(code, labels=()):
             if imported.module == "manim" else set()
         )
         if imported.level or any(token.asname or token.name not in symbols for token in imported.names):
-            raise ValueError("Only allowed Manim and math symbols can be imported")
+            raise ValueError("Unsupported import from " + str(imported.module) + ": " +
+                             ", ".join(token.name for token in imported.names if token.asname or token.name not in symbols))
     scene = classes[0]
     if (scene.decorator_list or scene.keywords or len(scene.bases) != 1
         or not isinstance(scene.bases[0], ast.Name) or scene.bases[0].id != "Scene"
@@ -87,7 +88,9 @@ def validate_manim(code, labels=()):
             if isinstance(node.func, ast.Name) and node.func.id == "Text":
                 if (not node.args or not isinstance(node.args[0], ast.Constant)
                     or node.args[0].value not in labels):
-                    raise ValueError("Unsupported Manim label: use only exact declared literals")
+                    actual = repr(node.args[0].value) if node.args and isinstance(node.args[0], ast.Constant) else "<nonliteral>"
+                    raise ValueError("Unsupported Manim label " + actual +
+                                     "; exact allowed labels: " + repr(list(labels)))
             if isinstance(node.func, ast.Name) and node.func.id not in FUNCTIONS:
                 raise ValueError("Unsupported Manim call: " + node.func.id)
             if not isinstance(node.func, (ast.Name, ast.Attribute)):
@@ -97,9 +100,23 @@ def validate_manim(code, labels=()):
     return scene.name
 
 
+def unwrap_code_fence(code):
+    """Remove transport-only fence lines; preserve the Python body verbatim."""
+    lines = code.strip().splitlines()
+    if lines and lines[0].strip().casefold() in {"```python", "```py", "```"}:
+        lines.pop(0)
+    if lines and lines[-1].strip() == "```":
+        lines.pop()
+    return "\n".join(lines) + "\n"
+
+
 def render_diagram(code, folder, labels=()):
     folder.mkdir(parents=True, exist_ok=True)
     script = folder / "lesson.py"
+    original = code
+    code = unwrap_code_fence(code)
+    if original.strip() != code.strip():
+        (folder / "lesson_transport.txt").write_text(original, encoding="utf-8")
     script.write_text(code, encoding="utf-8")
     name = validate_manim(code, labels)
     sandbox = Path(os.environ.get("BIOVIDEO_SANDBOX", "/autodl-tmp/code2biovideo/sandbox_exec.py"))
@@ -125,9 +142,19 @@ def render_diagram(code, folder, labels=()):
     return final
 
 
-def diagram_prompt():
+def diagram_prompt(labels=None):
     nodes = ", ".join(x.__name__ for x in NODES)
-    return f"""Return JSON {{code: string}} containing a complete Manim Python scene.
+    literals = "See the input scene diagram_labels." if labels is None else repr(list(labels))
+    return f"""Return exactly one JSON object {{code: string}} with a complete Python scene.
+Put raw Python in the string, with no Markdown fences or explanations. Aim for 45–85
+lines; prefer simple shapes, bounded loops, and a small number of animations.
+TEXT ALLOWLIST for this scene: {literals}
+Each Text call MUST use one exact literal from that allowlist, with identical
+capitalization, spelling and punctuation. Do not invent any other in-image text.
+If the planned condition label is needed, it is already a timed overlay; no Text call.
+If repairing a reported nonallowlisted Text, replace it with an exact allowed label,
+or omit that Text if it repeats a condition or adds no new meaning. Keep the objects
+and mechanism visible. Do not re-submit the same rejected syntax or disallowed label.
 Use one Scene class with construct(self), beginning with from manim import *.
 Optionally use from math import {', '.join(sorted(MATH))} (choose needed names);
 numpy may be imported as np or with from numpy import <name> using only

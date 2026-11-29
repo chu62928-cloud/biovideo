@@ -1,6 +1,7 @@
 """Phase 1 orchestration on independently persisted scene attempts."""
 import json
 import traceback
+from subprocess import TimeoutExpired
 from pathlib import Path
 
 import requests
@@ -156,15 +157,25 @@ class LessonRun:
         failure_feedback = None
         if (folder / "decision.json").exists():
             rejected = load(folder / "evaluation.json", {})
-            if (route != "manim" or folder.name != "repair_2" or rejected.get("video")
-                or not (rejected.get("actionable_fix") or "").startswith("Unsupported Manim")):
+            if route != "manim" or rejected.get("video"):
                 return working
-            failure_feedback = {
-                "actionable_fix": f"{working['actionable_fix']}\n"
-                                  f"The latest proposed code was rejected: {rejected['actionable_fix']}",
-                "attempt": rejected["attempt"],
-            }
-            folder = scene_dir / "repair_3"
+            if folder.name == "repair_2" and (rejected.get("actionable_fix") or "").startswith("Unsupported Manim"):
+                folder = scene_dir / "repair_3"
+                feedback = rejected.get("actionable_fix")
+                failure_feedback = {"actionable_fix": f"{working['actionable_fix']}\nLatest rejection: {feedback}",
+                                    "attempt": rejected["attempt"]}
+            elif category == "CODE" and not working.get("video"):
+                folder = scene_dir / "contract_repair"
+                failures = [load(p, {}) for p in sorted(scene_dir.glob("*/evaluation.json"))
+                            if p.parent != folder]
+                latest_code = next((item for item in reversed(failures) if item.get("attempt")
+                                    and (self.root / item["attempt"] / "lesson.py").exists()), working)
+                notes = [str(item.get("actionable_fix") or item.get("review_error"))
+                         for item in failures if not item.get("passed")]
+                failure_feedback = {"actionable_fix": "Correct these distinct validator failures: " + " | ".join(notes),
+                                    "attempt": latest_code["attempt"]}
+            else:
+                return working
             if (folder / "decision.json").exists():
                 return working
         if category == "EVIDENCE":
@@ -249,16 +260,20 @@ class LessonRun:
                                       previous_code=source_path.read_text(encoding="utf-8") if source_path.exists() else None)
                     if route == "revalidate_code":
                         code = inputs["previous_code"]
+                    elif route is None and (folder / "lesson.py").exists():
+                        code = (folder / "lesson.py").read_text(encoding="utf-8")
+                        self.state.event("diagram_code", "REUSED_INTERRUPTED_CODE",
+                                         {"source_sha256": digest(code)}, sid)
                     else:
                         code = self.ask("diagram_repair" if before else "diagram_code",
-                                        diagram_prompt(), inputs)["code"]
+                                        diagram_prompt(scene.get("diagram_labels", ())), inputs)["code"]
                     raw = render_diagram(code, folder, labels=scene.get("diagram_labels", ()))
                     mode = "MANIM"
                 if raw is None:
                     raise ValueError("No audited visual plate available")
                 save(folder / "visual.json", {"render_mode": mode, "raw": self.relative(raw),
                                               "raw_sha256": digest(raw)})
-            except (ValueError, RuntimeError, OSError, KeyError, APIError, requests.RequestException) as error:
+            except (SyntaxError, ValueError, RuntimeError, OSError, KeyError, TimeoutExpired, APIError, requests.RequestException) as error:
                 category = "MORPHOLOGY" if scene["modality_route"] == GENERATIVE else "CODE"
                 return self.save_candidate(scene, folder, {
                     "passed": False, "checks": {"morphology_pass" if category == "MORPHOLOGY"

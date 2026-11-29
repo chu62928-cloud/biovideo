@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from biology_expert.diagram_renderer import diagram_prompt
+from biology_expert.diagram_renderer import diagram_prompt, unwrap_code_fence, validate_manim
 from biology_expert.overlay_composer import measure_layout
 from biology_expert.scene_plan import DIAGRAM_CLARITY, plan, validate_plan
 from biology_expert.v6_research import freeze_facts
@@ -136,3 +136,18 @@ def test_planner_contract_names_validation_limits():
         return {"scenes": [SCENE] * 4}
     result = plan({"duration": 24, "scene_max_duration": 6, "backend": "auto"}, FACTS, ask)
     assert len(result["scenes"]) == 4
+
+def test_code_transport_fence_does_not_change_python():
+    code = "from manim import *\nclass Test(Scene):\n    def construct(self):\n        self.wait(1)\n"
+    fences = chr(96) * 3
+    repaired = unwrap_code_fence(fences + "python\n" + code + fences)
+    assert repaired == code
+    assert validate_manim(repaired) == "Test"
+    assert unwrap_code_fence(code + fences) == code
+
+
+def test_renderer_names_exact_label_error_in_feedback():
+    code = "from manim import *\nclass Test(Scene):\n    def construct(self):\n        self.add(Text('Wrong'))\n"
+    with pytest.raises(ValueError, match="Wrong.*Correct"):
+        validate_manim(code, ["Correct"])
+    assert "TEXT ALLOWLIST for this scene: ['Correct']" in diagram_prompt(["Correct"])
