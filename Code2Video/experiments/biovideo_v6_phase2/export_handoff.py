@@ -105,6 +105,12 @@ def export(root, package, tests, base):
                     if path.name == "evaluation.json" and not record.get("passed"):
                         errors.append(f"{sid}/{name}: " + str(record.get("actionable_fix") or
                                                                  record.get("review_error") or "待复核"))
+                    if (path.name == "evaluation.json" and record.get("defect_category") == "CODE"
+                        and not record.get("passed")):
+                        for failed_log in (path.parent / "probe.log", path.parent / "render.log"):
+                            if failed_log.is_file():
+                                errors.append(f"[{sid}/{failed_log.relative_to(folder).as_posix()}]\n" +
+                                    failed_log.read_text(encoding="utf-8", errors="replace"))
                     if path.name == "keyframe_review.json" and not record.get("passed"):
                         errors.append(f"{sid}/{name}: " + str(record.get("actionable_fix") or "首帧被拦截"))
         fixes = sum(row.get("scene_id") == sid and row.get("purpose") == "diagram_repair"
@@ -118,14 +124,18 @@ def export(root, package, tests, base):
                      f"{current.get('l1', {}).get('verdict', '未执行')} |")
         current_sheet = root / current["contact_sheet"] if current.get("contact_sheet") else None
         jpg(current_sheet, images / f"contact_sheet_{sid}.jpg")
-        repairs = [path / "contact_sheet.jpg" for path in sorted(folder.glob("repair_*"))
-                   if (path / "contact_sheet.jpg").is_file()]
-        if repairs:
-            initial = folder / "initial/contact_sheet.jpg"
-            if not initial.exists():
-                initial = folder / "preflight_repair/contact_sheet.jpg"
-            jpg(initial, images / f"contact_sheet_{sid}_before.jpg")
-            jpg(repairs[-1], images / f"contact_sheet_{sid}_after.jpg")
+        visual_repairs = []
+        for version in versions:
+            decision = load(version / "decision.json", {}) if version.is_dir() else {}
+            if decision.get("working_sha256") and (version / "contact_sheet.jpg").is_file():
+                visual_repairs.append((version, decision["working_sha256"]))
+        if visual_repairs:
+            version, before_sha = visual_repairs[-1]
+            before = next((root / entry["contact_sheet"] for entry in records.values()
+                           if isinstance(entry, dict) and entry.get("video_sha256") == before_sha
+                           and entry.get("contact_sheet")), None)
+            jpg(before, images / f"contact_sheet_{sid}_before.jpg")
+            jpg(version / "contact_sheet.jpg", images / f"contact_sheet_{sid}_after.jpg")
         keys = [rev.with_name("keyframe.png")
                 for rev in sorted(folder.glob("*/t2i_*/keyframe_review.json"))
                 if load(rev).get("passed") is True and load(rev).get("spatial_topology_pass") is True]
@@ -166,6 +176,7 @@ def export(root, package, tests, base):
             lines.append(f"- {sid} 待修改。{detail[:210]}")
     if not media:
         lines.append("- 本轮没有可拼接的完整视频。")
+    lines.append("实测中发现通用规划与渲染错误，修复执行链路后从同一任务恢复；本次不是一次无中断运行。")
     if any(row.get("purpose") == "diagram_repair" for row in ledger):
         lines.append("因静态检查未出片的尝试保留错误记录；只有实际出片的版本有宫格图。")
     if result.get("failure"):
