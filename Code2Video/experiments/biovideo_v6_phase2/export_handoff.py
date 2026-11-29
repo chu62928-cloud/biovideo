@@ -107,8 +107,11 @@ def export(root, package, tests, base):
                                                                  record.get("review_error") or "待复核"))
                     if path.name == "keyframe_review.json" and not record.get("passed"):
                         errors.append(f"{sid}/{name}: " + str(record.get("actionable_fix") or "首帧被拦截"))
-        fixes = int((folder / "preflight_repair").exists()) + sum(
-            path.name.startswith("repair_") for path in versions if path.is_dir())
+        fixes = sum(row.get("scene_id") == sid and row.get("purpose") == "diagram_repair"
+                    for row in ledger)
+        fixes += sum(row.get("scene_id") == sid and row.get("provider") == "wan_i2v"
+                     for row in ledger) - int(any(row.get("scene_id") == sid
+                     and row.get("provider") == "wan_i2v" for row in ledger))
         mode = {"PROGRAMMATIC_DIAGRAM": "程序化图表", "GENERATIVE_VISUAL": "生成式画面"}
         lines.append(f"| {sid} | {mode.get(planned[sid]['modality_route'], '未知')} | {fixes} | "
                      f"{'通过' if current.get('l0', {}).get('passed') else '未通过'} | "
@@ -144,6 +147,17 @@ def export(root, package, tests, base):
     rejected = [item for row in research for item in row.get("filters", []) if not item.get("accepted")]
     lines.extend(["", f"本轮共 {passes}/{len(scene_ids)} 段通过。从空目录启动，未复用前轮产物。",
                   f"真实检索共发现 {len(evidence)} 个来源，相关性筛选保留 {len(accepted)} 个、拦截 {len(rejected)} 个，执行 {replans} 次重规划。"])
+    if accepted:
+        from urllib.parse import urlsplit
+        hosts = ", ".join(dict.fromkeys(urlsplit(item["url"]).hostname or "未知" for item in accepted))
+        lines.append("采纳来源：" + hosts + "。")
+    if replans == 0:
+        lines.append("检索换源在离线异常用例中得到验证；本轮在线检索未触发。")
+    diagram_calls = sum(row.get("purpose") == "diagram_code" and row.get("provider") == "deepseek"
+                        for row in ledger)
+    lines.append(f"DeepSeek 图表初次编码 {diagram_calls} 次。分镜和画面代码均由通用流程生成。")
+    if not any(item["modality_route"] == "GENERATIVE_VISUAL" for item in scene_plan):
+        lines.append("规划器全部选择程序化图表，本轮没有验证跨主题 Wan 生成。")
     if result.get("artifact_class") == "UNVERIFIED_DRAFT":
         lines.append("- 视频为未核实草稿，独立于正式验收。")
     for sid, current in result["scenes"].items():
@@ -152,6 +166,8 @@ def export(root, package, tests, base):
             lines.append(f"- {sid} 待修改。{detail[:210]}")
     if not media:
         lines.append("- 本轮没有可拼接的完整视频。")
+    if any(row.get("purpose") == "diagram_repair" for row in ledger):
+        lines.append("因静态检查未出片的尝试保留错误记录；只有实际出片的版本有宫格图。")
     if result.get("failure"):
         lines.append("- 阻塞阶段为 " + result["failure"]["stage"] + "，完整细节见错误清单。")
     (package / "1_SUMMARY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -162,10 +178,10 @@ def export(root, package, tests, base):
         "source_commit": head, "source_base": base, "branch": branch,
     })
     raw_trace = root / "failure_traceback.txt"
-    legacy_failure = tests.parent / "regression_initial_failure.log"
-    if legacy_failure.exists():
-        errors.append("[首次离线回归失败，已修复并完整重跑，付费调用前]\n" +
-                      legacy_failure.read_text(encoding="utf-8"))
+    for name in ("regression_initial_failure.log", "D02_initial_plan_failure.txt", "D02_initial_render_failure.txt"):
+        historical = tests.parent / name
+        if historical.exists():
+            errors.append(f"[保留记录：{name}]\n" + historical.read_text(encoding="utf-8"))
     prefix = raw_trace.read_text(encoding="utf-8") if raw_trace.exists() else "无未处理异常。\n"
     (package / "7_failure_traceback.txt").write_text(prefix + "\n" +
                        ("\n".join(errors) if errors else "无拦截或回滚记录。") + "\n", encoding="utf-8")

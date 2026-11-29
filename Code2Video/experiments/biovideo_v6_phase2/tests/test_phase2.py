@@ -7,6 +7,7 @@ from biology_expert.diagram_renderer import diagram_prompt, unwrap_code_fence, v
 from biology_expert.overlay_composer import measure_layout
 from biology_expert.scene_plan import DIAGRAM_CLARITY, plan, validate_plan
 from biology_expert.v6_research import freeze_facts
+from biology_expert.v6_models import decode_diagram_response
 from biology_expert.v6_state import load
 from biology_expert.visual_spec import PREFLIGHT_TEMPLATES, VisualSpecCompiler
 
@@ -151,3 +152,12 @@ def test_renderer_names_exact_label_error_in_feedback():
     with pytest.raises(ValueError, match="Wrong.*Correct"):
         validate_manim(code, ["Correct"])
     assert "TEXT ALLOWLIST for this scene: ['Correct']" in diagram_prompt(["Correct"])
+
+def test_diagram_response_recovers_only_transport_closers():
+    raw = '{"code": "import math"}'
+    assert decode_diagram_response(raw + "'}")["code"] == "import math"
+    assert decode_diagram_response(raw + "</s>")["code"] == "import math"
+    with pytest.raises(ValueError, match="trailing"):
+        decode_diagram_response(raw + '{"code":"untrusted extra object"}')
+    with pytest.raises(ValueError, match="complete"):
+        decode_diagram_response('{"code":"truncated')

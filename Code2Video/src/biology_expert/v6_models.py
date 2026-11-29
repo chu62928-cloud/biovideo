@@ -124,6 +124,26 @@ class CallLedger:
             }
         return result
 
+def decode_diagram_response(raw):
+    """Decode a complete code object, tolerating only known transport closers."""
+    if not isinstance(raw, str):
+        raise ValueError("Missing diagram response")
+    try:
+        value = parse_json(raw)
+    except ValueError:
+        clean = raw.lstrip()
+        try:
+            value, end = json.JSONDecoder().raw_decode(clean)
+        except ValueError as error:
+            raise ValueError("No complete diagram code object in provider response") from error
+        tail = clean[end:].strip()
+        if tail not in {"}", "'}", "</s>", chr(96) * 3}:
+            raise ValueError("Unrecognized trailing diagram response content")
+    if not isinstance(value, dict) or not isinstance(value.get("code"), str) or not value["code"].strip():
+        raise ValueError("Diagram response has no code string")
+    return value
+
+
 
 class PhaseModels:
     def __init__(self, root, limit, overrides=None):
@@ -155,10 +175,12 @@ class PhaseModels:
             return response.choices[0].message.content, usage, {"response_model": response.model}
         raw = self.ledger.call("deepseek", purpose, scene, {"prompt_sha256": identity}, send)
         try:
-            value = parse_json(raw)
+            value = decode_diagram_response(raw) if purpose.startswith("diagram_") else parse_json(raw)
             if not isinstance(value, dict):
                 raise ValueError("Expected a JSON object")
         except (ValueError, TypeError):
+            if purpose.startswith("diagram_"):
+                raise
             return {}
         save(cached, value)
         return value

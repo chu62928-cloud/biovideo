@@ -8,12 +8,12 @@ import requests
 from openai import APIError
 
 from .code2video_adapter import probe
-from .diagram_renderer import diagram_prompt, render_diagram, validate_manim
+from .diagram_renderer import diagram_prompt, render_diagram, unwrap_code_fence, validate_manim
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg
 from .scene_critic import contact_sheet, critic, l0_check, sample_sheet
 from .scene_plan import GENERATIVE, plan, scene_context
 from .state import digest
-from .v6_models import BudgetExhausted, PhaseModels
+from .v6_models import BudgetExhausted, PhaseModels, decode_diagram_response
 from .v6_research import freeze_facts, research_scene_gap
 from .v6_state import RunState, TERMINAL, advance_working, load, save
 from .visual_spec import VisualSpecCompiler
@@ -139,7 +139,8 @@ class LessonRun:
             return working
         folder = scene_dir / "repair_1"
         if (folder / "decision.json").exists() and working["defect_category"] == "CODE":
-            recovered = self.recover_valid_diagram(scene, facts, scene_dir, working)
+            recovered = (self.recover_valid_diagram(scene, facts, scene_dir, working)
+                         or self.recover_provider_code(scene, facts, scene_dir, working))
             if recovered:
                 working = recovered
                 if working["passed"]:
@@ -166,14 +167,17 @@ class LessonRun:
                                     "attempt": rejected["attempt"]}
             elif category == "CODE" and not working.get("video"):
                 folder = scene_dir / "contract_repair"
+                new_source = (folder / "decision.json").exists()
+                if new_source:
+                    folder = scene_dir / "fresh_code_repair"
                 failures = [load(p, {}) for p in sorted(scene_dir.glob("*/evaluation.json"))
                             if p.parent != folder]
                 latest_code = next((item for item in reversed(failures) if item.get("attempt")
                                     and (self.root / item["attempt"] / "lesson.py").exists()), working)
-                notes = [str(item.get("actionable_fix") or item.get("review_error"))
-                         for item in failures if not item.get("passed")]
+                notes = list(dict.fromkeys(str(item.get("actionable_fix") or item.get("review_error"))
+                             for item in failures if not item.get("passed")))
                 failure_feedback = {"actionable_fix": "Correct these distinct validator failures: " + " | ".join(notes),
-                                    "attempt": latest_code["attempt"]}
+                                    "attempt": latest_code["attempt"], "fresh_generation": new_source}
             else:
                 return working
             if (folder / "decision.json").exists():
@@ -204,6 +208,38 @@ class LessonRun:
         save(folder / "decision.json", decision)
         self.state.event("repair_route", decision["status"], decision, sid)
         return after if advance else working
+
+    def recover_provider_code(self, scene, facts, scene_dir, working):
+        if working.get("video") or scene["modality_route"] == GENERATIVE:
+            return None
+        folder = scene_dir / "transport_recovery"
+        existing = load(folder / "evaluation.json")
+        if existing:
+            if advance_working(working, existing, "decode_and_duration"):
+                self.state.commit(scene["scene_id"], existing)
+                return existing
+            return None
+        sid = scene["scene_id"]
+        for row in reversed(self.models.ledger.rows):
+            if row.get("scene_id") != sid or row.get("purpose") not in {"diagram_code", "diagram_repair"}:
+                continue
+            raw = load(self.models.root / "deepseek_raw" / f"{row['call_id']}.response.json", {})
+            try:
+                reply = raw["choices"][0]["message"]["content"]
+                code = decode_diagram_response(reply)["code"]
+                validate_manim(unwrap_code_fence(code), scene.get("diagram_labels", ()))
+            except (KeyError, IndexError, ValueError, TypeError, SyntaxError):
+                continue
+            folder.mkdir(exist_ok=True)
+            (folder / "lesson.py").write_text(code, encoding="utf-8")
+            self.state.event("diagram_code", "RECOVERED_PROVIDER_TRANSPORT",
+                             {"provider_call_id": row["call_id"], "code_sha256": digest(code)}, sid)
+            candidate = self.evaluate(scene, facts, folder)
+            if advance_working(working, candidate, "decode_and_duration"):
+                self.state.commit(sid, candidate)
+                return candidate
+            return None
+        return None
 
     def recover_valid_diagram(self, scene, facts, scene_dir, working):
         if working.get("video") or scene["modality_route"] == GENERATIVE:
@@ -257,7 +293,12 @@ class LessonRun:
                         source_folder = self.root / before["attempt"]
                         source_path = source_folder / "lesson.py"
                         inputs.update(repair_feedback=before.get("actionable_fix"),
-                                      previous_code=source_path.read_text(encoding="utf-8") if source_path.exists() else None)
+                                      previous_code=source_path.read_text(encoding="utf-8")
+                                      if source_path.exists() and not before.get("fresh_generation") else None)
+                        if before.get("fresh_generation"):
+                            inputs["repair_feedback"] += (
+                                " | Rebuild a simple compact source from the scene contract; "
+                                "do not reuse the previous code or forbidden labels.")
                     if route == "revalidate_code":
                         code = inputs["previous_code"]
                     elif route is None and (folder / "lesson.py").exists():

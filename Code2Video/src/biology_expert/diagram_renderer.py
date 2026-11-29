@@ -156,6 +156,8 @@ If repairing a reported nonallowlisted Text, replace it with an exact allowed la
 or omit that Text if it repeats a condition or adds no new meaning. Keep the objects
 and mechanism visible. Do not re-submit the same rejected syntax or disallowed label.
 Use one Scene class with construct(self), beginning with from manim import *.
+No nested or additional functions, lambdas or helper classes. Use loops inside
+construct for repeated operations. Do not include a trailing token or extra brace.
 Optionally use from math import {', '.join(sorted(MATH))} (choose needed names);
 numpy may be imported as np or with from numpy import <name> using only
 {', '.join(sorted(NUMPY))}. All other imports are blocked.
