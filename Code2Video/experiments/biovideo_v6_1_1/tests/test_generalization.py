@@ -124,3 +124,21 @@ def test_in_canvas_l0_overlap_bounds_and_contrast():
     assert all(item["time_s"] == 3.2 for item in issues)
     assert luminance([1,1,1]) == pytest.approx(1.)
     assert inspect_frame([objects[1]], [-6,-3.5,6,3.5], 0) == []
+
+
+def test_source_relevance_matches_original_evidence_id():
+    from biology_expert.v6_research import _source_index
+
+    source = {"evidence_id": "E_a12b", "url": "https://example.edu/chapter",
+              "title": "Cell structure", "evidence_level": "TEXTBOOK",
+              "content_sha256": "sha", "source_type": "html",
+              "passages": [{"location": "paragraph 1", "text":
+                  "The lipid bilayer forms a membrane separating the inside of a cell "
+                  "from surrounding fluid and selective movement keeps each environment distinct."}]}
+    positive = {"id": "E_a12b", "accepted": True, "reason": "Relevant mechanism"}
+    accepted, skipped = _source_index([source], "membrane", None,
+                                       lambda *_: {"sources": [positive]})
+    assert accepted[0][1]["accepted"] is True and not skipped
+    accepted, skipped = _source_index([source], "membrane", None,
+        lambda *_: {"sources": [positive, {"id": "1", "accepted": False}]})
+    assert not accepted and skipped[0]["reason"] == "Ambiguous independent relevance verdict"
