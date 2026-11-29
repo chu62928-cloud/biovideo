@@ -82,7 +82,10 @@ If require_mixed is true, include at least one and at most two generated scenes.
 only diagrams. Make labels and numbers separate timed captions; keep them brief.
 Use the requested language for titles and captions. Do not invent numeric data.
 For a qualitative comparison use clearly stated relative conditions and no invented
-axis values. An explanatory caption supplements an observable mechanism."""
+axis values. For a surface-area-to-volume gas-exchange diagram, show particles
+visibly crossing both membranes. Show a qualitative difference in exchange at
+the membrane under comparable conditions; a static outline or highlights alone
+cannot demonstrate diffusion. An explanatory caption supplements an observable mechanism."""
     count = 3 if task["duration"] <= 30 else 4
     seconds, remainder = divmod(task["duration"], count)
     schedule = [seconds + (index < remainder) for index in range(count)]

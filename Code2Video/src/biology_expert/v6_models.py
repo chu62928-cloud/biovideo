@@ -9,8 +9,9 @@ from .providers import parse_json
 from .state import digest
 from .v6_state import load, save
 
-CAPS = {"deepseek": 30, "wan_t2i": 5, "wan_i2v": 3, "qwen": 8}
-SCENE_CAPS = {"wan_t2i": 2, "wan_i2v": 2, "qwen": 2}
+CAPS = {"deepseek": 30, "wan_t2i": 6, "wan_i2v": 4, "qwen": 10}
+SCENE_CAPS = {"wan_t2i": 2, "wan_i2v": 2}
+QWEN_SCENE_CAPS = {"keyframe_review": 2, "l1_review": 2, "l2_review": 1}
 
 
 class BudgetExhausted(RuntimeError):
@@ -23,16 +24,21 @@ class CallLedger:
         self.rows = load(self.path, [])
         self.caps = CAPS | {"deepseek": min(deepseek_limit, CAPS["deepseek"])}
 
-    def remaining(self, provider, scene=None):
+    def remaining(self, provider, scene=None, purpose=None):
         rows = [row for row in self.rows if row["provider"] == provider]
         remaining = self.caps[provider] - len(rows)
         if scene and provider in SCENE_CAPS:
             count = sum(row["scene_id"] == scene for row in rows)
             remaining = min(remaining, SCENE_CAPS[provider] - count)
+        if provider == "qwen" and scene and purpose is not None:
+            if purpose not in QWEN_SCENE_CAPS:
+                raise ValueError("Unknown Qwen audit purpose: " + purpose)
+            used = sum(row["scene_id"] == scene and row["purpose"] == purpose for row in rows)
+            remaining = min(remaining, QWEN_SCENE_CAPS[purpose] - used)
         return max(0, remaining)
 
     def call(self, provider, purpose, scene, metadata, send):
-        if self.remaining(provider, scene) == 0:
+        if self.remaining(provider, scene, purpose) == 0:
             raise BudgetExhausted(f"{provider} budget exhausted for {scene or 'task'}")
         row = {"call_id": f"v6_{len(self.rows) + 1:03}", "provider": provider, "purpose": purpose,
                "scene_id": scene, "status": "pending", "started": time.time(), **metadata}
@@ -55,6 +61,15 @@ class CallLedger:
         finally:
             row["elapsed_seconds"] = round(time.time() - row["started"], 3)
             save(self.path, self.rows)
+
+    def record_reuse(self, purpose, provenance, scene=None):
+        if any(row["provider"] == "reuse" and row["purpose"] == purpose and row["scene_id"] == scene
+               for row in self.rows):
+            return
+        self.rows.append({"call_id": f"reuse_{len(self.rows) + 1:03}", "provider": "reuse",
+                          "purpose": purpose, "scene_id": scene, "status": "verified",
+                          "billed": False, "provenance": provenance})
+        save(self.path, self.rows)
 
     def summary(self):
         result = {}

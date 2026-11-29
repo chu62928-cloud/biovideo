@@ -109,9 +109,10 @@ def test_budget_persists_per_scene_and_per_task(tmp_path):
     with pytest.raises(BudgetExhausted):
         ledger.call("wan_i2v", "submit", "scene_01", {}, send)
     ledger.call("wan_i2v", "submit", "scene_02", {}, send)
+    ledger.call("wan_i2v", "submit", "scene_03", {}, send)
     with pytest.raises(BudgetExhausted):
-        ledger.call("wan_i2v", "submit", "scene_03", {}, send)
-    assert ledger.summary()["wan_i2v"]["calls"] == 3
+        ledger.call("wan_i2v", "submit", "scene_04", {}, send)
+    assert ledger.summary()["wan_i2v"]["calls"] == 4
 
 
 def test_wan_requires_a_bound_approved_frame(tmp_path):
@@ -130,7 +131,8 @@ def test_routes_and_manim_gate():
     assert repair_route("EVIDENCE", scene()) == "research"
     code = "from manim import *\nclass Diagram(Scene):\n def construct(self):\n"
     assert validate_manim(code + "  self.play(Create(Circle()))") == "Diagram"
-    assert validate_manim(code + "  self.camera.background_color = " + repr("#101820")) == "Diagram"
+    with pytest.raises(ValueError, match="Unsupported Manim"):
+        validate_manim(code + "  self.camera.background_color = " + repr("#101820"))
     with pytest.raises(ValueError, match="Unsupported Manim"):
         validate_manim(code + "  Circle().background_color = " + repr("#101820"))
     for bad in ("Polygon().get_area()", "self.add(Flash())", "Text('stray label')"):

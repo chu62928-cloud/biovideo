@@ -74,7 +74,7 @@ def contact_sheet(items, target, columns=2):
 
 def sample_sheet(video, scene, target, window=None):
     start, end = window or (0, scene["duration"])
-    times = [start + (end-start)*part for part in (.03, .34, .66, .94)]
+    times = [start + (end-start)*part for part in (.025, .34, .66, .986)]
     return contact_sheet([(video, time, f"{scene['scene_id']} | {time:.2f} s (scene)")
                           for time in times], target)
 
@@ -85,6 +85,11 @@ The controlled title and bottom subtitle tracks and the grid timestamp strips ar
 allowed. Only the central visual should have no text. Require the observable
 action, with visually distinct initial and end states. Do not credit captions,
 camera zoom, arrows or generic particles alone as a biological mechanism.
+When the contract calls for membrane diffusion, verify particle positions change
+from one side of the actual drawn membrane to the other; verify the qualitative
+site comparison and do not infer a measured rate. For vessel transit, confirm
+the same cell remains inside the continuous lumen and judge the restored shape
+on the last tile. No spherical endpoint, detached vessel or cell outside the wall.
 Return JSON {morphology_pass:bool,mechanism_pass:bool,no_embedded_text_pass:bool,
 verdict:PASS|REVISE|UNCERTAIN,defect_category:LAYOUT|CODE|MORPHOLOGY|MOTION|EVIDENCE|null,
 actionable_fix:string,time_range:[relative start,relative end]}.

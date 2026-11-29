@@ -9,17 +9,32 @@ import json
 import pathlib
 
 
-# Read and cache once
-_CFG_PATH = pathlib.Path(__file__).with_name("api_config.json")
-if _CFG_PATH.is_file():
-    with _CFG_PATH.open("r", encoding="utf-8") as _f:
-        _CFG = json.load(_f)
-else:
-    _CFG = {}
+def resolve_api_config(workspace=None):
+    """Find the local or shared configuration without exposing its contents."""
+    root = pathlib.Path(workspace).resolve() if workspace else pathlib.Path(__file__).resolve().parents[2]
+    candidates = []
+    override = os.getenv("BIOVIDEO_API_CONFIG")
+    if override:
+        path = pathlib.Path(override).expanduser()
+        candidates.append(path if path.is_absolute() else root / path)
+    for directory in (root, root.parent):
+        candidates.extend(directory / relative for relative in (
+            "api_config.json", "Code2Video/src/api_config.json", "src/api_config.json",
+            "shared/api_config.json",
+        ))
+    paths = list(dict.fromkeys(path.resolve() for path in candidates))
+    for path in paths:
+        if path.is_file():
+            return path
+    raise FileNotFoundError("api_config.json was not found. Checked: " + ", ".join(map(str, paths)))
 
 
 def cfg(svc: str, key: str, default=None):
-    return os.getenv(f"{svc}_{key}".upper(), _CFG.get(svc, {}).get(key, default))
+    override = os.getenv(f"{svc}_{key}".upper())
+    if override is not None:
+        return override
+    with resolve_api_config().open("r", encoding="utf-8") as source:
+        return json.load(source).get(svc, {}).get(key, default)
 
 
 def generate_log_id():

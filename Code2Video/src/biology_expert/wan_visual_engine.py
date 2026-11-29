@@ -13,7 +13,7 @@ from PIL import Image
 from .state import digest
 from .v6_models import _require
 from .v6_state import load, save
-from .visual_spec import visual_prompt
+from .visual_spec import VESSEL_FRAME, is_red_cell_in_vessel, visual_prompt
 
 IMAGE_MODEL = "wan2.6-t2i"
 VIDEO_MODEL = "wan3.0-video"
@@ -31,7 +31,7 @@ class WanVisualEngine:
         self.session = session or requests.Session()
 
     def keyframe(self, scene, spec, folder):
-        prompt = visual_prompt(spec, moving=False) + " Initial pose: " + scene["observable_contract"]["initial_state"]
+        prompt = visual_prompt(spec, moving=False, scene=scene) + " Initial pose: " + scene["observable_contract"]["initial_state"]
         payload = {
             "model": IMAGE_MODEL,
             "input": {"messages": [{"role": "user", "content": [{"text": prompt}]}]},
@@ -50,9 +50,10 @@ class WanVisualEngine:
         return path
 
     def motion(self, scene, spec, keyframe, approval, folder):
-        if approval.get("passed") is not True or approval.get("keyframe_sha256") != digest(keyframe):
+        if (approval.get("passed") is not True or approval.get("spatial_topology_pass") is not True
+            or approval.get("keyframe_sha256") != digest(keyframe)):
             raise ValueError("Image-to-video requires this exact approved keyframe")
-        prompt = visual_prompt(spec, moving=True)
+        prompt = visual_prompt(spec, moving=True, scene=scene)
         payload = {
             "model": VIDEO_MODEL,
             "input": {"prompt": prompt, "media": [{"type": "first_frame", "url":
@@ -161,13 +162,18 @@ def review_keyframe(models, scene, spec, keyframe):
     context = {"entity_morphology": spec["entity_morphology"],
                "forbidden_errors": scene["observable_contract"]["forbidden_errors"],
                "initial_state": scene["observable_contract"]["initial_state"]}
-    review = models.vision("keyframe_review", """Inspect this actual no-text biomedical
-image. Return JSON {morphology_pass:bool,no_embedded_text_pass:bool,actionable_fix:string}.
-Approve only the required morphology, initial state and absence of embedded text.
-Check against this context:\n""" + json.dumps(context, ensure_ascii=False),
-        keyframe, scene["scene_id"])
-    return review | {
-        "keyframe_sha256": digest(keyframe),
-        "passed": review.get("morphology_pass") is True and review.get("no_embedded_text_pass") is True,
-    }
-
+    if is_red_cell_in_vessel(scene):
+        context["required_topology"] = VESSEL_FRAME
+    review = models.vision("keyframe_review", """Inspect this actual no-text biomedical image.
+Return JSON {morphology_pass:bool,no_embedded_text_pass:bool,spatial_topology_pass:bool,
+actionable_fix:string}. Independently verify the visible object morphology, absence of text,
+and containment, attachment and connectivity relationships. If a continuous vessel cutaway
+is specified, both visible walls must trace a connected path through the narrowing and the
+entire red cell must be inside the translucent lumen, not outside, in front of the outer wall,
+or between separated vessel ends. Ambiguous or uninspectable containment must fail.
+On a topology failure, name the concrete composition change needed. Isolated subjects with
+no container must still have coherent spatial relationships.
+Context: """ + json.dumps(context, ensure_ascii=False), keyframe, scene["scene_id"])
+    flags = ("morphology_pass", "no_embedded_text_pass", "spatial_topology_pass")
+    return review | {"keyframe_sha256": digest(keyframe),
+                     "passed": all(review.get(name) is True for name in flags)}
