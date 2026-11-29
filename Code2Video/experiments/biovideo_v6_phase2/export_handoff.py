@@ -50,13 +50,18 @@ def export(root, package, tests, base):
     planned = {scene["scene_id"]: scene for scene in scene_plan}
     evidence = load(root / "evidence.json", [])
     research = load(root / "research_rounds.json", [])
+    trace_rows = [json.loads(line) for line in trace.splitlines()]
+    research_events = [row for row in trace_rows if row.get("type") in
+                       {"research_replan", "research_gap", "research_evidence", "fact_sheet"}
+                       or row.get("event") in {"research_replan", "research_gap", "research_evidence", "fact_sheet"}
+                       or row.get("tool_name") in {"research_replan", "research_gap", "research_evidence", "fact_sheet"}]
     save(package / "2_research_and_plan.json", {
         "task": load(root / "task.json", {}), "storyboard": storyboard,
         "fact_sheet": load(root / "fact_sheet.json"),
         "sources": [{k: item.get(k) for k in ("evidence_id", "url", "title", "evidence_level",
                      "content_sha256", "source_type")} for item in evidence],
         "filter_records": [row for item in research for row in item.get("filters", [])],
-        "research_rounds": research, "network": load(root / "research/network.json", []),
+        "research_rounds": research, "research_events": research_events, "network": load(root / "research/network.json", []),
     })
     approved = bool(scene_ids) and result.get("release_approved") is True and (
         result["release_status"] == "VIDEO_APPROVED" and all(
@@ -78,8 +83,7 @@ def export(root, package, tests, base):
     errors = [json.dumps({k: row.get(k) for k in ("call_id", "provider", "purpose", "status", "http_status",
                                                     "error_type", "provider_code")}, ensure_ascii=False)
               for row in ledger if row.get("status") in {"error", "pending"}]
-    for line in trace.splitlines():
-        row = json.loads(line)
+    for row in trace_rows:
         if row.get("domain_status") in {"FAILED", "REJECTED", "ROLLED_BACK"}:
             errors.append(json.dumps(row, ensure_ascii=False))
     for sid in scene_ids:
@@ -158,6 +162,10 @@ def export(root, package, tests, base):
         "source_commit": head, "source_base": base, "branch": branch,
     })
     raw_trace = root / "failure_traceback.txt"
+    legacy_failure = tests.parent / "regression_initial_failure.log"
+    if legacy_failure.exists():
+        errors.append("[首次离线回归失败，已修复并完整重跑，付费调用前]\n" +
+                      legacy_failure.read_text(encoding="utf-8"))
     prefix = raw_trace.read_text(encoding="utf-8") if raw_trace.exists() else "无未处理异常。\n"
     (package / "7_failure_traceback.txt").write_text(prefix + "\n" +
                        ("\n".join(errors) if errors else "无拦截或回滚记录。") + "\n", encoding="utf-8")

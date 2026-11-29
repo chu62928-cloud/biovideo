@@ -119,6 +119,13 @@ title, design, duration, modality_route, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label}], captions:[{text,start,end,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
 Use exactly the scheduled scene count and integer durations from scene_durations, in order.
+The validator permits one to three timed caption cues per scene. Prefer two concise
+captions, and never produce more than three. Merge closely related explanations
+rather than adding cues. Use at most five plain diagram_labels, 1–35 characters
+each, and an empty list for generated visuals. Use at most four chronological
+non-overlapping states with distinct IDs and condition_label of 1–48 characters.
+A state-bound caption interval must fall wholly within that state. Check these
+counts and ranges for each scene before returning JSON.
 Every frozen claim ID MUST be covered; group compatible claims in a diagram if necessary.
 Before replying, verify that no supplied claim ID was omitted. Each scene
 must visibly change over time. Use GENERATIVE_VISUAL for realistic morphology or

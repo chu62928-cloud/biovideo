@@ -5,7 +5,7 @@ import pytest
 
 from biology_expert.diagram_renderer import diagram_prompt
 from biology_expert.overlay_composer import measure_layout
-from biology_expert.scene_plan import DIAGRAM_CLARITY, validate_plan
+from biology_expert.scene_plan import DIAGRAM_CLARITY, plan, validate_plan
 from biology_expert.v6_research import freeze_facts
 from biology_expert.v6_state import load
 from biology_expert.visual_spec import PREFLIGHT_TEMPLATES, VisualSpecCompiler
@@ -126,3 +126,13 @@ def test_relevance_blocks_irrelevant_abstract_and_agent_switches_back(tmp_path):
     assert history[1]["research_gap"]["missing_mechanisms"]
     assert calls.count("fact_sheet") == 1 and calls.count("research_replan") == 2
     assert any(row[:2] == ("research_replan", "SELECTED") for row in entries)
+
+def test_planner_contract_names_validation_limits():
+    def ask(_, prompt, context):
+        assert "never produce more than three" in prompt
+        assert "at most five plain diagram_labels" in prompt
+        assert "condition_label of 1–48 characters" in prompt
+        assert context["scene_durations"] == [6, 6, 6, 6]
+        return {"scenes": [SCENE] * 4}
+    result = plan({"duration": 24, "scene_max_duration": 6, "backend": "auto"}, FACTS, ask)
+    assert len(result["scenes"]) == 4
