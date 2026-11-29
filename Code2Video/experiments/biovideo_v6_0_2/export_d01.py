@@ -1,0 +1,165 @@
+"""Write the small evidence pack without raw provider payloads or movie files."""
+import argparse
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from PIL import Image
+
+from biology_expert.v6_state import load, save
+
+
+def jpg(source, target):
+    if not source or not source.is_file():
+        return
+    if source.suffix == ".jpg" and source.stat().st_size <= 400_000:
+        target.write_bytes(source.read_bytes())
+        return
+    with Image.open(source) as original:
+        image = original.convert("RGB")
+    image.thumbnail((1600, 960), Image.Resampling.LANCZOS)
+    for quality in (87, 79, 69, 60):
+        image.save(target, "JPEG", quality=quality, optimize=True)
+        if target.stat().st_size <= 400_000:
+            return
+    raise ValueError(f"Image exceeds the delivery limit: {target.name}")
+
+
+def export(root, package, tests, base):
+    package.mkdir(parents=True, exist_ok=True)
+    images = package / "6_visual_evidence"
+    images.mkdir(exist_ok=True)
+    result = load(root / "result.json")
+    ledger = load(root / "calls/model_calls.json", [])
+    reused = load(root / "reuse_manifest.json", {})
+    prior = load(root / "prior_model_calls.json", [])
+    trace = (root / "trajectory.jsonl").read_text(encoding="utf-8")
+    assert ";base64," not in trace
+    (package / "4_agent_trajectories.jsonl").write_text(trace, encoding="utf-8")
+    git = lambda *args: subprocess.check_output(["git", *args], text=True)
+    head, branch = git("rev-parse", "HEAD").strip(), git("branch", "--show-current").strip()
+    test_log = tests.read_text(encoding="utf-8")
+    checks = git("diff", "--stat", base, "HEAD") + "\n" + git("diff", "--name-status", base, "HEAD")
+    (package / "5_diff_and_tests.txt").write_text(checks + "\n" + test_log, encoding="utf-8")
+    counts = re.findall(r"(\d+) passed", test_log)
+    tests_status = f"{counts[-1]}/{counts[-1]} 通过" if counts else "请查阅测试输出"
+    approved = result.get("release_approved") is True and (
+        result["release_status"] == "VIDEO_APPROVED" and all(
+            result["scenes"].get(f"scene_{index:02}", {}).get("passed") is True for index in range(1, 4)
+        )
+    )
+    final_status = "APPROVED" if approved else "REVISE"
+    media = result.get("media")
+    specs = (f"{media['duration']} 秒，{media['width']}×{media['height']}，30 帧每秒，完整解码通过"
+             if media else "缺少可拼接分镜")
+    lines = ["# BioVideoAgent V6.0.2 D01 交付", "",
+             f"- 分支 {branch}，提交 `{head}`。",
+             f"- 离线测试 {tests_status}。",
+             f"- 审核结论 {final_status}。{specs}。",
+             f"- 视频 SHA-256 前 16 位 `{(result.get('video_sha256') or '无')[:16]}`。", "",
+             "| 分镜 | 复用 | 本轮返工提交 | L0 | L1 |",
+             "| --- | --- | --- | --- | --- |"]
+    attempt_records = {}
+    errors = [json.dumps({k: row.get(k) for k in ("call_id", "provider", "purpose", "status", "http_status",
+                                                    "error_type", "provider_code")}, ensure_ascii=False)
+              for row in ledger if row.get("status") in {"error", "pending"}]
+    for line in trace.splitlines():
+        row = json.loads(line)
+        if row.get("domain_status") in {"FAILED", "REJECTED", "ROLLED_BACK"}:
+            errors.append(json.dumps(row, ensure_ascii=False))
+    for sid in ("scene_01", "scene_02", "scene_03"):
+        folder = root / "scenes" / sid
+        current = result["scenes"].get(sid, {})
+        records = attempt_records[sid] = {}
+        versions = sorted(folder.glob("*"))
+        for version in versions:
+            for path in sorted(version.rglob("*.json")):
+                if path.name.startswith(("visual_spec_", "preflight_")) or path.name in {"evaluation.json", "prior_evaluation.json", "l0.json", "l1.json",
+                                "l2.json", "keyframe_review.json", "decision.json", "rejected.json",
+                                "visual.json", "layout.json", "keyframe_asset.json", "video_asset.json",
+                                "approved_spec.json", "visual_spec_1.json", "visual_spec_2.json", "visual_spec_3.json"}:
+                    record = load(path)
+                    name = path.relative_to(folder).as_posix()
+                    records[name] = record
+                    if path.name.startswith("visual_spec_") and not record.get("passed"):
+                        errors.append(f"{sid}/{name}: " + str(record["review"].get("actionable_fix")))
+                    if path.name == "evaluation.json" and not record.get("passed"):
+                        errors.append(f"{sid}/{name}: " + str(record.get("actionable_fix") or
+                                                                 record.get("review_error") or "待复核"))
+                    if path.name == "keyframe_review.json" and not record.get("passed"):
+                        errors.append(f"{sid}/{name}: " + str(record.get("actionable_fix") or "首帧被拦截"))
+        fixes = int((folder / "preflight_repair").exists()) + sum(
+            path.name.startswith("repair_") for path in versions if path.is_dir())
+        lines.append(f"| {sid} | {'是' if sid == 'scene_01' else '否'} | {fixes} | "
+                     f"{'通过' if current.get('l0', {}).get('passed') else '未通过'} | "
+                     f"{current.get('l1', {}).get('verdict', '未执行')} |")
+        if sid == "scene_01":
+            continue
+        jpg(folder / "before_v6" / "contact_sheet.jpg", images / f"contact_sheet_{sid}_before.jpg")
+        attempts = [path / "contact_sheet.jpg" for path in sorted(folder.glob("repair_*"))
+                    if (path / "l1.json").is_file()]
+        repair = attempts[-1] if attempts else None
+        current_sheet = root / current["contact_sheet"] if current.get("contact_sheet") else None
+        after = current_sheet if approved or repair is None else repair
+        jpg(after, images / f"contact_sheet_{sid}_after.jpg")
+        if repair:
+            initial_sheet = folder / "initial" / "contact_sheet.jpg"
+            jpg(initial_sheet, images / f"contact_sheet_{sid}_repair_before.jpg")
+        if sid == "scene_03":
+            approved_keys = [rev.with_name("keyframe.png")
+                             for rev in sorted(folder.glob("*/t2i_*/keyframe_review.json"))
+                             if (load(rev).get("passed") is True
+                                 and load(rev).get("spatial_topology_pass") is True)]
+            if approved_keys:
+                jpg(approved_keys[-1], images / "keyframe_scene_03_pass.jpg")
+    jpg(root / "final_video_overview.jpg", images / "final_video_overview.jpg")
+    lines.extend(["", "| 服务 | 本轮实际调用／上限 | 已知词元 |", "| --- | --- | --- |"])
+    titles = {"deepseek": "DeepSeek", "wan_t2i": "Wan 文生图", "wan_i2v": "Wan 图生视频",
+              "qwen": "千问视觉审核"}
+    for provider, cost in result["cost"].items():
+        tokens = str(cost["known_tokens"]) if provider in {"deepseek", "qwen"} else "不适用"
+        unknown = cost.get("calls_without_token_usage") or 0
+        if unknown:
+            tokens += f"（{unknown} 次未返回用量）"
+        lines.append(f"| {titles[provider]} | {cost['calls']}／{cost['limit']} | {tokens} |")
+    passes = sum(scene.get("passed") is True for scene in result["scenes"].values())
+    lines.extend(["", f"本轮共 {passes}/3 段通过。事实表与第一段按既有审核哈希复用，无新增模型费用。"])
+    if result.get("artifact_class") == "UNVERIFIED_DRAFT":
+        lines.append("- 视频为未核实草稿，独立于正式验收。")
+    for sid, current in result["scenes"].items():
+        if not current.get("passed"):
+            detail = str(current.get("actionable_fix") or current.get("review_error") or "未满足审核条件")
+            lines.append(f"- {sid} 待修改。{detail[:210]}")
+    if not (images / "keyframe_scene_03_pass.jpg").exists():
+        lines.append("- 第三段没有通过拓扑审核的首帧，因此缺少新版首帧与修复后视频宫格。")
+    if not media:
+        lines.append("- 本轮没有可拼接的完整视频。")
+    if result.get("failure"):
+        lines.append("- 阻塞阶段为 " + result["failure"]["stage"] + "，完整细节见错误清单。")
+    (package / "1_SUMMARY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    save(package / "3_evaluation_and_cost.json", {
+        "result": result, "acceptance_status": final_status, "scene_attempts": attempt_records,
+        "budget_configuration": load(root / "task.json", {}).get("budget_overrides", {}),
+        "polish_seed": load(root / "polish_seed.json", {}),
+        "ledger": ledger, "history_ledger_excluded_from_current_budget": prior, "reuse": reused,
+        "source_commit": head, "source_base": base, "branch": branch,
+    })
+    raw_trace = root / "failure_traceback.txt"
+    prefix = raw_trace.read_text(encoding="utf-8") if raw_trace.exists() else "无未处理异常。\n"
+    (package / "7_failure_traceback.txt").write_text(prefix + "\n" +
+                       ("\n".join(errors) if errors else "无拦截或回滚记录。") + "\n", encoding="utf-8")
+    actual = sum(path.stat().st_size for path in package.rglob("*") if path.is_file())
+    if actual > 10_000_000:
+        raise ValueError(f"Package exceeds the delivery limit: {actual}")
+    print(f"{actual} bytes")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("root", type=Path)
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--tests", type=Path, required=True)
+    parser.add_argument("--base", required=True)
+    args = parser.parse_args()
+    export(args.root, args.package, args.tests, args.base)

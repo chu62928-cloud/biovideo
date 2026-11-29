@@ -59,7 +59,8 @@ def test_vis_spec_is_revised_before_any_visual_requests(tmp_path):
     def ask(purpose, _, context):
         calls.append(purpose)
         if purpose == "visual_spec":
-            return {"entity_morphology": "one shape", "single_motion_action": "one stretch",
+            return {"entity_morphology": "one revised shape" if "previous_attempt" in context else "one shape",
+                    "single_motion_action": "one stretch",
                     "camera_and_lighting": "locked", "negative_constraints": ["no duplicates"],
                     "no_text_constraint": True}
         return {"decision": "PASS" if "previous_attempt" in context else "REVISE"}

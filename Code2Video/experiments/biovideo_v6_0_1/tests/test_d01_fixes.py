@@ -60,7 +60,7 @@ def test_manim_accepts_safe_expressions_and_prompt_agrees():
 
 
 def test_qwen_limits_are_independent_and_count_failed_calls(tmp_path):
-    budget = CallLedger(tmp_path)
+    budget = CallLedger(tmp_path, overrides={"keyframe_review_limit": 2, "qwen_limit": 10})
     send = lambda _: ({}, None, {})
     scene_id = "scene_03"
     for _ in range(2):
@@ -76,7 +76,7 @@ def test_qwen_limits_are_independent_and_count_failed_calls(tmp_path):
         budget.call("qwen", "l1_review", scene_id, {}, send)
     assert budget.remaining("qwen") == 6
     budget.record_reuse("scene_01", {"video_sha256": "digest"}, "scene_01")
-    assert CallLedger(tmp_path).remaining("qwen") == 6
+    assert CallLedger(tmp_path, overrides={"keyframe_review_limit": 2, "qwen_limit": 10}).remaining("qwen") == 6
 
 
 def test_wan_repair_uses_feedback_before_static_fallback(tmp_path, monkeypatch):

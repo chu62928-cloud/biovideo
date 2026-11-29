@@ -21,6 +21,8 @@ def main():
     parser.add_argument("--evidence-cache", type=Path)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    from biology_expert.v6_models import add_limit_arguments, limit_overrides
+    add_limit_arguments(parser)
     args = parser.parse_args()
     root = args.output.resolve()
     task_path = root / "task.json"
@@ -44,6 +46,11 @@ def main():
     task["budget"] = budget
     if engine == "v6":
         task.update(engine=engine, require_mixed=args.require_mixed)
+        overrides = (existing or {}).get("budget_overrides", {}) | limit_overrides(args)
+        if overrides:
+            task["budget_overrides"] = overrides
+    elif limit_overrides(args):
+        parser.error("Provider quota overrides require V6")
     if args.dry_run:
         print(json.dumps(task | {"external_video_submission": False}, ensure_ascii=False))
         return

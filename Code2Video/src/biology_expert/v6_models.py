@@ -9,9 +9,35 @@ from .providers import parse_json
 from .state import digest
 from .v6_state import load, save
 
-CAPS = {"deepseek": 30, "wan_t2i": 6, "wan_i2v": 4, "qwen": 10}
-SCENE_CAPS = {"wan_t2i": 2, "wan_i2v": 2}
-QWEN_SCENE_CAPS = {"keyframe_review": 2, "l1_review": 2, "l2_review": 1}
+CAPS = {"deepseek": 30, "wan_t2i": 6, "wan_i2v": 4, "qwen": 12}
+QWEN_SCENE_CAPS = {"keyframe_review": 3, "l1_review": 2, "l2_review": 1}
+
+
+LIMIT_OPTIONS = {
+    "keyframe_review_limit": "keyframe-review-limit",
+    "video_review_limit": "video-review-limit",
+    "wan_t2i_limit": "wan-t2i-limit",
+    "wan_i2v_limit": "wan-i2v-limit",
+    "qwen_limit": "qwen-limit",
+}
+
+
+def add_limit_arguments(parser):
+    def positive(value):
+        import argparse
+        try:
+            result = int(value)
+        except ValueError:
+            result = 0
+        if result < 1:
+            raise argparse.ArgumentTypeError("must be a positive integer")
+        return result
+    for option, flag in LIMIT_OPTIONS.items():
+        parser.add_argument("--" + flag, dest=option, type=positive)
+
+
+def limit_overrides(args):
+    return {name: getattr(args, name) for name in LIMIT_OPTIONS if getattr(args, name) is not None}
 
 
 class BudgetExhausted(RuntimeError):
@@ -19,22 +45,34 @@ class BudgetExhausted(RuntimeError):
 
 
 class CallLedger:
-    def __init__(self, root, deepseek_limit=30):
+    def __init__(self, root, deepseek_limit=30, overrides=None):
         self.path = Path(root) / "model_calls.json"
         self.rows = load(self.path, [])
+        limits = overrides or {}
+        if any(name not in LIMIT_OPTIONS or type(value) is not int or value < 1
+               for name, value in limits.items()):
+            raise ValueError("Invalid budget overrides")
         self.caps = CAPS | {"deepseek": min(deepseek_limit, CAPS["deepseek"])}
+        for provider in ("wan_t2i", "wan_i2v", "qwen"):
+            self.caps[provider] = limits.get(provider + "_limit", self.caps[provider])
+        self.qwen_caps = QWEN_SCENE_CAPS | {
+            "keyframe_review": limits.get("keyframe_review_limit", 3),
+            "l1_review": limits.get("video_review_limit", 2),
+        }
+        self.scene_caps = {"wan_t2i": self.qwen_caps["keyframe_review"],
+                           "wan_i2v": self.qwen_caps["l1_review"]}
 
     def remaining(self, provider, scene=None, purpose=None):
         rows = [row for row in self.rows if row["provider"] == provider]
         remaining = self.caps[provider] - len(rows)
-        if scene and provider in SCENE_CAPS:
+        if scene and provider in self.scene_caps:
             count = sum(row["scene_id"] == scene for row in rows)
-            remaining = min(remaining, SCENE_CAPS[provider] - count)
+            remaining = min(remaining, self.scene_caps[provider] - count)
         if provider == "qwen" and scene and purpose is not None:
             if purpose not in QWEN_SCENE_CAPS:
                 raise ValueError("Unknown Qwen audit purpose: " + purpose)
             used = sum(row["scene_id"] == scene and row["purpose"] == purpose for row in rows)
-            remaining = min(remaining, QWEN_SCENE_CAPS[purpose] - used)
+            remaining = min(remaining, self.qwen_caps[purpose] - used)
         return max(0, remaining)
 
     def call(self, provider, purpose, scene, metadata, send):
@@ -88,10 +126,10 @@ class CallLedger:
 
 
 class PhaseModels:
-    def __init__(self, root, limit):
+    def __init__(self, root, limit, overrides=None):
         self.root = Path(root) / "calls"
         self.root.mkdir(parents=True, exist_ok=True)
-        self.ledger = CallLedger(self.root, limit)
+        self.ledger = CallLedger(self.root, limit, overrides)
 
     def ask(self, purpose, instruction, context, scene=None):
         from gpt_request import request_deepseek_token

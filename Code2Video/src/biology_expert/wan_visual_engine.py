@@ -13,7 +13,7 @@ from PIL import Image
 from .state import digest
 from .v6_models import _require
 from .v6_state import load, save
-from .visual_spec import VESSEL_FRAME, is_red_cell_in_vessel, visual_prompt
+from .visual_spec import VESSEL_FRAME, is_red_cell_in_vessel, negative_prompt, visual_prompt
 
 IMAGE_MODEL = "wan2.6-t2i"
 VIDEO_MODEL = "wan3.0-video"
@@ -30,15 +30,27 @@ class WanVisualEngine:
         self.ledger = ledger
         self.session = session or requests.Session()
 
+    def image_request(self, scene, spec):
+        prompt = visual_prompt(spec, moving=False, scene=scene)
+        return {"model": IMAGE_MODEL,
+                "input": {"messages": [{"role": "user", "content": [{"text": prompt}]}]},
+                "parameters": {"size": "1600*900", "n": 1, "watermark": False,
+                               "prompt_extend": False, "negative_prompt": negative_prompt(spec, scene)}}
+
+    def video_request(self, scene, spec, keyframe):
+        # Wan3.0 does not document a negative_prompt parameter.
+        return {"model": VIDEO_MODEL,
+                "input": {"prompt": visual_prompt(spec, moving=True, scene=scene),
+                          "media": [{"type": "first_frame", "url":
+                                     "data:image/png;base64," + base64.b64encode(keyframe.read_bytes()).decode()}]},
+                "parameters": {"resolution": "480P", "duration": 5, "ratio": "adaptive",
+                               "audio": False, "watermark": False, "prompt_extend": False}}
+
     def keyframe(self, scene, spec, folder):
-        prompt = visual_prompt(spec, moving=False, scene=scene) + " Initial pose: " + scene["observable_contract"]["initial_state"]
-        payload = {
-            "model": IMAGE_MODEL,
-            "input": {"messages": [{"role": "user", "content": [{"text": prompt}]}]},
-            "parameters": {"size": "1600*900", "n": 1, "watermark": False, "prompt_extend": False},
-        }
+        payload = self.image_request(scene, spec)
+        prompt = payload["input"]["messages"][0]["content"][0]["text"]
         path = folder / "keyframe.png"
-        link, meta = self._request("wan_t2i", scene["scene_id"], folder, payload, prompt)
+        link, meta = self._request("wan_t2i", scene["scene_id"], folder, payload, prompt, digest(payload))
         if not path.exists():
             download = folder / "keyframe_download"
             self._download(link, download)
@@ -53,14 +65,8 @@ class WanVisualEngine:
         if (approval.get("passed") is not True or approval.get("spatial_topology_pass") is not True
             or approval.get("keyframe_sha256") != digest(keyframe)):
             raise ValueError("Image-to-video requires this exact approved keyframe")
-        prompt = visual_prompt(spec, moving=True, scene=scene)
-        payload = {
-            "model": VIDEO_MODEL,
-            "input": {"prompt": prompt, "media": [{"type": "first_frame", "url":
-                "data:image/png;base64," + base64.b64encode(keyframe.read_bytes()).decode()}]},
-            "parameters": {"resolution": "480P", "duration": 5, "ratio": "adaptive",
-                           "audio": False, "watermark": False, "prompt_extend": False},
-        }
+        payload = self.video_request(scene, spec, keyframe)
+        prompt = payload["input"]["prompt"]
         path = folder / "wan_raw.mp4"
         identity = digest({"prompt": prompt, "keyframe_sha256": digest(keyframe)})
         link, meta = self._request("wan_i2v", scene["scene_id"], folder, payload, prompt, identity)
@@ -167,7 +173,7 @@ def review_keyframe(models, scene, spec, keyframe):
     review = models.vision("keyframe_review", """Inspect this actual no-text biomedical image.
 Return JSON {morphology_pass:bool,no_embedded_text_pass:bool,spatial_topology_pass:bool,
 actionable_fix:string}. Independently verify the visible object morphology, absence of text,
-and containment, attachment and connectivity relationships. If a continuous vessel cutaway
+and containment, attachment and connectivity relationships. If a translucent longitudinal cutaway cross-section or continuous translucent vessel
 is specified, both visible walls must trace a connected path through the narrowing and the
 entire red cell must be inside the translucent lumen, not outside, in front of the outer wall,
 or between separated vessel ends. Ambiguous or uninspectable containment must fail.

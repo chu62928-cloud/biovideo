@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from .code2video_adapter import probe
 from .overlay_composer import ffmpeg, font, layout_report
-from .scene_plan import scene_context
+from .scene_plan import DIAGRAM, scene_context
 from .state import digest
 
 CATEGORIES = {"LAYOUT", "CODE", "MORPHOLOGY", "MOTION", "EVIDENCE"}
@@ -80,9 +80,20 @@ def sample_sheet(video, scene, target, window=None):
 
 
 def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=None):
+    diagram = scene.get("modality_route") == DIAGRAM
+    clarity_rules = (
+        "Central Manim diagram labels and a small legend are allowed and required. Check that neither "
+        "entity nor legend is obscured, no numeric measurements or rates are invented, same-class "
+        "particles are exactly the same color on both sides, both comparison entities are visible "
+        "in the opening tile around 0.15s, and the sphere is one perimeter with uniform fill and no "
+        "nucleus-like inner circle. Set visual_clarity_pass false if any criterion fails. "
+        "For oxygen conventions O2 and O₂ are chemical labels, not quantitative measurements. "
+        "Return visual_clarity_pass (bool)."
+        if diagram else "The central Wan visual must have no embedded text. Return no_embedded_text_pass (bool)."
+    )
     prompt = """Inspect four chronological timestamps from this actual composed scene.
 The controlled title and bottom subtitle tracks and the grid timestamp strips are
-allowed. Only the central visual should have no text. Require the observable
+allowed. Require the observable
 action, with visually distinct initial and end states. Do not credit captions,
 camera zoom, arrows or generic particles alone as a biological mechanism.
 When the contract calls for membrane diffusion, verify particle positions change
@@ -90,15 +101,16 @@ from one side of the actual drawn membrane to the other; verify the qualitative
 site comparison and do not infer a measured rate. For vessel transit, confirm
 the same cell remains inside the continuous lumen and judge the restored shape
 on the last tile. No spherical endpoint, detached vessel or cell outside the wall.
-Return JSON {morphology_pass:bool,mechanism_pass:bool,no_embedded_text_pass:bool,
+Return JSON {morphology_pass:bool,mechanism_pass:bool,
 verdict:PASS|REVISE|UNCERTAIN,defect_category:LAYOUT|CODE|MORPHOLOGY|MOTION|EVIDENCE|null,
 actionable_fix:string,time_range:[relative start,relative end]}.
 Assess only the scene's frozen claims. For a quantitative diagram, also check that
 visual encodings do not imply invented measurements. For uncertainty use a local time range.
-Context: """ + json.dumps(scene_context(scene, facts) | {"supplemental_evidence": supplement},
+""" + clarity_rules + "\nContext: " + json.dumps(scene_context(scene, facts) | {"supplemental_evidence": supplement},
                            ensure_ascii=False)
     result = models.vision(purpose, prompt, sheet, scene["scene_id"])
-    flags = {key: result.get(key) for key in ("morphology_pass", "mechanism_pass", "no_embedded_text_pass")}
+    flags = {key: result.get(key) for key in ("morphology_pass", "mechanism_pass",
+                                            "visual_clarity_pass" if diagram else "no_embedded_text_pass")}
     verdict = result.get("verdict")
     if verdict not in {"PASS", "REVISE", "UNCERTAIN"} or any(type(v) is not bool for v in flags.values()):
         verdict = "UNCERTAIN"
@@ -107,6 +119,8 @@ Context: """ + json.dumps(scene_context(scene, facts) | {"supplemental_evidence"
     category = result.get("defect_category")
     if verdict != "PASS" and category not in CATEGORIES:
         category = "MORPHOLOGY" if flags["morphology_pass"] is False else "MOTION"
+    if diagram and flags.get("visual_clarity_pass") is False:
+        category = "MORPHOLOGY" if flags["morphology_pass"] is False else "LAYOUT"
     flags["evidence"] = True if verdict == "PASS" else False if category == "EVIDENCE" else None
     flags["visual_layout"] = True if verdict == "PASS" else False if category == "LAYOUT" else None
     return result | {"verdict": verdict, "defect_category": category,

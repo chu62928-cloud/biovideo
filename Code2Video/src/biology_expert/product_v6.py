@@ -23,13 +23,14 @@ ROUTING = {"LAYOUT": "overlay", "CODE": "manim", "MORPHOLOGY": "visual_spec",
 
 
 def repair_route(category, scene):
-    if category in {"MORPHOLOGY", "MOTION"} and scene["modality_route"] != GENERATIVE:
+    if category in {"MORPHOLOGY", "MOTION", "LAYOUT"} and scene["modality_route"] != GENERATIVE:
         return "manim"
     return ROUTING.get(category)
 
 
 def _repaired_check(category, before):
-    return {"LAYOUT": "layout" if before["checks"].get("layout") is False else "visual_layout",
+    return {"LAYOUT": "visual_clarity_pass" if before["checks"].get("visual_clarity_pass") is False else
+                      "layout" if before["checks"].get("layout") is False else "visual_layout",
             "CODE": "decode_and_duration", "MORPHOLOGY": "morphology_pass",
             "MOTION": "motion" if before["checks"].get("motion") is False else
                       "continuity" if before["checks"].get("continuity") is False else "mechanism_pass",
@@ -41,7 +42,7 @@ class LessonRun:
         self.root, self.task = Path(root), task
         self.root.mkdir(parents=True, exist_ok=True)
         self.state = RunState(self.root)
-        self.models = models or PhaseModels(self.root, task["budget"])
+        self.models = models or PhaseModels(self.root, task["budget"], task.get("budget_overrides"))
         self.wan = WanVisualEngine(self.models.ledger)
         self.overlay = OverlayComposer()
         self.compiler = VisualSpecCompiler(self.ask)
@@ -96,6 +97,8 @@ class LessonRun:
             "release_status": "FALLBACK_APPROVED" if approved and fallback else
                               "VIDEO_APPROVED" if approved else "VIDEO_CANDIDATE" if video else "RENDER_FAILED",
             "generation_status": "RENDERED" if video else "NOT_RENDERED",
+            "release_approved": approved,
+            "artifact_class": ("APPROVED" if approved else "UNVERIFIED_DRAFT" if video else None),
             "video_path": video.name if video else None, "video_sha256": digest(video) if video else None,
             "media": media, "failure": failure, "scenes": working,
             "cost": self.models.ledger.summary(),
@@ -197,7 +200,7 @@ class LessonRun:
             if not source.exists():
                 continue
             try:
-                validate_manim(source.read_text(encoding="utf-8"))
+                validate_manim(source.read_text(encoding="utf-8"), scene.get("diagram_labels", ()))
             except (SyntaxError, ValueError):
                 continue
             folder = scene_dir / "code_revalidation"
@@ -244,10 +247,13 @@ class LessonRun:
                                       previous_code=source_path.read_text(encoding="utf-8") if source_path.exists() else None)
                     if route == "revalidate_code":
                         code = inputs["previous_code"]
+                    elif (folder.parent / "diagram_template.py").exists() and folder.name == "initial":
+                        code = (folder.parent / "diagram_template.py").read_text(encoding="utf-8")
+                        self.state.event("diagram_source", "DETERMINISTIC_TEMPLATE", {"sha256": digest(code)}, sid)
                     else:
                         code = self.ask("diagram_repair" if before else "diagram_code",
                                         diagram_prompt(), inputs)["code"]
-                    raw = render_diagram(code, folder)
+                    raw = render_diagram(code, folder, labels=scene.get("diagram_labels", ()))
                     mode = "MANIM"
                 if raw is None:
                     raise ValueError("No audited visual plate available")
@@ -329,9 +335,8 @@ class LessonRun:
             if key:
                 return self.fallback(sid, scene, folder, key, "I2V retries exhausted")
             raise BudgetExhausted("I2V quota exhausted and no approved image is available")
-        spec = self.compiler.compile(folder, scene, facts, feedback)
         if key is None:
-            for n in range(1, 3):
+            for n in range(1, budget.scene_caps["wan_t2i"] + 1):
                 image_dir = folder / f"t2i_{n}"
                 old = load(image_dir / "keyframe_review.json")
                 if old:
@@ -342,8 +347,7 @@ class LessonRun:
                     raise BudgetExhausted("Keyframe and video review slots are required")
                 if not budget.remaining("wan_t2i", sid) and not (image_dir / "wan_t2i_submission.json").exists():
                     break
-                if feedback and n > 1:
-                    spec = self.compiler.compile(image_dir, scene, facts, feedback)
+                spec = self.compiler.compile(image_dir, scene, facts, feedback, phase="initial")
                 try:
                     key = self.wan.keyframe(scene, spec, image_dir)
                 except (WanError, requests.RequestException, OSError) as error:
@@ -358,9 +362,8 @@ class LessonRun:
                 feedback = approval.get("actionable_fix")
             if not approval or not approval.get("passed"):
                 raise ValueError("No morphology and topology approved Wan keyframe: " + str(feedback or ""))
-        elif key.parent.parent == folder:
-            spec = load(key.parent / "approved_spec.json", spec)
-        for n in range(1, (2 if repair else 3)):
+        spec = self.compiler.compile(folder, scene, facts, before.get("actionable_fix") if before else None)
+        for n in range(1, (2 if repair else budget.scene_caps["wan_i2v"] + 1)):
             attempt = folder / f"i2v_{n}"
             rejected = load(attempt / "rejected.json")
             if rejected:
@@ -426,7 +429,9 @@ class LessonRun:
 
     def stitch(self, scenes):
         clips = [self.state.data["scenes"][scene["scene_id"]] for scene in scenes]
-        target = self.root / "final_video.mp4"
+        approved = all(item.get("passed") and item.get("l0", {}).get("passed") is True
+                       and item.get("l1", {}).get("verdict") == "PASS" for item in clips)
+        target = self.root / ("final_video.mp4" if approved else "UNVERIFIED_DRAFT.mp4")
         inputs = [part for clip in clips for part in ("-i", self.root / clip["video"])]
         streams = "".join(f"[{index}:v]" for index in range(len(clips)))
         ffmpeg("-y", *inputs, "-filter_complex", f"{streams}concat=n={len(clips)}:v=1:a=0[out]",

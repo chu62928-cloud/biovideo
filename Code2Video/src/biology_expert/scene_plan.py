@@ -55,9 +55,17 @@ def validate_plan(value, facts, total_duration, backend="auto"):
             if (not isinstance(cue["text"], str) or not cue["text"].strip()
                 or not 0 <= cue["start"] < cue["end"] <= duration):
                 raise ValueError("Invalid caption text or interval")
+        labels = scene.get("diagram_labels", [])
+        if (not isinstance(labels, list) or len(labels) > 5 or any(
+            not isinstance(label, str) or not 1 <= len(label.strip()) <= 35 for label in labels
+        )):
+            raise ValueError("Invalid diagram labels")
+        if labels and route != DIAGRAM:
+            raise ValueError("Generated visuals cannot contain diagram labels")
         timeline.append({
             **{k: scene[k] for k in ("title", "design", "captions", "modality_route",
                                     "duration", "observable_contract")},
+            **({"diagram_labels": scene["diagram_labels"]} if "diagram_labels" in scene else {}),
             "scene_id": f"scene_{index:02}", "start": start, "end": start + duration,
         })
         start += duration
@@ -70,14 +78,17 @@ def validate_plan(value, facts, total_duration, backend="auto"):
 
 def plan(task, facts, ask):
     prompt = """Build a storyboard using only frozen claims. Return a JSON object {scenes:[{
-title, design, duration, modality_route, captions:[{text,start,end}],
+title, design, duration, modality_route, diagram_labels:[string], captions:[{text,start,end}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
 Use exactly the scheduled scene count and integer durations from scene_durations, in order.
 Every frozen claim ID MUST be covered; group compatible claims in a diagram if necessary.
 Before replying, verify that no supplied claim ID was omitted. Each scene
 must visibly change over time. Use GENERATIVE_VISUAL for realistic morphology or
-one clearly readable organic deformation, and PROGRAMMATIC_DIAGRAM for precise
-comparisons, charts and multistep teaching mechanisms. Include at least one diagram.
+one clearly readable organic deformation, and PROGRAMMATIC_DIAGRAM for precise comparisons, charts and teaching mechanisms.
+Declare short non-numeric diagram_labels for visible entities and legends. No labels
+in generated Wan visuals. For comparison diagrams show both subjects from frame zero,
+use one color per scientific entity class, and show anucleate comparators with a single
+uniform interior. Include at least one diagram.
 If require_mixed is true, include at least one and at most two generated scenes. For the manim backend use
 only diagrams. Make labels and numbers separate timed captions; keep them brief.
 Use the requested language for titles and captions. Do not invent numeric data.

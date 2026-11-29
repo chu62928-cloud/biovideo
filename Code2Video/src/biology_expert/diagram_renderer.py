@@ -14,38 +14,46 @@ SurroundingRectangle""".split())
 ANIMATIONS = set("""Create Uncreate FadeIn FadeOut GrowFromCenter GrowArrow Transform
 ReplacementTransform TransformFromCopy MoveAlongPath Indicate AnimationGroup LaggedStart""".split())
 MATH = {"sqrt", "sin", "cos", "tan", "asin", "acos", "atan2", "hypot"}
-BUILTINS = {"range", "abs", "min", "max", "round", "len", "enumerate", "zip", "sum"}
-FUNCTIONS = SHAPES | ANIMATIONS | MATH | BUILTINS | {"linear", "smooth"}
-BLOCKED_SYNTAX = {"While", "Import", "Lambda", "Try", "With", "AsyncFor", "Await"}
+BUILTINS = {"range", "abs", "min", "max", "round", "len", "enumerate", "zip", "sum",
+            "list", "tuple", "dict", "set"}
+NUMPY = {"array", "linspace", "sin", "cos", "sqrt", "clip", "pi", "arctan2"}
+CONTAINER_METHODS = {"append", "extend", "pop", "insert", "clear", "copy", "keys",
+                     "values", "items", "get", "format", "join", "strip", "lower", "upper"}
+FUNCTIONS = SHAPES | ANIMATIONS | MATH | BUILTINS | (NUMPY - {"pi"}) | {"linear", "smooth", "Text"}
+BLOCKED_SYNTAX = {"While", "Lambda", "Try", "With", "AsyncFor", "Await"}
 BLOCKED_CALLS = {"open", "eval", "exec", "compile", "__import__", "getattr", "setattr",
                  "globals", "locals", "input", "breakpoint", "os", "subprocess"}
 BLOCKED_ATTRIBUTES = {"background_color", "get_area", "camera", "config"}
 METHODS = set("""play wait add remove move_to shift scale stretch rotate next_to align_to
 to_edge set_color set_fill set_stroke set_opacity set_z_index arrange copy
 get_center get_left get_right get_top get_bottom get_start get_end point_from_proportion
-set_points_as_corners set_points_smoothly c2p get_origin append""".split())
-NODES = (ast.Module, ast.ImportFrom, ast.alias, ast.ClassDef, ast.FunctionDef, ast.arguments,
+set_points_as_corners set_points_smoothly c2p get_origin""".split()) | CONTAINER_METHODS
+NODES = (ast.Module, ast.ImportFrom, ast.Import, ast.alias, ast.ClassDef, ast.FunctionDef, ast.arguments,
          ast.arg, ast.Expr, ast.Assign, ast.Name, ast.Load, ast.Store, ast.Attribute, ast.Call,
          ast.keyword, ast.Constant, ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div,
          ast.USub, ast.UAdd, ast.Mod, ast.Pow, ast.FloorDiv, ast.AugAssign, ast.If, ast.IfExp,
          ast.Compare, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.BoolOp,
-         ast.And, ast.Or, ast.Not, ast.ListComp, ast.comprehension, ast.Pass, ast.Tuple, ast.List, ast.For, ast.Starred, ast.Subscript, ast.Slice)
+         ast.And, ast.Or, ast.Not, ast.ListComp, ast.comprehension, ast.Pass, ast.Dict, ast.Set, ast.Tuple, ast.List, ast.For, ast.Starred, ast.Subscript, ast.Slice)
 CONSTANTS = set("""ORIGIN UP DOWN LEFT RIGHT UL UR DL DR PI TAU DEGREES BLUE BLUE_A BLUE_B
 BLUE_C BLUE_D BLUE_E RED RED_A RED_B RED_C RED_D RED_E WHITE BLACK GRAY GREY YELLOW
 YELLOW_A GOLD GREEN TEAL PURPLE PINK ORANGE MAROON LIGHT_GRAY DARK_GRAY""".split())
 
 
-def validate_manim(code):
+def validate_manim(code, labels=()):
     tree = ast.parse(code)
-    imports = [node for node in tree.body if isinstance(node, ast.ImportFrom)]
+    imports = [node for node in tree.body if isinstance(node, (ast.ImportFrom, ast.Import))]
     classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
     if (len(classes) != 1 or len(tree.body) != len(imports) + 1
-        or sum(node.module == "manim" for node in imports) != 1
-        or len(imports) not in (1, 2) or tree.body[-1] is not classes[0]):
+        or sum(getattr(node, "module", None) == "manim" for node in imports) != 1
+        or len(imports) not in (1, 2, 3) or tree.body[-1] is not classes[0]):
         raise ValueError("Expected Manim imports followed by one Scene class")
     for imported in imports:
-        symbols = MATH if imported.module == "math" else (
-            SHAPES | ANIMATIONS | CONSTANTS | {"Scene", "*", "linear", "smooth"}
+        if isinstance(imported, ast.Import):
+            if len(imported.names) != 1 or imported.names[0].name != "numpy" or imported.names[0].asname != "np":
+                raise ValueError("Only allowed Manim, math and numpy symbols can be imported")
+            continue
+        symbols = NUMPY if imported.module == "numpy" else MATH if imported.module == "math" else (
+            SHAPES | ANIMATIONS | CONSTANTS | {"Scene", "*", "linear", "smooth", "Text"}
             if imported.module == "manim" else set()
         )
         if imported.level or any(token.asname or token.name not in symbols for token in imported.names):
@@ -64,16 +72,21 @@ def validate_manim(code):
             raise ValueError("Unsupported Manim syntax: " + type(node).__name__)
         if isinstance(node, ast.Name) and (node.id.startswith("_") or node.id in BLOCKED_CALLS):
             raise ValueError("Unsupported Manim name: " + node.id)
-        if isinstance(node, ast.Attribute) and (node.attr in BLOCKED_ATTRIBUTES
-                or node.attr not in METHODS | {"animate"} or isinstance(node.ctx, ast.Store)):
-            raise ValueError("Unsupported Manim API: " + node.attr)
+        if isinstance(node, ast.Attribute):
+            allowed = (NUMPY if isinstance(node.value, ast.Name) and node.value.id == "np" else METHODS | {"animate"})
+            if node.attr in BLOCKED_ATTRIBUTES or node.attr not in allowed or isinstance(node.ctx, ast.Store):
+                raise ValueError("Unsupported Manim API: " + node.attr)
         if isinstance(node, ast.comprehension) and node.is_async:
             raise ValueError("Unsupported Manim syntax: async comprehension")
-        if isinstance(node, ast.ImportFrom) and node not in imports:
+        if isinstance(node, (ast.ImportFrom, ast.Import)) and node not in imports:
             raise ValueError("Only top-level imports are allowed")
         if isinstance(node, ast.FunctionDef) and node is not entry:
             raise ValueError("Nested functions are not supported")
         if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == "Text":
+                if (not node.args or not isinstance(node.args[0], ast.Constant)
+                    or node.args[0].value not in labels):
+                    raise ValueError("Unsupported Manim label: use only exact declared literals")
             if isinstance(node.func, ast.Name) and node.func.id not in FUNCTIONS:
                 raise ValueError("Unsupported Manim call: " + node.func.id)
             if not isinstance(node.func, (ast.Name, ast.Attribute)):
@@ -83,11 +96,11 @@ def validate_manim(code):
     return scene.name
 
 
-def render_diagram(code, folder):
+def render_diagram(code, folder, labels=()):
     folder.mkdir(parents=True, exist_ok=True)
     script = folder / "lesson.py"
     script.write_text(code, encoding="utf-8")
-    name = validate_manim(code)
+    name = validate_manim(code, labels)
     sandbox = Path(os.environ.get("BIOVIDEO_SANDBOX", "/autodl-tmp/code2biovideo/sandbox_exec.py"))
     if not sandbox.is_file():
         raise RuntimeError("The existing Manim sandbox launcher is required")
@@ -123,9 +136,19 @@ def diagram_prompt():
     nodes = ", ".join(x.__name__ for x in NODES)
     return f"""Return JSON {{code: string}} containing a complete Manim Python scene.
 Use one Scene class with construct(self), beginning with from manim import *.
-Optionally import only {', '.join(sorted(MATH))} with from math import ... .
+Optionally use from math import {', '.join(sorted(MATH))} (choose needed names);
+numpy may be imported as np or with from numpy import <name> using only
+{', '.join(sorted(NUMPY))}. All other imports are blocked.
 Draw the observable action directly in geometry and fit x=[-5.8,5.8], y=[-3,3].
-Use no embedded text, numeric labels, TeX, external assets, network or file access.
+Use plain Text with only the exact declared diagram_labels; use no numeric labels,
+TeX, external assets, network or file access. Use static readable entity captions below
+the shapes and a small oxygen legend in unused space. Generic real data may have
+units in the surrounding lesson, never invent ticks, rates or measurements.
+Draw both entities using self.add at frame zero. Use the same exact color for the
+same particle on both sides. The sphere is one outline with uniform translucent
+fill and has no inner ring or nucleus. The biconcave profile must look like a disc
+with a center depression rather than a nucleus. Use visibly more crossing sites
+on the disk side without presenting counts as a measured ratio.
 Time play and wait calls to the scene duration. Use the default dark background.
 {DIFFUSION_RULE}
 Allowed callable names: {', '.join(sorted(FUNCTIONS))}.
