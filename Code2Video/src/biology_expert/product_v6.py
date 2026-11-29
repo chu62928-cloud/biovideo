@@ -148,6 +148,10 @@ class LessonRun:
                 folder = scene_dir / "repair_2"
         elif working.get("attempt", "").endswith("/code_revalidation"):
             folder = scene_dir / "repair_2"
+        if (working.get("video") and working.get("l1", {}).get("verdict") in {"REVISE", "UNCERTAIN"}
+            and self.models.ledger.remaining("qwen", sid, "l1_review") > 0
+            and not working.get("attempt", "").endswith("/initial")):
+            folder = scene_dir / "l1_repair"
         category = working.get("defect_category")
         route = repair_route(category, scene)
         if category == "LAYOUT" and working["checks"].get("layout") is False:
@@ -170,12 +174,24 @@ class LessonRun:
                 new_source = (folder / "decision.json").exists()
                 if new_source:
                     folder = scene_dir / "fresh_code_repair"
+                runtime = load(folder / "evaluation.json", {})
+                if ((folder / "decision.json").exists() and runtime.get("actionable_fix")
+                    and not runtime.get("video") and (folder / "probe.log").exists()):
+                    folder = scene_dir / "runtime_repair"
                 failures = [load(p, {}) for p in sorted(scene_dir.glob("*/evaluation.json"))
                             if p.parent != folder]
                 latest_code = next((item for item in reversed(failures) if item.get("attempt")
                                     and (self.root / item["attempt"] / "lesson.py").exists()), working)
                 notes = list(dict.fromkeys(str(item.get("actionable_fix") or item.get("review_error"))
                              for item in failures if not item.get("passed")))
+                if folder.name == "runtime_repair":
+                    detail = load(scene_dir / "fresh_code_repair/evaluation.json", {})
+                    latest_code = detail if detail.get("attempt") else latest_code
+                    stderr_path = scene_dir / "fresh_code_repair/probe.log"
+                    from .diagram_renderer import render_error
+                    specific = render_error(stderr_path.read_text(encoding="utf-8", errors="replace"))
+                    notes = [specific] + notes[-5:]
+                    new_source = False
                 failure_feedback = {"actionable_fix": "Correct these distinct validator failures: " + " | ".join(notes),
                                     "attempt": latest_code["attempt"], "fresh_generation": new_source}
             else:

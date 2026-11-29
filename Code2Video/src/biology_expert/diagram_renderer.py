@@ -1,6 +1,7 @@
 """Restricted Manim diagrams with a low-resolution probe in the existing sandbox."""
 import ast
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -110,6 +111,13 @@ def unwrap_code_fence(code):
     return "\n".join(lines) + "\n"
 
 
+def render_error(stderr):
+    clear = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", stderr)
+    diagnoses = [line.strip(" │") for line in clear.splitlines()
+                 if re.match(r"^\s*\w*(?:Error|Exception):", line.strip(" │"))]
+    return diagnoses[-1] if diagnoses else clear[-1100:]
+
+
 def render_diagram(code, folder, labels=()):
     folder.mkdir(parents=True, exist_ok=True)
     script = folder / "lesson.py"
@@ -132,7 +140,7 @@ def render_diagram(code, folder, labels=()):
         )
         (folder / (phase + ".log")).write_bytes(output.stdout + output.stderr)
         if output.returncode:
-            raise RuntimeError(output.stderr.decode(errors="replace")[-1600:])
+            raise RuntimeError(render_error(output.stderr.decode(errors="replace")))
         path = next((folder / phase).rglob(name + ".mp4"), None)
         if path is None:
             raise RuntimeError("Manim produced no MP4 in " + phase)
@@ -157,7 +165,10 @@ or omit that Text if it repeats a condition or adds no new meaning. Keep the obj
 and mechanism visible. Do not re-submit the same rejected syntax or disallowed label.
 Use one Scene class with construct(self), beginning with from manim import *.
 No nested or additional functions, lambdas or helper classes. Use loops inside
-construct for repeated operations. Do not include a trailing token or extra brace.
+construct for repeated operations. Every point/vector has three numeric coordinates
+[x, y, 0], even in a flat 2D scene. If using an array constructor use np.array only
+after import numpy as np, or explicitly import the allowed function. Do not include
+a trailing token or extra brace.
 Optionally use from math import {', '.join(sorted(MATH))} (choose needed names);
 numpy may be imported as np or with from numpy import <name> using only
 {', '.join(sorted(NUMPY))}. All other imports are blocked.

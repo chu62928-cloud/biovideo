@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from biology_expert.diagram_renderer import diagram_prompt, unwrap_code_fence, validate_manim
+from biology_expert.diagram_renderer import diagram_prompt, render_error, unwrap_code_fence, validate_manim
 from biology_expert.overlay_composer import measure_layout
 from biology_expert.scene_plan import DIAGRAM_CLARITY, plan, validate_plan
 from biology_expert.v6_research import freeze_facts
@@ -161,3 +161,7 @@ def test_diagram_response_recovers_only_transport_closers():
         decode_diagram_response(raw + '{"code":"untrusted extra object"}')
     with pytest.raises(ValueError, match="complete"):
         decode_diagram_response('{"code":"truncated')
+
+def test_renderer_preserves_specific_runtime_error():
+    stderr = "header lower priority\n    │ call previous methods │\n\x1b[31mValueError: mismatched vectors\x1b[0m\n"
+    assert render_error(stderr) == "ValueError: mismatched vectors"
