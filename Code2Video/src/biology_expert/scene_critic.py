@@ -85,8 +85,8 @@ def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=N
         "Central Manim diagram labels and a small legend are allowed and required. Check that neither "
         "entity nor legend is obscured, no numeric measurements or rates are invented, same-class "
         "particles are exactly the same color on both sides, both comparison entities are visible "
-        "in the opening tile around 0.15s, and the sphere is one perimeter with uniform fill and no "
-        "nucleus-like inner circle. Set visual_clarity_pass false if any criterion fails. "
+        "in the opening tile around 0.15s, and any anucleate comparator avoids a misleading "
+        "nucleus-like inner circle. Set visual_clarity_pass false if any applicable criterion fails. "
         "For oxygen conventions O2 and O₂ are chemical labels, not quantitative measurements. "
         "Return visual_clarity_pass (bool)."
         if diagram else "The central Wan visual must have no embedded text. Return no_embedded_text_pass (bool)."
@@ -104,7 +104,9 @@ on the last tile. No spherical endpoint, detached vessel or cell outside the wal
 Return JSON {morphology_pass:bool,mechanism_pass:bool,
 verdict:PASS|REVISE|UNCERTAIN,defect_category:LAYOUT|CODE|MORPHOLOGY|MOTION|EVIDENCE|null,
 actionable_fix:string,time_range:[relative start,relative end]}.
-Assess only the scene's frozen claims. For a quantitative diagram, also check that
+Assess only the scene's frozen claims. Require causal conditions to be visible before function where declared.
+A caption or condition label must match the current biological state, and stale state labels fail.
+For a quantitative diagram, also check that
 visual encodings do not imply invented measurements. For uncertainty use a local time range.
 """ + clarity_rules + "\nContext: " + json.dumps(scene_context(scene, facts) | {"supplemental_evidence": supplement},
                            ensure_ascii=False)

@@ -89,6 +89,13 @@ def test_textbook_gap_needs_new_passages(tmp_path):
         if kind == "research_plan":
             return {"candidate_urls": [first["url"] if ctx["research_gap"] is None else second["url"]],
                     "search_queries": ["visual task"]}
+        if kind == "research_replan":
+            route = "EUROPE_PMC" if ctx["source_route"] == "TEXTBOOK" else "TEXTBOOK"
+            return {"action": "switch_source_tier", "source_route": route,
+                    "candidate_urls": [second["url"]], "search_queries": ["visual task"]}
+        if kind == "source_relevance":
+            return {"sources": [{"id": key, "accepted": True, "reason": "Relevant body"}
+                                for key in ctx["sources"]]}
         if kind == "fact_sheet":
             return {"claims": [{"id": str(i), "statement": f"claim {i}", "passage_id": "1"}
                                for i in range(3)]}

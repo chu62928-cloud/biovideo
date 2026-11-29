@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--backend", choices=["auto", "manim"], default="auto")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--budget", type=int)
+    parser.add_argument("--scene-max-duration", type=int, choices=range(5, 11))
     parser.add_argument("--workflow", choices=["agent", "fixed"], default="agent")
     parser.add_argument("--engine", choices=["v5.1", "v6"])
     parser.add_argument("--require-mixed", action="store_true")
@@ -31,7 +32,7 @@ def main():
     existing = load(task_path) if args.resume and not args.dry_run else None
     engine = args.engine or (existing.get("engine", "v5.1") if existing else
                              ("v6" if 15 <= args.duration <= 40 and args.workflow == "agent" else "v5.1"))
-    duration_range, max_budget = ((15, 40), 30) if engine == "v6" else ((6, 120), 10)
+    duration_range, max_budget = ((15, 40), 40) if engine == "v6" else ((6, 120), 10)
     budget = (args.budget if args.budget is not None else
               existing.get("budget", max_budget) if existing else max_budget)
     if not duration_range[0] <= args.duration <= duration_range[1] or not 1 <= budget <= max_budget:
@@ -49,6 +50,11 @@ def main():
         overrides = (existing or {}).get("budget_overrides", {}) | limit_overrides(args)
         if overrides:
             task["budget_overrides"] = overrides
+        cutoff = args.scene_max_duration or (existing or {}).get("scene_max_duration")
+        if cutoff:
+            if not any(5*n <= args.duration <= cutoff*n for n in (3, 4)):
+                parser.error("--duration cannot be split under --scene-max-duration")
+            task["scene_max_duration"] = cutoff
     elif limit_overrides(args):
         parser.error("Provider quota overrides require V6")
     if args.dry_run:

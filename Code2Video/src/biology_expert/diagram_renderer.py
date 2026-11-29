@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from .code2video_adapter import probe
+from .scene_plan import DIAGRAM_CLARITY
 
 SHAPES = set("""Circle Dot Ellipse Line DashedLine Polygon Rectangle RoundedRectangle Square
 Arc Arrow DoubleArrow Annulus Triangle VMobject VGroup Group NumberLine Axes
@@ -124,14 +125,6 @@ def render_diagram(code, folder, labels=()):
     return final
 
 
-DIFFUSION_RULE = """For a surface-area-to-volume gas exchange comparison, animate
-visible gas particles crossing each actual membrane from one side to the other.
-Use side-by-side comparable shapes. Show diffusion at visibly more membrane sites
-on the biconcave side under the same schematic conditions. Do not encode a measured
-particle count, numerical flux ratio, values or axis ticks. Never substitute an outline
-highlight, fade, arrow, or caption for particles actually moving across the membrane."""
-
-
 def diagram_prompt():
     nodes = ", ".join(x.__name__ for x in NODES)
     return f"""Return JSON {{code: string}} containing a complete Manim Python scene.
@@ -144,13 +137,15 @@ Use plain Text with only the exact declared diagram_labels; use no numeric label
 TeX, external assets, network or file access. Use static readable entity captions below
 the shapes and a small oxygen legend in unused space. Generic real data may have
 units in the surrounding lesson, never invent ticks, rates or measurements.
-Draw both entities using self.add at frame zero. Use the same exact color for the
-same particle on both sides. The sphere is one outline with uniform translucent
-fill and has no inner ring or nucleus. The biconcave profile must look like a disc
-with a center depression rather than a nucleus. Use visibly more crossing sites
-on the disk side without presenting counts as a measured ratio.
+Present the necessary shapes with self.add at frame zero. Match the declared
+condition and caption timing exactly. Use event-aligned calls to self.play and
+self.wait. For time-varying conditions, the renderer handles the declared timed
+condition label. Do not embed that condition as a permanent Text object.
+Show the actual mechanism in geometry, not arrows, highlights, or labels alone.
+Use a short, complete code module, avoid needless intermediate declarations and
+compute the timeline from the scene duration in seconds.
 Time play and wait calls to the scene duration. Use the default dark background.
-{DIFFUSION_RULE}
+{DIAGRAM_CLARITY}
 Allowed callable names: {', '.join(sorted(FUNCTIONS))}.
 Allowed member names: animate, {', '.join(sorted(METHODS))}.
 Allowed Python syntax: {nodes}. Use bounded for loops, list comprehensions and

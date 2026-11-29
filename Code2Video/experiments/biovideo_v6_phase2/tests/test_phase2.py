@@ -1,0 +1,128 @@
+"""Phase 2 checks use fake model/retriever responses and real layout timing."""
+from pathlib import Path
+
+import pytest
+
+from biology_expert.diagram_renderer import diagram_prompt
+from biology_expert.overlay_composer import measure_layout
+from biology_expert.scene_plan import DIAGRAM_CLARITY, validate_plan
+from biology_expert.v6_research import freeze_facts
+from biology_expert.v6_state import load
+from biology_expert.visual_spec import PREFLIGHT_TEMPLATES, VisualSpecCompiler
+
+FACTS = {"claims": [{"id": "C1", "statement": "An entity moves during the process."}]}
+SCENE = {"scene_id": "scene_01", "duration": 6, "title": "State transition",
+         "design": "Show the direction of transfer.",
+         "modality_route": "PROGRAMMATIC_DIAGRAM", "route_reason": "Clear explicit stages",
+         "observable_contract": {"claim_ids": ["C1"], "initial_state": "Initial entity position",
+             "visible_action": "The entity moves from left to right", "end_state": "Entity is on the right",
+             "forbidden_errors": ["Incorrect direction"]},
+         "states": [
+             {"state_id": "a", "start": 0, "end": 3, "condition_label": "Condition A"},
+             {"state_id": "b", "start": 3, "end": 6, "condition_label": "Condition B"},
+         ],
+         "captions": [{"text": "Before change", "start": 0, "end": 3, "state_id": "a"},
+                      {"text": "After change", "start": 3, "end": 6, "state_id": "b"}]}
+
+
+def test_motion_preflight_uses_only_the_motion_audit(tmp_path):
+    def ask(purpose, prompt, context):
+        if purpose == "visual_spec":
+            return {"entity_morphology": "A stable shape", "single_motion_action": "Travel right to rest.",
+                    "camera_and_lighting": "Fixed camera", "negative_constraints": ["stale labels"],
+                    "no_text_constraint": True}
+        assert prompt == PREFLIGHT_TEMPLATES["motion"]
+        assert "MOTION SEQUENCE REVIEW" in prompt
+        assert "Ignore motion" not in prompt
+        assert "Movement and the final state are" in prompt
+        assert "Travel right to rest" in context["actual_positive_prompt"]
+        return {"decision": "PASS"}
+    VisualSpecCompiler(ask).compile(tmp_path, SCENE, FACTS, phase="motion")
+    assert load(tmp_path / "visual_spec_1.json")["passed"] is True
+
+
+def test_shared_diagram_rules_and_no_seed_path():
+    prompt = diagram_prompt()
+    assert DIAGRAM_CLARITY in prompt
+    assert all(phrase in prompt for phrase in ("Causal bridge", "one exact color", "Avoid ambiguous",
+                                               "frame zero", "never show stale state labels"))
+    from biology_expert import product_v6
+    source = Path(product_v6.__file__).read_text()
+    assert "polish_seed" not in source and "diagram_template.py" not in source
+    assert '"diagram_code"' in source
+
+
+def test_state_interval_switch_is_exclusive_and_no_overlap():
+    report = measure_layout(SCENE)
+    assert report["overlap_count"] == report["out_of_bounds_count"] == 0
+    assert not report["unplaced"]
+    active = lambda at: [cue["text"] for cue in report["elements"]
+                         if cue["zone"] == "condition" and cue["start"] <= at < cue["end"]]
+    assert active(2.99) == ["Condition A"]
+    assert active(3) == ["Condition B"]
+    assert active(6) == []
+    invalid = SCENE | {"captions": [{"text": "stale", "start": 0, "end": 4, "state_id": "a"}]}
+    with pytest.raises(ValueError, match="beyond"):
+        validate_plan({"scenes": [invalid, SCENE, SCENE]}, FACTS, 18, scene_max_duration=6)
+
+
+def source(id, url, title, text, tier):
+    return {"evidence_id": id, "url": url, "title": title, "content_sha256": id,
+            "evidence_level": tier, "passages": [{"location": "paragraph_1", "text": text}]}
+
+
+BOOK_URL = "https://openstax.org/books/biology-2e/pages/5-2-passive-transport"
+BOOK = source("book", BOOK_URL, "Passive transport",
+              "A textbook chapter presents osmosis across a selectively permeable membrane and explains the direction of water movement under different solute conditions.",
+              "TEXTBOOK")
+GRASS = source("grass", "https://europepmc.org/article/MED/11111111", "A drought transcriptome in turfgrass",
+               "This study sequences transcripts from several grass varieties following irrigation withdrawal and records correlated gene expression patterns for breeding.",
+               "ABSTRACT")
+TASK = {"request": "Explain osmosis and the direction of water movement in high-school biology"}
+
+
+def test_relevance_blocks_irrelevant_abstract_and_agent_switches_back(tmp_path):
+    entries, calls = [], []
+    class Retriever:
+        def fetch(self, url, _):
+            assert url == BOOK_URL
+            return BOOK
+        def retrieve(self, _, proposal):
+            assert proposal["search_queries"] == ["osmosis drought"]
+            return {"evidence": [GRASS], "failures": []}
+
+    def ask(stage, _, ctx):
+        calls.append(stage)
+        if stage == "research_plan":
+            return {"candidate_urls": [], "search_queries": ["osmosis"]}
+        if stage == "research_replan":
+            if ctx["source_route"] == "TEXTBOOK":
+                assert ctx["research_gap"]["missing_mechanisms"]
+                return {"action": "switch_source_tier", "source_route": "EUROPE_PMC",
+                        "search_queries": ["osmosis drought"]}
+            assert "transcriptome" in ctx["research_gap"]["source_mismatch_reason"]
+            return {"action": "switch_source_tier", "source_route": "TEXTBOOK",
+                    "candidate_urls": [BOOK_URL], "search_queries": ["selective membrane osmosis"]}
+        if stage == "source_relevance":
+            return {"sources": [{"id": key, "accepted": row["evidence_id"] == "book",
+                "reason": "Mechanism in textbook" if row["evidence_id"] == "book" else "Transcriptome only"}
+                for key, row in ctx["sources"].items()]}
+        if stage == "fact_sheet":
+            assert all(passage["source_url"] == BOOK_URL for passage in ctx["passages"].values())
+            return {"claims": [{"id": str(i), "statement": f"supported statement {i}", "passage_id": "1"}
+                               for i in range(3)]}
+        if ctx["facts"]["claims"]:
+            return {"decision": "PASS", "passed_ids": ["0", "1", "2"]}
+        return {"decision": "REVISE", "passed_ids": [], "research_gap": {
+            "missing_mechanisms": ["selective membrane water movement"],
+            "source_mismatch_reason": "irrelevant transcriptome" if ctx["source_filters"] else "no matching chapter",
+            "suggested_action": "switch_source_tier"}}
+
+    facts = freeze_facts(tmp_path, TASK, ask, lambda *row: entries.append(row), Retriever())
+    history = load(tmp_path / "research_rounds.json")
+    assert facts["verified"] and [row["source_route"] for row in history] == [
+        "TEXTBOOK", "EUROPE_PMC", "TEXTBOOK"]
+    assert history[1]["filters"][0]["accepted"] is False
+    assert history[1]["research_gap"]["missing_mechanisms"]
+    assert calls.count("fact_sheet") == 1 and calls.count("research_replan") == 2
+    assert any(row[:2] == ("research_replan", "SELECTED") for row in entries)

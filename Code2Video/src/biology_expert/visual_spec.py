@@ -75,6 +75,19 @@ def normalized_spec_hash(spec):
     return digest(normalize(spec))
 
 
+PREFLIGHT_TEMPLATES = {
+    "initial": """INITIAL FRAME REVIEW. Return JSON {decision:PASS|REVISE,actionable_fix}.
+Inspect only static composition, initial morphology, visible spatial containment and
+connectivity, and absence of embedded text. Ignore motion, final state and duration.
+Assess the actual positive image prompt and its separately supplied exclusions.""",
+    "motion": """MOTION SEQUENCE REVIEW. Return JSON {decision:PASS|REVISE,actionable_fix}.
+Assess the physical plausibility of one continuous action, its observable progression
+from the declared starting pose to the intended endpoint, and preservation of required
+terminal morphology and spatial relationships. Movement and the final state are
+required here. Never reject because motion or end-state language is present. Use
+the actual positive video prompt and identify a specific physical or scientific defect.""",
+}
+
 class VisualSpecCompiler:
     def __init__(self, ask):
         self.ask = ask
@@ -115,11 +128,7 @@ proposals; retain the factual defect and follow the current scene contract.""", 
                     review = {"decision": "REVISE", "actionable_fix": "Normalized specification repeated"}
                 else:
                     rendered_prompt = visual_prompt(spec, phase == "motion", scene)
-                    review = self.ask("visual_preflight", """Return JSON {decision:PASS|REVISE,actionable_fix}.
-For initial review only the actual next image prompt: morphology, static composition
-and spatial containment. Ignore motion, final state and duration. For motion review
-one visible action and its terminal state against the contract. Treat exclusions as
-separate from the positive request. Do not judge the video or image before seeing it.""",
+                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase],
                                       context | {"spec": spec, "actual_positive_prompt": rendered_prompt})
                 record = {"context_sha256": key, "spec": spec, "review": review, "valid": valid,
                           "phase": phase, "spec_sha256": candidate_hash, "duplicate": repeated,

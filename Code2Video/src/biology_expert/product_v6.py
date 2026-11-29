@@ -148,6 +148,8 @@ class LessonRun:
             folder = scene_dir / "repair_2"
         category = working.get("defect_category")
         route = repair_route(category, scene)
+        if category == "LAYOUT" and working["checks"].get("layout") is False:
+            route = "overlay"
         before_key = _repaired_check(category, working)
         if not route or not before_key:
             return working
@@ -247,9 +249,6 @@ class LessonRun:
                                       previous_code=source_path.read_text(encoding="utf-8") if source_path.exists() else None)
                     if route == "revalidate_code":
                         code = inputs["previous_code"]
-                    elif (folder.parent / "diagram_template.py").exists() and folder.name == "initial":
-                        code = (folder.parent / "diagram_template.py").read_text(encoding="utf-8")
-                        self.state.event("diagram_source", "DETERMINISTIC_TEMPLATE", {"sha256": digest(code)}, sid)
                     else:
                         code = self.ask("diagram_repair" if before else "diagram_code",
                                         diagram_prompt(), inputs)["code"]
@@ -272,7 +271,7 @@ class LessonRun:
             caption = ("静态示意：未展示折叠和恢复过程" if self.task.get("language", "").startswith("zh")
                        else "Static illustration only. Movement is not shown.")
             current = scene | {"captions": [{"text": caption, "start": 0, "end": scene["duration"]}]}
-        if route == "overlay" and mode != "DEGRADED_STATIC":
+        if route == "overlay" and mode != "DEGRADED_STATIC" and not scene.get("states"):
             cues = scene["captions"]
             # Reflow captions into disjoint time windows while retaining the original wording.
             duration = scene["duration"]

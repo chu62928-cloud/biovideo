@@ -9,7 +9,8 @@ from PIL import Image, ImageDraw, ImageFont
 WIDTH, HEIGHT, FPS = 1280, 720, 30
 TITLE_HEIGHT, STAGE_HEIGHT = 96, 528
 BG = (8, 13, 21)
-ZONES = {"title": (32, 8, 1248, 88), "subtitle": (36, 630, 1244, 714)}
+ZONES = {"title": (32, 8, 1248, 88), "compact_title": (32, 5, 1248, 53),
+         "condition": (36, 56, 1244, 91), "subtitle": (36, 630, 1244, 714)}
 
 
 def ffmpeg(*args, timeout=160):
@@ -46,7 +47,12 @@ def font(size, bold=False, text=""):
 
 
 def measure_layout(scene):
-    cues = [{"zone": "title", "start": 0, "end": scene["duration"], "text": scene["title"]}]
+    states = scene.get("states", [])
+    cues = [{"zone": "compact_title" if states else "title", "start": 0,
+             "end": scene["duration"], "text": scene["title"]}]
+    cues.extend({"zone": "condition", "start": state["start"], "end": state["end"],
+                 "state_id": state["state_id"], "text": state["condition_label"]}
+                for state in states)
     cues.extend(cue | {"zone": "subtitle"} for cue in scene["captions"])
     canvas = Image.new("L", (WIDTH, HEIGHT))
     draw = ImageDraw.Draw(canvas)
@@ -55,8 +61,9 @@ def measure_layout(scene):
         x0, y0, x1, y1 = ZONES[cue["zone"]]
         text = " ".join(cue["text"].split())
         choice = None
-        for size in range(40 if cue["zone"] == "title" else 31, 17, -2):
-            fnt = font(size, cue["zone"] == "title", text)
+        limit = {"title": 40, "compact_title": 38, "condition": 27, "subtitle": 31}[cue["zone"]]
+        for size in range(limit, 17, -2):
+            fnt = font(size, cue["zone"] in {"title", "compact_title"}, text)
             box = draw.textbbox((0, 0), text, font=fnt, stroke_width=1)
             width, height = box[2] - box[0], box[3] - box[1]
             if width > x1 - x0 or height > y1 - y0:
@@ -87,11 +94,14 @@ def collides(a, b):
 
 def layout_report(elements):
     outside = 0
+    stale = sum(a["zone"] == b["zone"] == "condition" and
+                max(a["start"], b["start"]) < min(a["end"], b["end"])
+                for a, b in combinations(elements, 2))
     for item in elements:
         x, y, r, d = item["box"]
         x0, y0, x1, y1 = ZONES[item["zone"]]
         outside += not (x0 <= x < r <= x1 and y0 <= y < d <= y1)
-    return {"overlap_count": sum(collides(a, b) for a, b in combinations(elements, 2)),
+    return {"overlap_count": max(stale, sum(collides(a, b) for a, b in combinations(elements, 2))),
             "out_of_bounds_count": outside}
 
 
@@ -111,7 +121,7 @@ class OverlayComposer:
         filters = ["[0:v]" + logo_free_stage + "[stage0]"]
         for index, item in enumerate(report["elements"], 1):
             image = Image.new("RGBA", (WIDTH, HEIGHT))
-            bold = item["zone"] == "title"
+            bold = item["zone"] in {"title", "compact_title"}
             ImageDraw.Draw(image).text(tuple(item["origin"]), item["text"],
                 fill="#f5f7fa" if bold else "#ced9e7", stroke_width=1, stroke_fill="#080d15",
                 font=font(item["font_size"], bold, item["text"]))

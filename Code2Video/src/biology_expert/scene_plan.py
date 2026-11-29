@@ -5,6 +5,17 @@ GENERATIVE = "GENERATIVE_VISUAL"
 DIAGRAM = "PROGRAMMATIC_DIAGRAM"
 ROUTES = {GENERATIVE, DIAGRAM}
 
+DIAGRAM_CLARITY = """Causal bridge: visibly distinguish the relevant cause or condition
+before the functional flow and state response; use continuous, directional evidence for
+the flow. Use one exact color for each entity class across conditions. Avoid ambiguous
+anatomy; an anucleate object must not look like a membrane with a nucleus-like inner ring.
+Use clear, simple non-overlapping vector entity labels or a legend, with no invented
+values, ratios, rates or ticks. Make the main entities visible at frame zero (at most
+0.15 s for a transition). Synchronize conditions, stage changes and captions. When an
+old state ends its condition label must be removed/replaced at the same boundary;
+never show stale state labels. The system can draw declared condition labels from
+states on the timeline. Use in-diagram Text for stable entity labels/legends only."""
+
 
 def scene_context(scene, facts):
     ids = set(scene["observable_contract"]["claim_ids"])
@@ -17,7 +28,23 @@ def scene_context(scene, facts):
     }
 
 
-def validate_plan(value, facts, total_duration, backend="auto"):
+def validate_states(scene, duration):
+    states = scene.get("states", [])
+    if not isinstance(states, list) or len(states) > 4:
+        raise ValueError("Invalid condition timeline")
+    seen, previous = set(), 0
+    for state in states:
+        name, start, end, label = (state[k] for k in ("state_id", "start", "end", "condition_label"))
+        if (not isinstance(name, str) or not name.strip() or name in seen
+            or not isinstance(label, str) or not 1 <= len(label.strip()) <= 48
+            or not previous <= start < end <= duration):
+            raise ValueError("Overlapping, out-of-range or invalid condition state")
+        seen.add(name)
+        previous = end
+    return states
+
+
+def validate_plan(value, facts, total_duration, backend="auto", scene_max_duration=10):
     scenes = value["scenes"]
     if not isinstance(scenes, list) or len(scenes) not in (3, 4):
         raise ValueError("Expected three or four independent scenes")
@@ -27,7 +54,7 @@ def validate_plan(value, facts, total_duration, backend="auto"):
     for index, scene in enumerate(scenes, 1):
         route = scene["modality_route"]
         duration = scene["duration"]
-        if route not in ROUTES or type(duration) is not int or not 5 <= duration <= 10:
+        if route not in ROUTES or type(duration) is not int or not 5 <= duration <= scene_max_duration:
             raise ValueError("Invalid scene modality or duration")
         if backend == "manim" and route != DIAGRAM:
             raise ValueError("The Manim backend requires programmatic diagrams")
@@ -55,6 +82,15 @@ def validate_plan(value, facts, total_duration, backend="auto"):
             if (not isinstance(cue["text"], str) or not cue["text"].strip()
                 or not 0 <= cue["start"] < cue["end"] <= duration):
                 raise ValueError("Invalid caption text or interval")
+        states = validate_states(scene, duration)
+        if states:
+            ranges = {state["state_id"]: state for state in states}
+            for cue in cues:
+                if cue.get("state_id") is None:
+                    continue
+                state = ranges.get(cue["state_id"])
+                if state is None or not state["start"] <= cue["start"] < cue["end"] <= state["end"]:
+                    raise ValueError("Caption extends beyond its declared biological state")
         labels = scene.get("diagram_labels", [])
         if (not isinstance(labels, list) or len(labels) > 5 or any(
             not isinstance(label, str) or not 1 <= len(label.strip()) <= 35 for label in labels
@@ -66,6 +102,7 @@ def validate_plan(value, facts, total_duration, backend="auto"):
             **{k: scene[k] for k in ("title", "design", "captions", "modality_route",
                                     "duration", "observable_contract")},
             **({"diagram_labels": scene["diagram_labels"]} if "diagram_labels" in scene else {}),
+            "states": states, "route_reason": scene.get("route_reason", ""),
             "scene_id": f"scene_{index:02}", "start": start, "end": start + duration,
         })
         start += duration
@@ -78,7 +115,8 @@ def validate_plan(value, facts, total_duration, backend="auto"):
 
 def plan(task, facts, ask):
     prompt = """Build a storyboard using only frozen claims. Return a JSON object {scenes:[{
-title, design, duration, modality_route, diagram_labels:[string], captions:[{text,start,end}],
+title, design, duration, modality_route, route_reason, diagram_labels:[string],
+states:[{state_id,start,end,condition_label}], captions:[{text,start,end,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
 Use exactly the scheduled scene count and integer durations from scene_durations, in order.
 Every frozen claim ID MUST be covered; group compatible claims in a diagram if necessary.
@@ -93,11 +131,14 @@ If require_mixed is true, include at least one and at most two generated scenes.
 only diagrams. Make labels and numbers separate timed captions; keep them brief.
 Use the requested language for titles and captions. Do not invent numeric data.
 For a qualitative comparison use clearly stated relative conditions and no invented
-axis values. For a surface-area-to-volume gas-exchange diagram, show particles
-visibly crossing both membranes. Show a qualitative difference in exchange at
-the membrane under comparable conditions; a static outline or highlights alone
-cannot demonstrate diffusion. An explanatory caption supplements an observable mechanism."""
-    count = 3 if task["duration"] <= 30 else 4
+axis values. An explanatory caption supplements a visible mechanism. For a genuine
+change of conditions within the scene, declare non-overlapping states and bind any
+state-specific captions to their state_id (omit it for all-scene captions).
+""" + DIAGRAM_CLARITY
+    ceiling = task.get("scene_max_duration", 10)
+    count = next((n for n in (3, 4) if 5*n <= task["duration"] <= ceiling*n), None)
+    if count is None:
+        raise ValueError("Duration cannot be split into three or four eligible scenes")
     seconds, remainder = divmod(task["duration"], count)
     schedule = [seconds + (index < remainder) for index in range(count)]
     feedback = None
@@ -105,7 +146,7 @@ cannot demonstrate diffusion. An explanatory caption supplements an observable m
         proposal = ask("scene_plan", prompt, {"task": task, "facts": facts, "scene_durations": schedule,
                                                "feedback": feedback})
         try:
-            storyboard = validate_plan(proposal, facts, task["duration"], task["backend"])
+            storyboard = validate_plan(proposal, facts, task["duration"], task["backend"], ceiling)
             if task.get("require_mixed") and not any(s["modality_route"] == GENERATIVE for s in storyboard["scenes"]):
                 raise ValueError("This evaluation requires a mixed storyboard")
             return storyboard

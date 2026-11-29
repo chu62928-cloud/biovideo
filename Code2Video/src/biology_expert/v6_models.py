@@ -9,7 +9,7 @@ from .providers import parse_json
 from .state import digest
 from .v6_state import load, save
 
-CAPS = {"deepseek": 30, "wan_t2i": 6, "wan_i2v": 4, "qwen": 12}
+CAPS = {"deepseek": 40, "wan_t2i": 6, "wan_i2v": 4, "qwen": 12}
 QWEN_SCENE_CAPS = {"keyframe_review": 3, "l1_review": 2, "l2_review": 1}
 
 
