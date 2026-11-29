@@ -1,5 +1,6 @@
 """Serve the local BioVideo CLI interface on loopback."""
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -53,8 +54,12 @@ class Handler(BaseHTTPRequestHandler):
             job = uuid.uuid4().hex
             root = HERE / 'outputs' / 'web' / job
             root.mkdir(parents=True)
+            engine = ("v6" if 15 <= duration <= 40 else "v5.1")
+            engine = os.environ.get("BIOVIDEO_WEB_ENGINE", engine)
+            budget = "30" if engine == "v6" else "8"
             cmd = [sys.executable, str(HERE/'generate_biology_video.py'), '--request', request,
-                   '--duration', str(duration), '--backend', backend, '--budget', '8',
+                   '--engine', engine,
+                   '--duration', str(duration), '--backend', backend, '--budget', budget,
                    '--output', str(root)]
             with (root/'console.log').open('w') as log:
                 JOBS[job] = root, subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)

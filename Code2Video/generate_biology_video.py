@@ -1,37 +1,77 @@
-import argparse,fcntl,json,os,sys
+import argparse
+import json
+import sys
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).parent/'src'))
-from biology_expert.agent import BiologyExpertAgent
-from biology_expert.providers import ModelGateway
-from biology_expert.state import write
+
+sys.path.insert(0, str(Path(__file__).parent / "src"))
+
 
 def main():
-    p=argparse.ArgumentParser()
-    p.add_argument('--request','--topic',dest='request',required=True)
-    p.add_argument('--duration',type=int,default=30)
-    p.add_argument('--audience',default='grades 10-12')
-    p.add_argument('--language',default='en')
-    p.add_argument('--backend',choices=['auto','manim'],default='auto')
-    p.add_argument('--output',type=Path,required=True)
-    p.add_argument('--budget',type=int,default=10)
-    p.add_argument('--workflow',choices=['agent','fixed'],default='agent')
-    p.add_argument('--evidence-cache',type=Path)
-    p.add_argument('--resume',action='store_true')
-    p.add_argument('--dry-run',action='store_true')
-    args=p.parse_args()
-    if not 6<=args.duration<=120 or not 1<=args.budget<=10:p.error('duration 6–120, text requests 1–10')
-    root=args.output.resolve()
-    task={k:v for k,v in vars(args).items() if k not in ('output','resume','dry_run','evidence_cache')}
-    if args.dry_run:print(json.dumps(task|{'external_video_submission':False}));return
-    root.mkdir(exist_ok=True,parents=True)
-    with (root/'run.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if (root/'task.json').exists():
-            if not args.resume or task!=json.loads((root/'task.json').read_text()):raise ValueError('Existing task: resume with identical configuration')
-        write(root/'task.json',task)
-        if args.evidence_cache and not (root/'evidence.json').exists():
-            write(root/'evidence.json',json.loads(args.evidence_cache.read_text()))
-        g=ModelGateway(root/'calls',{'deepseek':args.budget,'qwen':2},qwen_profile={'include_grid':False,'max_completion_tokens':4200,'thinking_budget':1024})
-        result=BiologyExpertAgent(root,g).generate_video(task)
-        print(json.dumps(result,ensure_ascii=False))
-if __name__=='__main__':main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--request", "--topic", dest="request", required=True)
+    parser.add_argument("--duration", type=int, default=30)
+    parser.add_argument("--audience", default="grades 10-12")
+    parser.add_argument("--language", default="en")
+    parser.add_argument("--backend", choices=["auto", "manim"], default="auto")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--budget", type=int)
+    parser.add_argument("--workflow", choices=["agent", "fixed"], default="agent")
+    parser.add_argument("--engine", choices=["v5.1", "v6"])
+    parser.add_argument("--require-mixed", action="store_true")
+    parser.add_argument("--evidence-cache", type=Path)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    root = args.output.resolve()
+    task_path = root / "task.json"
+    from biology_expert.v6_state import load, save
+
+    existing = load(task_path) if args.resume and not args.dry_run else None
+    engine = args.engine or (existing.get("engine", "v5.1") if existing else
+                             ("v6" if 15 <= args.duration <= 40 and args.workflow == "agent" else "v5.1"))
+    duration_range, max_budget = ((15, 40), 30) if engine == "v6" else ((6, 120), 10)
+    budget = (args.budget if args.budget is not None else
+              existing.get("budget", max_budget) if existing else max_budget)
+    if not duration_range[0] <= args.duration <= duration_range[1] or not 1 <= budget <= max_budget:
+        parser.error(f"{engine}: duration {duration_range[0]}–{duration_range[1]}, "
+                     f"text requests 1–{max_budget}")
+    if args.require_mixed and (engine != "v6" or args.backend != "auto"):
+        parser.error("--require-mixed needs the V6 automatic backend")
+    if engine == "v6" and args.workflow != "agent":
+        parser.error("V6 uses the evidence-driven agent workflow")
+    task = {key: getattr(args, key) for key in
+            ("request", "duration", "audience", "language", "backend", "workflow")}
+    task["budget"] = budget
+    if engine == "v6":
+        task.update(engine=engine, require_mixed=args.require_mixed)
+    if args.dry_run:
+        print(json.dumps(task | {"external_video_submission": False}, ensure_ascii=False))
+        return
+
+    import fcntl
+    from biology_expert.product import run
+    from types import SimpleNamespace
+
+    root.mkdir(exist_ok=True, parents=True)
+    with (root / "run.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if task_path.exists() and (not args.resume or task != load(task_path)):
+            raise ValueError("Existing task: resume with identical configuration")
+        save(task_path, task)
+        evidence = root / "evidence.json"
+        if args.evidence_cache and not evidence.exists():
+            save(evidence, load(args.evidence_cache))
+        if engine == "v6":
+            result = run(SimpleNamespace(root=root), task)
+        else:
+            from biology_expert.agent import BiologyExpertAgent
+            from biology_expert.providers import ModelGateway
+            gateway = ModelGateway(root / "calls", {"deepseek": budget, "qwen": 2},
+                                   qwen_profile={"include_grid": False, "max_completion_tokens": 4200,
+                                                 "thinking_budget": 1024})
+            result = BiologyExpertAgent(root, gateway).generate_video(task)
+        print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

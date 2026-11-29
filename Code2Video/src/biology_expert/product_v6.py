@@ -1,0 +1,394 @@
+"""Phase 1 orchestration on independently persisted scene attempts."""
+import json
+import traceback
+from pathlib import Path
+
+import requests
+from openai import APIError
+
+from .code2video_adapter import probe
+from .diagram_renderer import diagram_prompt, render_diagram, validate_manim
+from .overlay_composer import OverlayComposer, animated_keyframe, encode_args, ffmpeg
+from .scene_critic import contact_sheet, critic, l0_check, sample_sheet
+from .scene_plan import GENERATIVE, plan, scene_context
+from .state import digest
+from .v6_models import BudgetExhausted, PhaseModels
+from .v6_research import freeze_facts, research_scene_gap
+from .v6_state import RunState, TERMINAL, advance_working, load, save
+from .visual_spec import VisualSpecCompiler
+from .wan_visual_engine import WanError, WanVisualEngine, review_keyframe
+
+ROUTING = {"LAYOUT": "overlay", "CODE": "manim", "MORPHOLOGY": "visual_spec",
+           "MOTION": "visual_spec", "EVIDENCE": "research"}
+
+
+def repair_route(category, scene):
+    if category in {"MORPHOLOGY", "MOTION"} and scene["modality_route"] != GENERATIVE:
+        return "manim"
+    return ROUTING.get(category)
+
+
+def _repaired_check(category, before):
+    return {"LAYOUT": "layout" if before["checks"].get("layout") is False else "visual_layout",
+            "CODE": "decode_and_duration", "MORPHOLOGY": "morphology_pass",
+            "MOTION": "motion" if before["checks"].get("motion") is False else
+                      "continuity" if before["checks"].get("continuity") is False else "mechanism_pass",
+            "EVIDENCE": "evidence"}.get(category)
+
+
+class LessonRun:
+    def __init__(self, root, task, models=None):
+        self.root, self.task = Path(root), task
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.state = RunState(self.root)
+        self.models = models or PhaseModels(self.root, task["budget"])
+        self.wan = WanVisualEngine(self.models.ledger)
+        self.overlay = OverlayComposer()
+        self.compiler = VisualSpecCompiler(self.ask)
+
+    def ask(self, purpose, instruction, context):
+        scene = context.get("scene", {}).get("scene_id")
+        return self.models.ask(purpose, instruction, context, scene)
+
+    def run(self):
+        previous = load(self.root / "result.json", {})
+        if previous.get("task_state") in TERMINAL:
+            if previous["task_state"] != "TERMINAL_APPROVED" or (
+                previous.get("video_path") and self.valid_artifact(previous, "video_path", "video_sha256")
+            ):
+                return previous
+        stage, failure, video, media = "research", None, None, None
+        try:
+            facts = freeze_facts(self.root, self.task, self.ask, self.state.event)
+            stage = "planning"
+            storyboard_path = self.root / "storyboard.json"
+            storyboard = load(storyboard_path)
+            if storyboard is None:
+                storyboard = plan(self.task, facts, self.ask)
+                if self.task.get("require_mixed") and not any(
+                        scene["modality_route"] == GENERATIVE for scene in storyboard["scenes"]):
+                    raise ValueError("This evaluation requires a mixed storyboard")
+                save(storyboard_path, storyboard)
+                self.state.event("scene_plan", "PLANNED", storyboard)
+            if storyboard["fact_sheet_sha256"] != digest(facts):
+                raise ValueError("Storyboard does not match the frozen facts")
+            stage = "render_and_review"
+            for scene in storyboard["scenes"]:
+                self.run_scene(scene, facts)
+            if all(self.state.data["scenes"].get(s["scene_id"], {}).get("video")
+                   for s in storyboard["scenes"]):
+                stage = "stitch"
+                video, media = self.stitch(storyboard["scenes"])
+        except Exception as error:
+            failure = {"stage": stage, "type": type(error).__name__, "reason": str(error)[:1400]}
+            self.state.event(stage, "FAILED", failure)
+            (self.root / "failure_traceback.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        working = self.state.data["scenes"]
+        approved = bool(video and working and all(candidate["passed"] for candidate in working.values()))
+        fallback = any(candidate.get("render_mode") == "FALLBACK_ANIMATED_KEYFRAME"
+                       for candidate in working.values())
+        terminal_failure = not approved and self.models.ledger.remaining("deepseek") == 0 and not video
+        outcome = {
+            "task_state": "TERMINAL_APPROVED" if approved else
+                          "TERMINAL_FAILED" if terminal_failure else "RESUMABLE",
+            "release_status": "FALLBACK_APPROVED" if approved and fallback else
+                              "VIDEO_APPROVED" if approved else "VIDEO_CANDIDATE" if video else "RENDER_FAILED",
+            "generation_status": "RENDERED" if video else "NOT_RENDERED",
+            "video_path": video.name if video else None, "video_sha256": digest(video) if video else None,
+            "media": media, "failure": failure, "scenes": working,
+            "cost": self.models.ledger.summary(),
+        }
+        self.state.finish(outcome)
+        return outcome
+
+    def valid_artifact(self, candidate, path_key, digest_key):
+        path = self.root / candidate[path_key]
+        return path.is_file() and candidate.get(digest_key) == digest(path)
+
+    def run_scene(self, scene, facts):
+        sid = scene["scene_id"]
+        working = self.state.data["scenes"].get(sid)
+        if working and (not working.get("video")
+                        or not self.valid_artifact(working, "video", "video_sha256")):
+            working = None
+        if working and working["passed"]:
+            return working
+        scene_dir = self.root / "scenes" / sid
+        base_folder = scene_dir / "initial"
+        initial = self.evaluate(scene, facts, base_folder)
+        if not working:
+            working = initial
+            self.state.commit(sid, initial)
+        if working["passed"]:
+            return working
+        folder = scene_dir / "repair_1"
+        if (folder / "decision.json").exists() and working["defect_category"] == "CODE":
+            recovered = self.recover_valid_diagram(scene, facts, scene_dir, working)
+            if recovered:
+                working = recovered
+                if working["passed"]:
+                    return working
+                folder = scene_dir / "repair_2"
+        elif working.get("attempt", "").endswith("/code_revalidation"):
+            folder = scene_dir / "repair_2"
+        category = working.get("defect_category")
+        route = repair_route(category, scene)
+        before_key = _repaired_check(category, working)
+        if not route or not before_key:
+            return working
+        failure_feedback = None
+        if (folder / "decision.json").exists():
+            rejected = load(folder / "evaluation.json", {})
+            if (route != "manim" or folder.name != "repair_2" or rejected.get("video")
+                or not (rejected.get("actionable_fix") or "").startswith("Unsupported Manim")):
+                return working
+            failure_feedback = {
+                "actionable_fix": f"{working['actionable_fix']}\n"
+                                  f"The latest proposed code was rejected: {rejected['actionable_fix']}",
+                "attempt": rejected["attempt"],
+            }
+            folder = scene_dir / "repair_3"
+            if (folder / "decision.json").exists():
+                return working
+        if category == "EVIDENCE":
+            context = scene_context(scene, facts) | {"repair_feedback": working.get("actionable_fix")}
+            try:
+                supplement = research_scene_gap(folder, self.task, context, self.ask)
+            except (ValueError, RuntimeError, KeyError, OSError, APIError, requests.RequestException) as error:
+                supplement = {"passed": False, "review": {"reason": str(error)[:500]}}
+            self.state.event("repair_route", "EVIDENCE_GAP", supplement["review"], sid)
+            if not supplement["passed"]:
+                save(folder / "decision.json", {"status": "FROZEN_FACT_REVIEW_REQUIRED", "route": route})
+                return working
+        decision = {"route": route, "category": category, "working_sha256": working.get("video_sha256")}
+        self.state.event("repair_route", "SELECTED", decision, sid)
+        after = self.evaluate(scene, facts, folder, working | (failure_feedback or {}), route)
+        advance = advance_working(working, after, before_key)
+        decision.update(status="COMMITTED" if advance else "ROLLED_BACK",
+                        candidate_sha256=after.get("video_sha256"))
+        if advance:
+            self.state.commit(sid, after)
+        save(folder / "decision.json", decision)
+        self.state.event("repair_route", decision["status"], decision, sid)
+        return after if advance else working
+
+    def recover_valid_diagram(self, scene, facts, scene_dir, working):
+        if working.get("video") or scene["modality_route"] == GENERATIVE:
+            return None
+        for name in ("repair_1", "initial"):
+            source = scene_dir / name / "lesson.py"
+            if not source.exists():
+                continue
+            try:
+                validate_manim(source.read_text(encoding="utf-8"))
+            except (SyntaxError, ValueError):
+                continue
+            folder = scene_dir / "code_revalidation"
+            sid = scene["scene_id"]
+            self.state.event("code_revalidation", "RESUMED", {"source_sha256": digest(source)}, sid)
+            candidate = self.evaluate(scene, facts, folder, {"attempt": self.relative(source.parent)},
+                                      "revalidate_code")
+            if advance_working(working, candidate, "decode_and_duration"):
+                self.state.commit(sid, candidate)
+                return candidate
+            break
+        return None
+
+    def evaluate(self, scene, facts, folder, before=None, route=None):
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "evaluation.json"
+        previous = load(path)
+        if previous and (not previous.get("video")
+                         or self.valid_artifact(previous, "video", "video_sha256")):
+            return previous
+        sid = scene["scene_id"]
+        artifact = load(folder / "visual.json")
+        if artifact and self.valid_artifact(artifact, "raw", "raw_sha256"):
+            mode, raw = artifact["render_mode"], self.root / artifact["raw"]
+        else:
+            try:
+                if route in {"overlay", "research"} and before.get("raw"):
+                    mode, raw = before["render_mode"], self.root / before["raw"]
+                elif scene["modality_route"] == GENERATIVE:
+                    mode, raw = self.generate_visual(scene, facts, folder, before)
+                else:
+                    inputs = scene_context(scene, facts)
+                    if before:
+                        source_folder = self.root / before["attempt"]
+                        source_path = source_folder / "lesson.py"
+                        inputs.update(repair_feedback=before.get("actionable_fix"),
+                                      previous_code=source_path.read_text(encoding="utf-8") if source_path.exists() else None)
+                    if route == "revalidate_code":
+                        code = inputs["previous_code"]
+                    else:
+                        code = self.ask("diagram_repair" if before else "diagram_code",
+                                        diagram_prompt(), inputs)["code"]
+                    raw = render_diagram(code, folder)
+                    mode = "MANIM"
+                if raw is None:
+                    raise ValueError("No audited visual plate available")
+                save(folder / "visual.json", {"render_mode": mode, "raw": self.relative(raw),
+                                              "raw_sha256": digest(raw)})
+            except (ValueError, RuntimeError, OSError, KeyError, APIError, requests.RequestException) as error:
+                category = "MORPHOLOGY" if scene["modality_route"] == GENERATIVE else "CODE"
+                return self.save_candidate(scene, folder, {
+                    "passed": False, "checks": {"morphology_pass" if category == "MORPHOLOGY"
+                                                else "decode_and_duration": False},
+                    "defect_category": category, "actionable_fix": str(error)[:1600],
+                    "retryable": not isinstance(error, BudgetExhausted),
+                })
+        current = scene
+        if route == "overlay":
+            cues = scene["captions"]
+            # Reflow captions into disjoint time windows while retaining the original wording.
+            duration = scene["duration"]
+            current = scene | {"captions": [cue | {"start": index*duration/len(cues),
+                       "end": (index+1)*duration/len(cues)} for index, cue in enumerate(cues)]}
+        movie, geometry = self.overlay.compose(current, raw, probe(raw)["duration"], folder)
+        save(folder / "layout.json", geometry)
+        if movie is None:
+            return self.save_candidate(scene, folder, {"passed": False, "checks": {"layout": False},
+                "defect_category": "LAYOUT", "actionable_fix": "Timed text cannot fit its safe zone",
+                "raw": self.relative(raw), "render_mode": mode})
+        l0 = l0_check(movie, raw, scene["duration"], geometry)
+        save(folder / "l0.json", l0)
+        sheet = sample_sheet(movie, scene, folder / "contact_sheet.jpg")
+        record = {"passed": False, "video": self.relative(movie), "video_sha256": digest(movie),
+                  "contact_sheet": self.relative(sheet), "raw": self.relative(raw), "render_mode": mode,
+                  "l0": l0, "checks": l0["checks"], "defect_category": l0["category"]}
+        if not l0["passed"]:
+            return self.save_candidate(scene, folder, record | {"actionable_fix": l0["error"] or
+                                        json.dumps(l0["checks"])})
+        try:
+            supplement = load(folder / "supplemental_evidence.json") if route == "research" else None
+            review = critic(self.models, current, facts, sheet, movie, supplement=supplement)
+            save(folder / "l1.json", review)
+            result = review
+            if review["verdict"] == "UNCERTAIN" and self.models.ledger.remaining("qwen", sid):
+                requested = review.get("time_range")
+                local = (requested if isinstance(requested, list) and len(requested) == 2
+                         and all(type(x) in (int, float) for x in requested)
+                         and 0 <= requested[0] < requested[1] <= scene["duration"]
+                         else (0, scene["duration"]))
+                followup = sample_sheet(movie, scene, folder / "contact_sheet_l2.jpg", local)
+                result = critic(self.models, current, facts, followup, movie, "l2_review", supplement)
+                save(folder / "l2.json", result)
+            return self.save_candidate(scene, folder, record | {
+                "passed": result["verdict"] == "PASS", "l1": review, "final_review": result,
+                "checks": l0["checks"] | result["checks"], "defect_category": result["defect_category"],
+                "actionable_fix": result.get("actionable_fix"),
+            })
+        except (BudgetExhausted, ValueError, RuntimeError, OSError, APIError) as error:
+            return self.save_candidate(scene, folder, record | {"review_error": str(error)[:1300]})
+
+    def generate_visual(self, scene, facts, folder, before):
+        sid = scene["scene_id"]
+        feedback = before.get("actionable_fix") if before else None
+        if before:
+            old_folder = self.root / before["attempt"]
+            key, approval = self.approved_keyframe(old_folder)
+            if key:
+                return self.fallback(sid, scene, folder, key, "Prior visual defect or vision budget exhausted")
+        spec = self.compiler.compile(folder, scene, facts, feedback)
+        key, approval = self.approved_keyframe(folder)
+        if key is None:
+            for n in range(1, 3):
+                image_dir = folder / f"t2i_{n}"
+                prior = load(image_dir / "keyframe_review.json")
+                if prior:
+                    feedback = prior.get("actionable_fix")
+                    continue
+                if self.models.ledger.remaining("qwen", sid) < 2:
+                    raise BudgetExhausted("Keyframe and final shot require separate review slots")
+                if feedback and n > 1:
+                    spec = self.compiler.compile(image_dir, scene, facts, feedback)
+                try:
+                    key = self.wan.keyframe(scene, spec, image_dir)
+                except (WanError, requests.RequestException, OSError) as error:
+                    self.state.event("wan_t2i", "FAILED", {"reason": str(error)[:500]}, sid)
+                    if n == 2 or not self.models.ledger.remaining("wan_t2i", sid):
+                        raise
+                    continue
+                approval = review_keyframe(self.models, scene, spec, key)
+                save(image_dir / "keyframe_review.json", approval)
+                self.state.event("keyframe_review", "PASS" if approval["passed"] else "REVISE", approval, sid)
+                if approval["passed"]:
+                    save(image_dir / "approved_spec.json", spec)
+                    break
+                feedback = approval.get("actionable_fix")
+            else:
+                raise ValueError("No approved Wan keyframe")
+        else:
+            spec = load(key.parent / "approved_spec.json", spec)
+        from .scene_critic import media_metrics
+        for n in range(1, 3):
+            attempt = folder / f"i2v_{n}"
+            failed = load(attempt / "rejected.json")
+            if failed:
+                feedback = failed["reason"]
+                continue
+            if not self.models.ledger.remaining("wan_i2v", sid) and not (attempt / "wan_i2v_submission.json").exists():
+                break
+            active = self.compiler.compile(attempt, scene, facts, feedback) if feedback else spec
+            if feedback:
+                active = active | {"entity_morphology": spec["entity_morphology"]}
+            try:
+                candidate = self.wan.motion(scene, active, key, approval, attempt)
+                info, metrics = probe(candidate), media_metrics(candidate)
+                if not (3.8 <= info["duration"] <= 5.2 and metrics["motion_score"] >= .00065
+                        and not metrics["jump_times"]):
+                    raise ValueError("Wan candidate failed duration, motion or continuity: " + str(metrics))
+                self.state.event("wan_i2v", "RENDERED", {"attempt": n, "metrics": metrics}, sid)
+                return "WAN_I2V", candidate
+            except (ValueError, WanError, RuntimeError, OSError, requests.RequestException) as error:
+                feedback = str(error)[:800]
+                save(attempt / "rejected.json", {"reason": feedback})
+                self.state.event("wan_i2v", "REJECTED", {"attempt": n, "reason": feedback}, sid)
+        return self.fallback(sid, scene, folder, key, feedback or "Wan image-to-video budget exhausted")
+
+    def fallback(self, sid, scene, folder, key, reason):
+        folder.mkdir(parents=True, exist_ok=True)
+        self.state.event("visual_fallback", "FALLBACK_ANIMATED_KEYFRAME",
+                         {"reason": reason, "keyframe_sha256": digest(key)}, sid)
+        movie = animated_keyframe(key, folder / "fallback_raw.mp4", scene["duration"])
+        return "FALLBACK_ANIMATED_KEYFRAME", movie
+
+    @staticmethod
+    def approved_keyframe(folder):
+        for item in sorted(folder.glob("t2i_*/keyframe_review.json")):
+            review = load(item)
+            keyframe = item.with_name("keyframe.png")
+            if review.get("passed") and keyframe.is_file() and review["keyframe_sha256"] == digest(keyframe):
+                return keyframe, review
+        return None, None
+
+    def relative(self, path):
+        return path.relative_to(self.root).as_posix()
+
+    def save_candidate(self, scene, folder, record):
+        record = record | {"attempt": self.relative(folder), "scene_id": scene["scene_id"]}
+        save(folder / "evaluation.json", record)
+        self.state.event("scene_evaluation", "PASS" if record["passed"] else "REVISE", record, scene["scene_id"])
+        return record
+
+    def stitch(self, scenes):
+        clips = [self.state.data["scenes"][scene["scene_id"]] for scene in scenes]
+        target = self.root / "final_video.mp4"
+        inputs = [part for clip in clips for part in ("-i", self.root / clip["video"])]
+        streams = "".join(f"[{index}:v]" for index in range(len(clips)))
+        ffmpeg("-y", *inputs, "-filter_complex", f"{streams}concat=n={len(clips)}:v=1:a=0[out]",
+               "-map", "[out]", *encode_args(), target)
+        info = probe(target)
+        if (info["width"], info["height"], info["fps"]) != (1280, 720, "30/1") or (
+            abs(info["duration"] - self.task["duration"]) > .12
+        ):
+            raise ValueError("Final video dimensions, frame rate or duration differ from the plan")
+        frames = []
+        for scene in scenes:
+            for part in (.25, .75):
+                at = scene["start"] + scene["duration"]*part
+                frames.append((target, at, f"{scene['scene_id']} | {at:.2f} s"))
+        contact_sheet(frames, self.root / "final_video_overview.jpg", columns=len(scenes))
+        self.state.event("stitch", "DECODED", info | {"sha256": digest(target)})
+        return target, info
+

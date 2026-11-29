@@ -43,7 +43,9 @@ def critic(gateway, task, path):
 def bind_decision(model_action, observation, video_hash, issues):
     tool=model_action.get('tool')
     if tool=='repair_scene':
-        if model_action.get('scene_id')!='section_1' or model_action.get('issue_id') not in issues:
+        issue = issues.get(model_action.get('issue_id'))
+        scene_id = observation.get('scene_id') or (issue or {}).get('scene_id') or 'section_1'
+        if model_action.get('scene_id') != scene_id or issue is None:
             raise ValueError('Unknown scene or issue')
         if observation.get('video_sha256')!=video_hash:
             raise ValueError('Stale video observation')
@@ -52,6 +54,12 @@ def bind_decision(model_action, observation, video_hash, issues):
     return {'tool':tool,'observation_hash':digest(observation),'video_sha256':video_hash}
 
 def run(agent, task):
+    if task.get('engine') == 'v6':
+        from .product_v6 import LessonRun
+        return LessonRun(agent.root, task).run()
+    return run_legacy(agent, task)
+
+def run_legacy(agent, task):
     root=agent.root
     gateway=agent.gateway
     gateway.limits['qwen']=2

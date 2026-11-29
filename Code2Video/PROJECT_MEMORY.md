@@ -126,3 +126,12 @@ V5 freeze 719b38a; 1/5 videos, 0 approved, two baseline MP4. See experiments/bio
 
 ## V5.1 开发阶段核查
 统一入口使用原始 Code2Video 分镜和代码生成。红细胞与植物细胞共交付两段 720p 候选片，均 REVISE，故未揭示或执行 Phase B。植物片在开发者辅助恢复任务后由模型修复渲染错误，红细胞科学返工渲染失败并回滚。网页实际提交停在事实审核。125 tests passed。实验及其限制见 experiments/biovideo_v5_1/README.md。
+
+## 2026-11-29 V6 第一阶段交接
+
+- 已核实。北京时间 18:27，在 motion-data 的 Linux、Manim 沙箱和 FFmpeg 环境运行。V5.1 基线为 `25dbd9d5379cfc7297bd8e3f46c0c596c4b8cbaa`。本地 V6 分支 `experiment/v6-phase1`，服务端隔离目录 `/autodl-tmp/code2biovideo/biovideo-v6-phase1/Code2Video`。
+- 回归基线 125 项通过。加入 10 项 V6 测试后共 135 项通过。最终局部修改后再次执行 10 项 V6 测试，全部通过。使用显式测试目录和 `--import-mode=importlib`，全量命令见交付包的测试记录。旧 V3 脚本在导入时会写入历史测试目录。本次排查中触发的四处内容变更已用历史快照恢复并逐字节核对，额外生成的测试夹具已移入本轮诊断目录。后续不要对所有历史实验目录做通配收集。
+- D01 真实任务目录 `outputs/v6_phase1/D01/`。OpenStax 教材支持的四条事实已冻结。三段各六秒，真实生成两段 Wan 图生视频和一段 Manim 图表。拼接候选 18 秒、1280×720、30 帧每秒，完整解码。SHA-256 为 `e7d6cb1ff7d6e913ecc2b352c0c390f09b7afade8e06f017f73dcdbb5ede7c36`。三个分镜已接受的工作版本都通过 L0，排版无重叠、无越界。
+- D01 发布结论为 REVISE。红细胞形态段通过 L1，Manim 段仅显示描边高亮且返工源码两次被静态检查拦下。毛细血管段结尾形态有误，已保留降级对照。该段两次千问额度用尽，降级仅保留为对照，未提交为工作版本。保留真实调用和所有历史版本。
+- 累计请求。DeepSeek 16 次、38,398 词元，Wan 文生图 2 次、图生视频 2 次，千问 5 次、11,859 词元。没有后台任务。工作候选可播放，尚未获发布批准。
+- 本地交付目录为 `E:/博士/实习/agent开发/Code2BioVideo交付/V6/`，原片独立于轻量报告包。后续先读 `3_evaluation_and_cost.json` 中各分镜的观测，再决定下一轮验证。该次 D01 的毛细血管分镜审核预算已经用尽。

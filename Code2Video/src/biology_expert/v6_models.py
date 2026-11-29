@@ -1,0 +1,158 @@
+"""Single-attempt provider calls with a persistent Phase 1 budget."""
+import base64
+import json
+import os
+import time
+from pathlib import Path
+
+from .providers import parse_json
+from .state import digest
+from .v6_state import load, save
+
+CAPS = {"deepseek": 30, "wan_t2i": 5, "wan_i2v": 3, "qwen": 8}
+SCENE_CAPS = {"wan_t2i": 2, "wan_i2v": 2, "qwen": 2}
+
+
+class BudgetExhausted(RuntimeError):
+    pass
+
+
+class CallLedger:
+    def __init__(self, root, deepseek_limit=30):
+        self.path = Path(root) / "model_calls.json"
+        self.rows = load(self.path, [])
+        self.caps = CAPS | {"deepseek": min(deepseek_limit, CAPS["deepseek"])}
+
+    def remaining(self, provider, scene=None):
+        rows = [row for row in self.rows if row["provider"] == provider]
+        remaining = self.caps[provider] - len(rows)
+        if scene and provider in SCENE_CAPS:
+            count = sum(row["scene_id"] == scene for row in rows)
+            remaining = min(remaining, SCENE_CAPS[provider] - count)
+        return max(0, remaining)
+
+    def call(self, provider, purpose, scene, metadata, send):
+        if self.remaining(provider, scene) == 0:
+            raise BudgetExhausted(f"{provider} budget exhausted for {scene or 'task'}")
+        row = {"call_id": f"v6_{len(self.rows) + 1:03}", "provider": provider, "purpose": purpose,
+               "scene_id": scene, "status": "pending", "started": time.time(), **metadata}
+        self.rows.append(row)
+        save(self.path, self.rows)
+        try:
+            value, usage, extra = send(row["call_id"])
+            row.update(status="ok", usage=usage, **extra)
+            return value
+        except Exception as error:
+            response = getattr(error, "response", None)
+            status = getattr(error, "status_code", None)
+            if status is None and response is not None:
+                status = response.status_code
+            row.update(status="error", error_type=type(error).__name__,
+                       http_status=status, usage=getattr(error, "usage", None))
+            if getattr(error, "provider_code", None):
+                row["provider_code"] = error.provider_code
+            raise
+        finally:
+            row["elapsed_seconds"] = round(time.time() - row["started"], 3)
+            save(self.path, self.rows)
+
+    def summary(self):
+        result = {}
+        for provider, cap in self.caps.items():
+            rows = [row for row in self.rows if row["provider"] == provider]
+            result[provider] = {
+                "calls": len(rows), "limit": cap,
+                "known_tokens": sum((row.get("usage") or {}).get("total_tokens") or 0 for row in rows),
+                "known_input_tokens": sum((row.get("usage") or {}).get("prompt_tokens") or 0 for row in rows),
+                "known_output_tokens": sum((row.get("usage") or {}).get("completion_tokens") or 0 for row in rows),
+                "calls_without_token_usage": sum(
+                    (row.get("usage") or {}).get("total_tokens") is None for row in rows
+                ) if provider in {"deepseek", "qwen"} else None,
+            }
+        return result
+
+
+class PhaseModels:
+    def __init__(self, root, limit):
+        self.root = Path(root) / "calls"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.ledger = CallLedger(self.root, limit)
+
+    def ask(self, purpose, instruction, context, scene=None):
+        from gpt_request import request_deepseek_token
+
+        needed = ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL")
+        _require(needed)
+        prompt = instruction + "\nInput JSON:\n" + json.dumps(context, ensure_ascii=False)
+        identity = digest(prompt)
+        cached = self.root / f"text_{identity}.json"
+        if cached.exists():
+            return load(cached)
+        def send(call_id):
+            os.environ["CODE2VIDEO_AUDIT_DIR"] = str(self.root / "deepseek_raw")
+            os.environ["CODE2VIDEO_STAGE"] = "v6_" + purpose
+            try:
+                response, usage = request_deepseek_token(
+                    prompt, log_id=call_id, max_tokens=4600, max_retries=1, json_mode=True
+                )
+            except ValueError as error:
+                raw = load(self.root / "deepseek_raw" / f"{call_id}.response.json", {})
+                error.usage = raw.get("usage")
+                raise
+            return response.choices[0].message.content, usage, {"response_model": response.model}
+        raw = self.ledger.call("deepseek", purpose, scene, {"prompt_sha256": identity}, send)
+        try:
+            value = parse_json(raw)
+            if not isinstance(value, dict):
+                raise ValueError("Expected a JSON object")
+        except (ValueError, TypeError):
+            return {}
+        save(cached, value)
+        return value
+
+    def vision(self, purpose, prompt, image, scene):
+        from openai import OpenAI
+
+        _require(("DASHSCOPE_API_KEY", "QWEN_BASE_URL", "QWEN_MODEL"))
+        mime = "image/png" if image.suffix == ".png" else "image/jpeg"
+        identity = digest({"image_sha256": digest(image), "prompt": prompt, "purpose": purpose})
+        cached = self.root / f"vision_{identity}.json"
+        if cached.exists():
+            return load(cached)
+        def send(call_id):
+            (self.root / f"{call_id}_prompt.txt").write_text(prompt, encoding="utf-8")
+            content = [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {
+                    "url": f"data:{mime};base64," + base64.b64encode(image.read_bytes()).decode()
+                }},
+            ]
+            client = OpenAI(api_key=os.environ["DASHSCOPE_API_KEY"], base_url=os.environ["QWEN_BASE_URL"],
+                            max_retries=0, timeout=180)
+            response = client.chat.completions.create(
+                model=os.environ["QWEN_MODEL"], messages=[{"role": "user", "content": content}],
+                max_completion_tokens=1600, response_format={"type": "json_object"},
+                extra_body={"thinking_budget": 512},
+            )
+            (self.root / f"{call_id}_response.json").write_text(
+                response.model_dump_json(indent=2), encoding="utf-8"
+            )
+            usage = response.usage.model_dump() if response.usage else None
+            if response.choices[0].finish_reason != "stop":
+                error = ValueError("Incomplete vision response")
+                error.usage = usage
+                raise error
+            return response.choices[0].message.content, usage, {"response_model": response.model}
+        raw = self.ledger.call("qwen", purpose, scene, {"request_sha256": identity}, send)
+        value = parse_json(raw)
+        if not isinstance(value, dict):
+            raise ValueError("Expected a structured image review")
+        save(cached, value)
+        return value
+
+
+def _require(names):
+    missing = [name for name in names if not os.getenv(name)]
+    if missing:
+        raise ValueError("Missing provider settings: " + ", ".join(missing))
+

@@ -1,0 +1,102 @@
+"""Validated, claim-bound plans for independently rendered short scenes."""
+from .state import digest
+
+GENERATIVE = "GENERATIVE_VISUAL"
+DIAGRAM = "PROGRAMMATIC_DIAGRAM"
+ROUTES = {GENERATIVE, DIAGRAM}
+
+
+def scene_context(scene, facts):
+    ids = set(scene["observable_contract"]["claim_ids"])
+    return {
+        "scene": scene,
+        "fact_sheet_sha256": digest(facts),
+        "claims": [claim for claim in facts["claims"] if claim["id"] in ids],
+        "forbidden_outcomes": facts.get("forbidden_outcomes", []),
+        "allowed_simplifications": facts.get("allowed_simplifications", []),
+    }
+
+
+def validate_plan(value, facts, total_duration, backend="auto"):
+    scenes = value["scenes"]
+    if not isinstance(scenes, list) or len(scenes) not in (3, 4):
+        raise ValueError("Expected three or four independent scenes")
+    known = {claim["id"] for claim in facts["claims"]}
+    covered, routes, timeline = set(), set(), []
+    start = 0
+    for index, scene in enumerate(scenes, 1):
+        route = scene["modality_route"]
+        duration = scene["duration"]
+        if route not in ROUTES or type(duration) is not int or not 5 <= duration <= 10:
+            raise ValueError("Invalid scene modality or duration")
+        if backend == "manim" and route != DIAGRAM:
+            raise ValueError("The Manim backend requires programmatic diagrams")
+        contract = scene["observable_contract"]
+        ids = contract["claim_ids"]
+        if not isinstance(ids, list) or not ids or len(set(ids)) != len(ids) or set(ids) - known:
+            raise ValueError("Scene references missing or unknown claims")
+        covered.update(ids)
+        routes.add(route)
+        for field in ("initial_state", "visible_action", "end_state"):
+            if not isinstance(contract[field], str) or not contract[field].strip():
+                raise ValueError("Required observable contract field: " + field)
+        forbidden = contract["forbidden_errors"]
+        if not isinstance(forbidden, list) or not forbidden or any(
+            not isinstance(error, str) or not error.strip() for error in forbidden
+        ):
+            raise ValueError("Expected specific forbidden visual errors")
+        for field in ("title", "design"):
+            if not isinstance(scene[field], str) or not scene[field].strip():
+                raise ValueError("Required scene field: " + field)
+        cues = scene["captions"]
+        if not isinstance(cues, list) or not 1 <= len(cues) <= 3:
+            raise ValueError("Expected one to three timed captions")
+        for cue in cues:
+            if (not isinstance(cue["text"], str) or not cue["text"].strip()
+                or not 0 <= cue["start"] < cue["end"] <= duration):
+                raise ValueError("Invalid caption text or interval")
+        timeline.append({
+            **{k: scene[k] for k in ("title", "design", "captions", "modality_route",
+                                    "duration", "observable_contract")},
+            "scene_id": f"scene_{index:02}", "start": start, "end": start + duration,
+        })
+        start += duration
+    if covered != known:
+        raise ValueError("Uncovered frozen claim IDs: " + ", ".join(sorted(known - covered)))
+    if start != total_duration or DIAGRAM not in routes:
+        raise ValueError("Plan must match total duration and include a programmatic diagram")
+    return {"fact_sheet_sha256": digest(facts), "scenes": timeline}
+
+
+def plan(task, facts, ask):
+    prompt = """Build a storyboard using only frozen claims. Return a JSON object {scenes:[{
+title, design, duration, modality_route, captions:[{text,start,end}],
+observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
+Use exactly the scheduled scene count and integer durations from scene_durations, in order.
+Every frozen claim ID MUST be covered; group compatible claims in a diagram if necessary.
+Before replying, verify that no supplied claim ID was omitted. Each scene
+must visibly change over time. Use GENERATIVE_VISUAL for realistic morphology or
+one clearly readable organic deformation, and PROGRAMMATIC_DIAGRAM for precise
+comparisons, charts and multistep teaching mechanisms. Include at least one diagram.
+If require_mixed is true, include at least one and at most two generated scenes. For the manim backend use
+only diagrams. Make labels and numbers separate timed captions; keep them brief.
+Use the requested language for titles and captions. Do not invent numeric data.
+For a qualitative comparison use clearly stated relative conditions and no invented
+axis values. An explanatory caption supplements an observable mechanism."""
+    count = 3 if task["duration"] <= 30 else 4
+    seconds, remainder = divmod(task["duration"], count)
+    schedule = [seconds + (index < remainder) for index in range(count)]
+    feedback = None
+    for attempt in range(2):
+        proposal = ask("scene_plan", prompt, {"task": task, "facts": facts, "scene_durations": schedule,
+                                               "feedback": feedback})
+        try:
+            storyboard = validate_plan(proposal, facts, task["duration"], task["backend"])
+            if task.get("require_mixed") and not any(s["modality_route"] == GENERATIVE for s in storyboard["scenes"]):
+                raise ValueError("This evaluation requires a mixed storyboard")
+            return storyboard
+        except (KeyError, ValueError, TypeError) as error:
+            feedback = str(error)
+            if attempt == 1:
+                raise
+

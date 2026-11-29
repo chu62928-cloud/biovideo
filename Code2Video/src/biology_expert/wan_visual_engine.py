@@ -1,0 +1,173 @@
+"""Wan text-to-image and approved-keyframe image-to-video."""
+import base64
+import json
+import os
+import re
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+import requests
+from PIL import Image
+
+from .state import digest
+from .v6_models import _require
+from .v6_state import load, save
+from .visual_spec import visual_prompt
+
+IMAGE_MODEL = "wan2.6-t2i"
+VIDEO_MODEL = "wan3.0-video"
+
+
+class WanError(RuntimeError):
+    def __init__(self, code):
+        self.provider_code = str(code)
+        super().__init__("Wan service: " + self.provider_code)
+
+
+class WanVisualEngine:
+    def __init__(self, ledger, session=None):
+        self.ledger = ledger
+        self.session = session or requests.Session()
+
+    def keyframe(self, scene, spec, folder):
+        prompt = visual_prompt(spec, moving=False) + " Initial pose: " + scene["observable_contract"]["initial_state"]
+        payload = {
+            "model": IMAGE_MODEL,
+            "input": {"messages": [{"role": "user", "content": [{"text": prompt}]}]},
+            "parameters": {"size": "1600*900", "n": 1, "watermark": False, "prompt_extend": False},
+        }
+        path = folder / "keyframe.png"
+        link, meta = self._request("wan_t2i", scene["scene_id"], folder, payload, prompt)
+        if not path.exists():
+            download = folder / "keyframe_download"
+            self._download(link, download)
+            with Image.open(download) as image:
+                if abs(image.width / image.height - 16 / 9) > .03:
+                    raise WanError("UNEXPECTED_IMAGE_RATIO")
+                image.convert("RGB").save(path)
+        save(folder / "keyframe_asset.json", meta | {"sha256": digest(path), "path": path.name})
+        return path
+
+    def motion(self, scene, spec, keyframe, approval, folder):
+        if approval.get("passed") is not True or approval.get("keyframe_sha256") != digest(keyframe):
+            raise ValueError("Image-to-video requires this exact approved keyframe")
+        prompt = visual_prompt(spec, moving=True)
+        payload = {
+            "model": VIDEO_MODEL,
+            "input": {"prompt": prompt, "media": [{"type": "first_frame", "url":
+                "data:image/png;base64," + base64.b64encode(keyframe.read_bytes()).decode()}]},
+            "parameters": {"resolution": "480P", "duration": 5, "ratio": "adaptive",
+                           "audio": False, "watermark": False, "prompt_extend": False},
+        }
+        path = folder / "wan_raw.mp4"
+        identity = digest({"prompt": prompt, "keyframe_sha256": digest(keyframe)})
+        link, meta = self._request("wan_i2v", scene["scene_id"], folder, payload, prompt, identity)
+        if not path.exists():
+            self._download(link, path)
+        save(folder / "video_asset.json", meta | {"sha256": digest(path), "path": path.name})
+        return path
+
+    def _request(self, provider, scene_id, folder, payload, prompt, identity=None):
+        _require(("DASHSCOPE_API_KEY", "WAN_WORKSPACE_ID"))
+        workspace = os.environ["WAN_WORKSPACE_ID"]
+        if not re.fullmatch(r"[a-zA-Z0-9-]+", workspace):
+            raise ValueError("Invalid WAN_WORKSPACE_ID")
+        base = f"https://{workspace}.cn-beijing.maas.aliyuncs.com/api/v1"
+        headers = {"Authorization": "Bearer " + os.environ["DASHSCOPE_API_KEY"],
+                   "Content-Type": "application/json"}
+        folder.mkdir(parents=True, exist_ok=True)
+        submission = folder / f"{provider}_submission.json"
+        identity = identity or digest(prompt)
+        existing = load(submission)
+        if existing and existing["sha256"] != identity:
+            raise ValueError("Wan request changed inside an immutable attempt")
+        if existing and existing.get("response"):
+            value = existing["response"]
+        else:
+            if existing:
+                raise WanError("AMBIGUOUS_SUBMISSION")
+            def send(call_id):
+                save(submission, {"sha256": identity, "call_id": call_id, "prompt": prompt})
+                video = provider == "wan_i2v"
+                endpoint = ("video-generation/video-synthesis" if video else
+                            "multimodal-generation/generation")
+                response = self.session.post(
+                    base + "/services/aigc/" + endpoint, json=payload,
+                    headers=headers | ({"X-DashScope-Async": "enable"} if video else {}),
+                    timeout=120, allow_redirects=False,
+                )
+                try:
+                    reply = response.json()
+                except ValueError:
+                    response.raise_for_status()
+                    raise
+                response.raise_for_status()
+                if reply.get("code") or not isinstance(reply.get("output"), dict):
+                    raise WanError(reply.get("code") or "MISSING_OUTPUT")
+                save(submission, {"sha256": identity, "call_id": call_id, "prompt": prompt,
+                                  "response": reply})
+                return reply, reply.get("usage"), {"request_id": reply.get("request_id"),
+                       "task_id": reply["output"].get("task_id"), "model": payload["model"]}
+            value = self.ledger.call(provider, "submit", scene_id, {"input_sha256": identity}, send)
+        if provider == "wan_t2i":
+            images = [item["image"] for choice in value["output"].get("choices", [])
+                      for item in choice["message"]["content"] if item.get("image")]
+            if len(images) != 1:
+                raise WanError("MISSING_IMAGE")
+            return images[0], {"model": payload["model"], "prompt": prompt,
+                              "request_id": value.get("request_id"), "usage": value.get("usage")}
+        task_id = value["output"]["task_id"]
+        if not re.fullmatch(r"[a-zA-Z0-9-]+", task_id):
+            raise WanError("INVALID_TASK_ID")
+        status_path = folder / "wan_i2v_status.json"
+        status = load(status_path, {})
+        for _ in range(120):
+            if status.get("output", {}).get("task_status") in {"SUCCEEDED", "FAILED", "CANCELED", "UNKNOWN"}:
+                break
+            response = self.session.get(base + "/tasks/" + task_id, headers=headers, timeout=30,
+                                        allow_redirects=False)
+            response.raise_for_status()
+            status = response.json()
+            save(status_path, status)
+            if status.get("output", {}).get("task_status") in {"PENDING", "RUNNING"}:
+                time.sleep(5)
+        output = status.get("output", {})
+        if output.get("task_status") != "SUCCEEDED" or not output.get("video_url"):
+            raise WanError(output.get("code") or output.get("task_status") or "POLL_INCOMPLETE")
+        usage = status.get("usage")
+        for row in self.ledger.rows:
+            if row.get("task_id") == task_id:
+                row.update(usage=usage, task_status="SUCCEEDED")
+                save(self.ledger.path, self.ledger.rows)
+        return output["video_url"], {"model": payload["model"], "prompt": prompt,
+                                     "task_id": task_id, "usage": usage}
+
+    def _download(self, url, path):
+        if urlparse(url).scheme != "https":
+            raise WanError("INSECURE_OUTPUT_URL")
+        working = path.with_suffix(".partial")
+        with self.session.get(url, timeout=90, stream=True, allow_redirects=False) as result:
+            result.raise_for_status()
+            if result.status_code != 200:
+                raise WanError("OUTPUT_DOWNLOAD_FAILED")
+            with working.open("wb") as target:
+                for chunk in result.iter_content(chunk_size=1 << 18):
+                    target.write(chunk)
+        os.replace(working, path)
+
+
+def review_keyframe(models, scene, spec, keyframe):
+    context = {"entity_morphology": spec["entity_morphology"],
+               "forbidden_errors": scene["observable_contract"]["forbidden_errors"],
+               "initial_state": scene["observable_contract"]["initial_state"]}
+    review = models.vision("keyframe_review", """Inspect this actual no-text biomedical
+image. Return JSON {morphology_pass:bool,no_embedded_text_pass:bool,actionable_fix:string}.
+Approve only the required morphology, initial state and absence of embedded text.
+Check against this context:\n""" + json.dumps(context, ensure_ascii=False),
+        keyframe, scene["scene_id"])
+    return review | {
+        "keyframe_sha256": digest(keyframe),
+        "passed": review.get("morphology_pass") is True and review.get("no_embedded_text_pass") is True,
+    }
+

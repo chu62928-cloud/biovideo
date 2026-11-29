@@ -11,8 +11,11 @@ import pathlib
 
 # Read and cache once
 _CFG_PATH = pathlib.Path(__file__).with_name("api_config.json")
-with _CFG_PATH.open("r", encoding="utf-8") as _f:
-    _CFG = json.load(_f)
+if _CFG_PATH.is_file():
+    with _CFG_PATH.open("r", encoding="utf-8") as _f:
+        _CFG = json.load(_f)
+else:
+    _CFG = {}
 
 
 def cfg(svc: str, key: str, default=None):
