@@ -38,6 +38,8 @@ NODES = (ast.Module, ast.ImportFrom, ast.Import, ast.alias, ast.ClassDef, ast.Fu
          ast.USub, ast.UAdd, ast.Mod, ast.Pow, ast.FloorDiv, ast.AugAssign, ast.If, ast.IfExp,
          ast.Compare, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.BoolOp,
          ast.And, ast.Or, ast.Not, ast.ListComp, ast.comprehension, ast.Pass, ast.Return, ast.Dict, ast.Set, ast.Tuple, ast.List, ast.For, ast.Starred, ast.Subscript, ast.Slice)
+STANDARD_IMPORTS = "from manim import *\nimport math\nfrom math import pi, sin, cos, tan, sqrt\nimport numpy as np\n"
+
 CONSTANTS = set("""ORIGIN UP DOWN LEFT RIGHT UL UR DL DR PI TAU DEGREES BLUE BLUE_A BLUE_B
 BLUE_C BLUE_D BLUE_E RED RED_A RED_B RED_C RED_D RED_E WHITE BLACK GRAY GREY YELLOW
 YELLOW_A GOLD GREEN TEAL PURPLE PINK ORANGE MAROON LIGHT_GRAY DARK_GRAY""".split())
@@ -77,7 +79,7 @@ def _label_allowed(label, labels, facts):
                for candidate in map(_label_tokens, corpus))
 
 
-def _pure_helpers(helpers):
+def _pure_helpers(helpers, *, methods=False):
     pure_calls = (MATH | BUILTINS | NUMPY) - {"set", "dict"}
     for function in helpers:
         if function.decorator_list or function.returns or any(
@@ -88,7 +90,12 @@ def _pure_helpers(helpers):
         if len(nodes) > 100 or not any(isinstance(x, ast.Return) for x in nodes):
             raise ValueError("Pure helper must be short and return a computed value")
         locals_ = {x.id for x in nodes if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)}
-        locals_.update(arg.arg for arg in function.args.args + function.args.posonlyargs)
+        params = [arg.arg for arg in function.args.posonlyargs + function.args.args]
+        if methods and (not params or params[0] != "self"):
+            raise ValueError("Private Scene helper must begin with self")
+        locals_.update(params[1:] if methods else params)
+        if methods:
+            locals_.discard("self")
         for node in nodes:
             if isinstance(node, ast.Name) and node.id not in locals_ | pure_calls | {"math", "np"}:
                 raise ValueError("Pure helper references external state: " + node.id)
@@ -111,7 +118,8 @@ def validate_manim(code, labels=(), facts=None):
     helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
     _pure_helpers(helpers)
     helper_names = {node.name for node in helpers}
-    if len(helper_names) != len(helpers) or helper_names & (FUNCTIONS | BLOCKED_CALLS | {"np", "math", "Scene"}):
+    if (len(helper_names) != len(helpers) or any(name.startswith("__") for name in helper_names)
+        or helper_names & (FUNCTIONS | BLOCKED_CALLS | {"np", "math", "Scene"})):
         raise ValueError("Invalid or conflicting pure helper name")
     if (len(classes) != 1 or len(tree.body) != len(imports) + len(helpers) + 1
         or sum(getattr(node, "module", None) == "manim" for node in imports) != 1
@@ -134,27 +142,41 @@ def validate_manim(code, labels=(), facts=None):
     scene = classes[0]
     if (scene.decorator_list or scene.keywords or len(scene.bases) != 1
         or not isinstance(scene.bases[0], ast.Name) or scene.bases[0].id != "Scene"
-        or len(scene.body) != 1 or not isinstance(scene.body[0], ast.FunctionDef)):
+        or any(not isinstance(method, ast.FunctionDef) for method in scene.body)):
         raise ValueError("Expected one class extending Scene with a construct method")
-    entry = scene.body[0]
-    if (entry.name != "construct" or entry.decorator_list or entry.returns
-        or ast.unparse(entry.args) != "self"):
+    entries = [method for method in scene.body if method.name == "construct"]
+    if (len(entries) != 1 or entries[0].decorator_list or entries[0].returns
+        or ast.unparse(entries[0].args) != "self"):
         raise ValueError("Expected exactly construct(self) without decorators")
+    entry = entries[0]
+    scene_helpers = [method for method in scene.body if method is not entry]
+    scene_names = {method.name for method in scene_helpers}
+    if len(scene_names) != len(scene_helpers) or any(
+        not re.fullmatch(r"_[A-Za-z][A-Za-z0-9_]*", name) or name.startswith("_audit")
+        for name in scene_names
+    ):
+        raise ValueError("Use unique private names for pure Scene helpers")
+    _pure_helpers(scene_helpers, methods=True)
+    private_calls = {node.func for node in ast.walk(entry) if isinstance(node, ast.Call)}
     for node in ast.walk(tree):
         if type(node).__name__ in BLOCKED_SYNTAX or not isinstance(node, NODES):
             raise ValueError("Unsupported Manim syntax: " + type(node).__name__)
-        if isinstance(node, ast.Name) and (node.id.startswith("_") or node.id in BLOCKED_CALLS):
+        if isinstance(node, ast.Name) and (node.id in BLOCKED_CALLS or (
+            node.id.startswith("_") and (node.id not in helper_names or not isinstance(node.ctx, ast.Load))
+        )):
             raise ValueError("Unsupported Manim name: " + node.id)
         if isinstance(node, ast.Attribute):
             namespace = node.value.id if isinstance(node.value, ast.Name) else None
             allowed = {"np": NUMPY, "math": MATH}.get(namespace, METHODS | {"animate"})
+            if namespace == "self" and node in private_calls:
+                allowed = allowed | scene_names
             if node.attr in BLOCKED_ATTRIBUTES or node.attr not in allowed or isinstance(node.ctx, ast.Store):
                 raise ValueError("Unsupported Manim API: " + node.attr)
         if isinstance(node, ast.comprehension) and node.is_async:
             raise ValueError("Unsupported Manim syntax: async comprehension")
         if isinstance(node, (ast.ImportFrom, ast.Import)) and node not in imports:
             raise ValueError("Only top-level imports are allowed")
-        if isinstance(node, ast.FunctionDef) and node is not entry and node not in helpers:
+        if isinstance(node, ast.FunctionDef) and node is not entry and node not in helpers and node not in scene_helpers:
             raise ValueError("Nested functions are not supported")
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in {"Text", "MarkupText"}:
@@ -228,7 +250,9 @@ def render_diagram(code, folder, labels=(), facts=None, scene=None):
     sandbox = Path(os.environ.get("BIOVIDEO_SANDBOX", "/autodl-tmp/code2biovideo/sandbox_exec.py"))
     if not sandbox.is_file():
         raise RuntimeError("The existing Manim sandbox launcher is required")
-    sandbox_script = script
+    runtime_script = folder / "runtime_lesson.py"
+    runtime_script.write_text(STANDARD_IMPORTS + code, encoding="utf-8")
+    sandbox_script = runtime_script
     if scene is not None:
         for filename in ("canvas_geometry.py", "canvas_probe.py"):
             shutil.copyfile(Path(__file__).with_name(filename), folder / filename)
@@ -236,11 +260,8 @@ def render_diagram(code, folder, labels=(), facts=None, scene=None):
         sandbox_script = folder / "audited_lesson.py"
         sandbox_script.write_text(
             "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parent))\n"
-            f"from lesson import {name} as OriginalScene\nfrom canvas_probe import CanvasAuditMixin\n"
+            f"from runtime_lesson import {name} as OriginalScene\nfrom canvas_probe import CanvasAuditMixin\n"
             f"class {name}(CanvasAuditMixin, OriginalScene):\n    pass\n", encoding="utf-8")
-        standard = "from manim import *\nimport math\nimport numpy as np\n"
-        runtime_source = standard + code
-        script.write_text(runtime_source, encoding="utf-8")
         (folder / "model_lesson.py").write_text(code, encoding="utf-8")
     for phase, quality, fps, dimensions in (
         ("probe", "-ql", 15, "426,240"), ("render", "-qm", 30, "1280,720")
@@ -284,9 +305,11 @@ or omit that Text if it repeats a condition or adds no new meaning. Keep the obj
 and mechanism visible. Do not re-submit the same rejected syntax or disallowed label.
 Use one Scene class with construct(self), beginning with from manim import *.
 Start from the standard imports from manim import *, import math, and import numpy as np.
-Top-level short pure numeric helpers have plain parameters, no closure or outside state.
-No nested functions, lambdas, helper classes, file or system operations. Use bounded loops.
-Use PI, math.pi or np.pi. Bare pi requires an explicit from math import pi.
+Short pure numeric helpers may be top-level or private Scene methods such as _point.
+Private methods have self as their first parameter and never access self or outside
+state in their body. Use bounded loops. Nested functions, lambdas, helper classes,
+file and system operations are blocked. The sandbox preloads pi, sin, cos, tan, sqrt
+from math and numpy as np.
 Every point/vector has three numeric coordinates
 [x, y, 0], even in a flat 2D scene. If using an array constructor use np.array only
 after import numpy as np, or explicitly import the allowed function. Do not include
@@ -295,21 +318,30 @@ Optionally use from math import {', '.join(sorted(MATH))} (choose needed names);
 numpy may be imported as np or with from numpy import <name> using only
 {', '.join(sorted(NUMPY))}. All other imports are blocked.
 Draw the observable action directly in geometry and fit x=[-5.8,5.8], y=[-3,3].
-Use vector text and a small legend with light palette colors (#FFFFFF, #E2E8F0,
-#F5C542, #7DD3FC). Keep text/key shapes inside the safe area and arrows outside
-text boxes. Label each exact target nearby, inside, or with a short leader.
+Use the style guide colors only on shapes, outlines, particles and arrows. All
+Text/MarkupText and legend lettering must use a separate high-luminance color
+(relative luminance >= 0.45): #FFFFFF, #E2E8F0, #F5C542 or #7DD3FC. Keep a
+clear gap of at least 0.25 Manim units between label glyphs and shape outlines.
+Keep arrows out of text boxes; label each exact target nearby, inside, or with a
+short leader. Match the guide's exact geometry and single/double outline count.
 If a label changes, use one slot and remove the old label with self.remove,
-FadeOut or ReplacementTransform before showing the new label at its state anchor.
+FadeOut or ReplacementTransform. Add a result label only at or after its
+declared state starts. Do not fade a future result label into the previous state.
 Never put TeX, external assets or file I/O in the generated scene.
 Present the necessary shapes with self.add at frame zero. Match the declared
 condition and caption timing exactly. Use event-aligned calls to self.play and
 self.wait. For time-varying conditions, the renderer handles the declared timed outer condition label. Never bake that
 same label permanently into the drawing. Complete shape changes at the anchor
 before the corresponding outer state text switches. Honor the shared entity palette.
-Show the actual mechanism in geometry, not arrows, highlights, or labels alone.
+Show the actual mechanism in geometry. Make boundary crossings, expansions,
+contractions and force changes visibly large enough to follow at normal playback.
+Use clear displacement, measurable-on-screen shape changes or visibly moving
+groups rather than tiny motions, flashes or highlight-only effects.
 Use a short, complete code module, avoid needless intermediate declarations and
 compute the timeline from the scene duration in seconds.
-Time play and wait calls to the scene duration. Use the default dark background.
+Align physical changes to the state anchors. The wrapper handles small total
+duration differences. Omit zero-length waits; never call wait(0). Use the default
+dark background.
 {DIAGRAM_CLARITY}
 Allowed callable names: {', '.join(sorted(FUNCTIONS))}.
 Allowed member names: animate, {', '.join(sorted(METHODS))}.

@@ -10,7 +10,7 @@ ROUTES = {GENERATIVE, DIAGRAM}
 DIAGRAM_CLARITY = """Causal bridge: visibly distinguish the relevant cause or condition
 before the functional flow and state response; use continuous, directional evidence for
 the flow. Use one exact color for each entity class across conditions. Avoid ambiguous
-anatomy; an anucleate object must not look like a membrane with a nucleus-like inner ring.
+anatomy by matching structures and boundaries to the approved facts and style guide.
 Use clear, simple non-overlapping vector entity labels or a legend, with no invented
 values, ratios, rates or ticks. Make the main entities visible at frame zero (at most
 0.15 s for a transition). Synchronize conditions, stage changes and captions. When an
@@ -205,8 +205,8 @@ Before replying, verify that no supplied claim ID was omitted. Each scene
 must visibly change over time.
 Declare short non-numeric diagram_labels for visible entities and legends. No labels
 in generated Wan visuals. For comparison diagrams show both subjects from frame zero,
-use one color per scientific entity class, and show anucleate comparators with a single
-uniform interior. Include at least one diagram.
+use one color and the declared geometry per entity class, and include only structures
+supported by the frozen facts. Include at least one diagram.
 If require_mixed is true, include at least one and at most two generated scenes. For the manim backend use
 only diagrams. Make labels and numbers separate timed captions; keep them brief.
 Use the requested language for titles and captions. Do not invent numeric data.

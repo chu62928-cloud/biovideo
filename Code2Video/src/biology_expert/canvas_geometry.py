@@ -41,7 +41,8 @@ def inspect_frame(objects, safe_box, time_s):
     for item in labels:
         light = min(luminance(rgb) for rgb in item["colors"])
         if light < .35:
-            issue("low_luminance", [item], luminance=round(light, 5), threshold=.35)
+            issue("low_luminance", [item], luminance=round(light, 5), threshold=.35,
+                  suggested_text_colors=["#FFFFFF", "#E2E8F0", "#F5C542", "#7DD3FC"])
     for a, b in combinations(labels, 2):
         x0, y0, x1, y1 = a["box"]
         a0, b0, a1, b1 = b["box"]
@@ -54,3 +55,16 @@ def inspect_frame(objects, safe_box, time_s):
             if _segment_intersects(arrow["start"], arrow["end"], item["box"]):
                 issue("arrow_through_text", [arrow,item])
     return flagged
+
+
+def frame_sample_times(positions, actual):
+    last_safe_time = max(0.0, actual - .05)
+    return sorted({min(max(0.0, t), last_safe_time) for t in positions})
+
+
+def needs_timeline_padding(actual, expected):
+    return actual < expected - .05
+
+
+def implausible_duration(actual, expected):
+    return actual < .5 * expected or actual > 1.6 * expected

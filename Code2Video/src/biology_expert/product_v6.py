@@ -85,18 +85,31 @@ class LessonRun:
             if storyboard["fact_sheet_sha256"] != digest(facts):
                 raise ValueError("Storyboard does not match the frozen facts")
             stage = "render_and_review"
-            for scene in storyboard["scenes"]:
+            scenes = storyboard["scenes"]
+            for scene in scenes:
                 self.run_scene(scene, facts)
-            if all(self.state.data["scenes"].get(s["scene_id"], {}).get("video")
-                   for s in storyboard["scenes"]):
+            # Give previously deferred diagram repairs one bounded pass after
+            # every scene has received its initial budget opportunity.
+            for scene in scenes:
+                sid = scene["scene_id"]
+                working = self.state.data["scenes"].get(sid, {})
+                if (scene["modality_route"] != GENERATIVE and not working.get("passed")
+                    and self.models.ledger.remaining("deepseek")):
+                    decision = self.root / "scenes" / sid / "repair_1" / "decision.json"
+                    if decision.is_file():
+                        self.state.event("diagram_repair_followup", "SELECTED",
+                                         {"previous_attempt": working.get("attempt")}, sid)
+                        self.run_scene(scene, facts)
+            if any(self.state.data["scenes"].get(s["scene_id"], {}).get("video") for s in scenes):
                 stage = "stitch"
-                video, media = self.stitch(storyboard["scenes"])
+                video, media = self.stitch(scenes)
         except Exception as error:
             failure = {"stage": stage, "type": type(error).__name__, "reason": str(error)[:1400]}
             self.state.event(stage, "FAILED", failure)
             (self.root / "failure_traceback.txt").write_text(traceback.format_exc(), encoding="utf-8")
         working = self.state.data["scenes"]
-        approved = bool(video and working and all(candidate["passed"] and candidate.get("l0", {}).get("passed") is True
+        approved = bool(video and video.name == "final_video.mp4" and working and
+                        all(candidate["passed"] and candidate.get("l0", {}).get("passed") is True
                             and candidate.get("l1", {}).get("verdict") == "PASS"
                             for candidate in working.values()))
         fallback = any(candidate.get("render_mode") == "FALLBACK_ANIMATED_KEYFRAME"
@@ -109,6 +122,7 @@ class LessonRun:
                               "VIDEO_APPROVED" if approved else "VIDEO_CANDIDATE" if video else "RENDER_FAILED",
             "generation_status": "RENDERED" if video else "NOT_RENDERED",
             "release_approved": approved,
+            "acceptance_status": "VIDEO_APPROVED" if approved and not fallback else "REVISE",
             "artifact_class": ("APPROVED" if approved else "UNVERIFIED_DRAFT" if video else None),
             "video_path": video.name if video else None, "video_sha256": digest(video) if video else None,
             "media": media, "failure": failure, "scenes": working,
@@ -548,11 +562,19 @@ class LessonRun:
         return record
 
     def stitch(self, scenes):
-        clips = [self.state.data["scenes"][scene["scene_id"]] for scene in scenes]
-        approved = all(item.get("passed") and item.get("l0", {}).get("passed") is True
-                       and item.get("l1", {}).get("verdict") == "PASS" for item in clips)
+        working = self.state.data["scenes"]
+        candidates = [working.get(scene["scene_id"], {}) for scene in scenes]
+        clips, missing = [], []
+        for scene, candidate in zip(scenes, candidates):
+            if candidate.get("video") and self.valid_artifact(candidate, "video", "video_sha256"):
+                clips.append(self.root / candidate["video"])
+            else:
+                missing.append(scene["scene_id"])
+                clips.append(self.missing_scene_card(scene))
+        approved = not missing and all(item.get("passed") and item.get("l0", {}).get("passed") is True
+                                       and item.get("l1", {}).get("verdict") == "PASS" for item in candidates)
         target = self.root / ("final_video.mp4" if approved else "UNVERIFIED_DRAFT.mp4")
-        inputs = [part for clip in clips for part in ("-i", self.root / clip["video"])]
+        inputs = [part for clip in clips for part in ("-i", clip)]
         streams = "".join(f"[{index}:v]" for index in range(len(clips)))
         ffmpeg("-y", *inputs, "-filter_complex", f"{streams}concat=n={len(clips)}:v=1:a=0[out]",
                "-map", "[out]", *encode_args(), target)
@@ -567,6 +589,25 @@ class LessonRun:
                 at = scene["start"] + scene["duration"]*part
                 frames.append((target, at, f"{scene['scene_id']} | {at:.2f} s"))
         contact_sheet(frames, self.root / "final_video_overview.jpg", columns=len(scenes))
-        self.state.event("stitch", "DECODED", info | {"sha256": digest(target)})
+        self.state.event("stitch", "DECODED", info | {"sha256": digest(target), "placeholder_scenes": missing})
+        if missing:
+            save(self.root / "draft_assembly.json", {"placeholder_scenes": missing})
         return target, info
+
+    def missing_scene_card(self, scene):
+        folder = self.root / "draft_cards" / scene["scene_id"]
+        folder.mkdir(parents=True, exist_ok=True)
+        duration = scene["duration"]
+        base = folder / "neutral_plate.mp4"
+        ffmpeg("-y", "-f", "lavfi", "-i", f"color=0x080d15:s=1280x720:r=30:d={duration}",
+               *encode_args(), base)
+        message = ("待审核分镜，画面缺失" if self.task.get("language", "").startswith("zh")
+                   else "Unverified draft: scene footage unavailable.")
+        card = {"duration": duration, "title": scene["title"],
+                "captions": [{"start": 0, "end": duration, "text": message}]}
+        movie, layout = self.overlay.compose(card, base, duration, folder)
+        save(folder / "layout.json", layout)
+        if movie is None:
+            raise ValueError("Missing-scene draft card cannot fit its safe zones")
+        return movie
 

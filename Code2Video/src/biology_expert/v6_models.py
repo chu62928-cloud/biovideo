@@ -1,6 +1,7 @@
 """Single-attempt provider calls with a persistent Phase 1 budget."""
 import base64
 import json
+import re
 import os
 import time
 from pathlib import Path
@@ -125,24 +126,43 @@ class CallLedger:
         return result
 
 def decode_diagram_response(raw):
-    """Decode a complete code object, tolerating only known transport closers."""
+    """Extract one authored code artifact from the provider's text envelope."""
     if not isinstance(raw, str):
         raise ValueError("Missing diagram response")
-    try:
-        value = parse_json(raw)
-    except ValueError:
-        clean = raw.lstrip()
-        try:
-            value, end = json.JSONDecoder().raw_decode(clean)
-        except ValueError as error:
-            raise ValueError("No complete diagram code object in provider response") from error
-        tail = clean[end:].strip()
-        if tail not in {"}", "'}", "</s>", chr(96) * 3}:
-            raise ValueError("Unrecognized trailing diagram response content")
-    if not isinstance(value, dict) or not isinstance(value.get("code"), str) or not value["code"].strip():
-        raise ValueError("Response JSON missing required string field 'code'; return a complete JSON object containing valid Manim Python code.")
-    return value
+    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.IGNORECASE | re.DOTALL)
+    marker = "<｜end▁of▁thinking｜>"
+    if marker in raw:
+        raw = raw.rsplit(marker, 1)[-1]
 
+    decoder = json.JSONDecoder()
+    objects = []
+    offset = 0
+    while (start := raw.find("{", offset)) >= 0:
+        try:
+            value, end = decoder.raw_decode(raw, start)
+        except ValueError:
+            offset = start + 1
+            continue
+        if isinstance(value, dict):
+            objects.append(value)
+        offset = end
+    codes = [value for value in objects if "code" in value]
+    if len(codes) > 1:
+        raise ValueError("Unrecognized trailing diagram response content: multiple code objects")
+    if codes and isinstance(codes[0]["code"], str) and codes[0]["code"].strip():
+        return codes[0]
+
+    fence = chr(96) * 3
+    blocks = re.findall(r"(?im)^\s*" + fence + r"(?:python|py)?[^\S\n]*\n"
+                        r"([\s\S]*?)^\s*" + fence + r"[^\S\n]*(?:\n|$)", raw)
+    can_run = [block.strip() for block in blocks if re.search(r"(?m)^class[ \t]+\w+", block)]
+    if not codes and len(can_run) == 1:
+        return {"code": can_run[0] + "\n"}
+    if len(can_run) > 1:
+        raise ValueError("Multiple diagram code blocks are ambiguous")
+    if objects:
+        raise ValueError("Response JSON missing required string field 'code'; return a complete JSON object containing valid Manim Python code.")
+    raise ValueError("No complete diagram code object in provider response")
 
 
 class PhaseModels:

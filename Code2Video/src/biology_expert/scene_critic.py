@@ -95,8 +95,8 @@ def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=N
         "opening tile around 0.15s. For every sampled timestamp, compare the observable state, "
         "in-canvas state labels and outer condition/subtitle tracks to the state time anchors. "
         "A stale or early label fails visual_clarity_pass and state/mechanism mismatch fails "
-        "mechanism_pass. Name the timestamp and exact timeline correction. Return visual_clarity_pass (bool)."
-        if diagram else "The central Wan visual must have no embedded text. Return no_embedded_text_pass (bool)."
+        "mechanism_pass. Name the timestamp and exact timeline correction."
+        if diagram else "The central Wan visual must have no embedded text."
     )
     final_visual_flag = "visual_clarity_pass" if diagram else "no_embedded_text_pass"
     prompt = """Inspect four chronological timestamps from this actual composed scene.
@@ -119,10 +119,21 @@ visual encodings do not imply invented measurements. For uncertainty use a local
 """.replace("VISUAL_FLAG", final_visual_flag) + clarity_rules + "\nContext: " + json.dumps(scene_context(scene, facts) | {"supplemental_evidence": supplement},
                            ensure_ascii=False)
     result = models.vision(purpose, prompt, sheet, scene["scene_id"])
-    flags = {key: result.get(key) for key in ("morphology_pass", "mechanism_pass",
-                                            final_visual_flag)}
+    required_fields = ("morphology_pass", "mechanism_pass", final_visual_flag)
+    normalized, conflicts = {}, []
+    for key in required_fields:
+        alias = "return_" + key
+        if alias not in result:
+            continue
+        if key not in result:
+            result = result | {key: result[alias]}
+            normalized[alias] = key
+        elif type(result[key]) is not type(result[alias]) or result[key] != result[alias]:
+            conflicts.append(key)
+    flags = {key: result.get(key) for key in required_fields}
     verdict = result.get("verdict")
-    if verdict not in {"PASS", "REVISE", "UNCERTAIN"} or any(type(v) is not bool for v in flags.values()):
+    if (conflicts or verdict not in {"PASS", "REVISE", "UNCERTAIN"}
+        or any(type(v) is not bool for v in flags.values())):
         verdict = "UNCERTAIN"
     elif verdict == "PASS" and not all(flags.values()):
         verdict = "REVISE"
@@ -134,6 +145,7 @@ visual encodings do not imply invented measurements. For uncertainty use a local
     flags["evidence"] = True if verdict == "PASS" else False if category == "EVIDENCE" else None
     flags["visual_layout"] = True if verdict == "PASS" else False if category == "LAYOUT" else None
     return result | {"verdict": verdict, "defect_category": category,
+                     "review_key_normalization": {"aliases": normalized, "conflicts": conflicts},
                      "checks": flags, "video_sha256": digest(video),
                      "fact_sheet_sha256": digest(facts), "contact_sheet": Path(sheet).name}
 

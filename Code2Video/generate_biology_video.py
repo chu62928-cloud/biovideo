@@ -6,19 +6,33 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 
+TASK_DEFAULTS = {
+    "duration": 30, "audience": "grades 10-12", "language": "en",
+    "backend": "auto", "workflow": "agent", "require_mixed": False,
+}
+
+
+def inherit_task_options(args, existing):
+    for key, default in TASK_DEFAULTS.items():
+        if getattr(args, key) is None:
+            setattr(args, key, (existing or {}).get(key, default))
+    if args.request is None and existing:
+        args.request = existing["request"]
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--request", "--topic", dest="request", required=True)
-    parser.add_argument("--duration", type=int, default=30)
-    parser.add_argument("--audience", default="grades 10-12")
-    parser.add_argument("--language", default="en")
-    parser.add_argument("--backend", choices=["auto", "manim"], default="auto")
+    parser.add_argument("--request", "--topic", dest="request")
+    parser.add_argument("--duration", type=int)
+    parser.add_argument("--audience")
+    parser.add_argument("--language")
+    parser.add_argument("--backend", choices=["auto", "manim"])
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--budget", type=int)
     parser.add_argument("--scene-max-duration", type=int, choices=range(5, 11))
-    parser.add_argument("--workflow", choices=["agent", "fixed"], default="agent")
+    parser.add_argument("--workflow", choices=["agent", "fixed"])
     parser.add_argument("--engine", choices=["v5.1", "v6"])
-    parser.add_argument("--require-mixed", action="store_true")
+    parser.add_argument("--require-mixed", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--evidence-cache", type=Path)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
@@ -29,7 +43,12 @@ def main():
     task_path = root / "task.json"
     from biology_expert.v6_state import load, save
 
-    existing = load(task_path) if args.resume and not args.dry_run else None
+    existing = load(task_path) if args.resume else None
+    if args.resume and not existing:
+        parser.error("--resume requires an existing task.json in --output")
+    inherit_task_options(args, existing)
+    if not args.request or not args.request.strip():
+        parser.error("--request is required for a new task")
     engine = args.engine or (existing.get("engine", "v5.1") if existing else
                              ("v6" if 15 <= args.duration <= 40 and args.workflow == "agent" else "v5.1"))
     duration_range, max_budget = ((15, 40), 40) if engine == "v6" else ((6, 120), 10)
@@ -52,11 +71,15 @@ def main():
             task["budget_overrides"] = overrides
         cutoff = args.scene_max_duration or (existing or {}).get("scene_max_duration")
         if cutoff:
-            if not any(5*n <= args.duration <= cutoff*n for n in (3, 4)):
-                parser.error("--duration cannot be split under --scene-max-duration")
             task["scene_max_duration"] = cutoff
     elif limit_overrides(args):
         parser.error("Provider quota overrides require V6")
+    if existing and task != existing:
+        changed = ", ".join(sorted(key for key in task.keys() | existing.keys()
+                                   if task.get(key) != existing.get(key)))
+        parser.error("Resume configuration differs from task.json in: " + changed)
+    if engine == "v6" and cutoff and not any(5*n <= args.duration <= cutoff*n for n in (3, 4)):
+        parser.error("--duration cannot be split under --scene-max-duration")
     if args.dry_run:
         print(json.dumps(task | {"external_video_submission": False}, ensure_ascii=False))
         return

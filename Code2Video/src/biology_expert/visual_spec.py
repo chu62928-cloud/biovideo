@@ -77,19 +77,22 @@ single_motion_action, camera_and_lighting, negative_constraints (array of string
 and no_text_constraint (true). Put only positive descriptions in the first three
 fields, put exclusions only in negative_constraints. Honor the task entity style
 guide (geometry and palette) and the exact state time anchors. For initial phase
-describe static containment, morphology and framing only in a concise visual
+omit single_motion_action or return an empty string. Describe static containment,
+morphology and framing only in a concise visual
 description. For an enclosed subject positively describe the enclosing structure as
 continuous and the subject entirely inside it. Use no negatives in the description.
 For motion describe one coherent action, the physical transition, and final state;
 preserve the declared boundary/shape relationships and relative timing across states.
 In a five or six second shot center on one directional change, not opposed actions. Repair feedback may contain guesses or conflicting
 proposals; retain the factual defect and follow the current scene contract.""", context)
+                action = proposal.get("single_motion_action", "")
                 valid = (all(isinstance(proposal.get(field), str) and proposal[field].strip()
-                             for field in FIELDS[:3])
+                             for field in ("entity_morphology", "camera_and_lighting"))
+                         and isinstance(action, str) and (phase == "initial" or bool(action.strip()))
                          and proposal.get("no_text_constraint") is True
                          and isinstance(proposal.get("negative_constraints"), list)
                          and all(isinstance(x, str) and x.strip() for x in proposal["negative_constraints"]))
-                spec = {field: proposal.get(field) for field in FIELDS}
+                spec = {field: proposal.get(field) for field in FIELDS} | {"single_motion_action": action}
                 if valid and defect and phase == "motion":
                     spec["repair_positive_action"] = spec["single_motion_action"]
                 candidate_hash = normalized_spec_hash(spec)
