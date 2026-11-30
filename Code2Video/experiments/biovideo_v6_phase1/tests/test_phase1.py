@@ -82,9 +82,12 @@ def test_textbook_gap_needs_new_passages(tmp_path):
                 "text": f"{id} source describes the complete material for the visual task and each distinct biological observation."}]}
     first, second = evidence("first"), evidence("second")
     class Retriever:
+        def textbook_candidates(self, queries, *, excluded=()):
+            row = second if excluded else first
+            return [{"id": row["evidence_id"], "canonical_url": row["url"]}], []
         def fetch(self, url, _):
             return first if url.endswith("first") else second
-        def retrieve(self, *_):
+        def retrieve(self, *_, excluded=()):
             return {"evidence": [first], "failures": []}
     calls = []
     def ask(kind, _, ctx):
@@ -96,6 +99,8 @@ def test_textbook_gap_needs_new_passages(tmp_path):
             route = "EUROPE_PMC" if ctx["source_route"] == "TEXTBOOK" else "TEXTBOOK"
             return {"action": "switch_source_tier", "source_route": route,
                     "candidate_urls": [second["url"]], "search_queries": ["visual task"]}
+        if kind == "textbook_select":
+            return {"candidate_ids": [row["id"] for row in ctx["candidates"]]}
         if kind == "source_relevance":
             return {"sources": [{"id": key, "accepted": True, "reason": "Relevant body"}
                                 for key in ctx["sources"]]}

@@ -86,10 +86,14 @@ TASK = {"request": "Explain osmosis and the direction of water movement in high-
 def test_relevance_blocks_irrelevant_abstract_and_agent_switches_back(tmp_path):
     entries, calls = [], []
     class Retriever:
+        def textbook_candidates(self, queries, *, excluded=()):
+            if "selective membrane osmosis" in queries:
+                return [{"id": "book", "canonical_url": BOOK_URL}], []
+            return [], [{"reason": "No matching chapter"}]
         def fetch(self, url, _):
             assert url == BOOK_URL
             return BOOK
-        def retrieve(self, _, proposal):
+        def retrieve(self, _, proposal, *, excluded=()):
             assert proposal["search_queries"] == ["osmosis drought"]
             return {"evidence": [GRASS], "failures": []}
 
@@ -102,9 +106,11 @@ def test_relevance_blocks_irrelevant_abstract_and_agent_switches_back(tmp_path):
                 assert ctx["research_gap"]["missing_mechanisms"]
                 return {"action": "switch_source_tier", "source_route": "EUROPE_PMC",
                         "search_queries": ["osmosis drought"]}
-            assert "transcriptome" in ctx["research_gap"]["source_mismatch_reason"]
+            assert "transcriptome" in ctx["research_gap"]["source_mismatch_reason"].casefold()
             return {"action": "switch_source_tier", "source_route": "TEXTBOOK",
                     "candidate_urls": [BOOK_URL], "search_queries": ["selective membrane osmosis"]}
+        if stage == "textbook_select":
+            return {"candidate_ids": ["book"]}
         if stage == "source_relevance":
             return {"sources": [{"id": key, "accepted": row["evidence_id"] == "book",
                 "reason": "Mechanism in textbook" if row["evidence_id"] == "book" else "Transcriptome only"}
@@ -113,12 +119,8 @@ def test_relevance_blocks_irrelevant_abstract_and_agent_switches_back(tmp_path):
             assert all(passage["source_url"] == BOOK_URL for passage in ctx["passages"].values())
             return {"claims": [{"id": str(i), "statement": f"supported statement {i}", "passage_id": "1"}
                                for i in range(3)]}
-        if ctx["facts"]["claims"]:
-            return {"decision": "PASS", "passed_ids": ["0", "1", "2"]}
-        return {"decision": "REVISE", "passed_ids": [], "research_gap": {
-            "missing_mechanisms": ["selective membrane water movement"],
-            "source_mismatch_reason": "irrelevant transcriptome" if ctx["source_filters"] else "no matching chapter",
-            "suggested_action": "switch_source_tier"}}
+        assert stage == "fact_review" and ctx["facts"]["claims"]
+        return {"decision": "PASS", "passed_ids": ["0", "1", "2"]}
 
     facts = freeze_facts(tmp_path, TASK, ask, lambda *row: entries.append(row), Retriever())
     history = load(tmp_path / "research_rounds.json")
@@ -126,7 +128,8 @@ def test_relevance_blocks_irrelevant_abstract_and_agent_switches_back(tmp_path):
         "TEXTBOOK", "EUROPE_PMC", "TEXTBOOK"]
     assert history[1]["filters"][0]["accepted"] is False
     assert history[1]["research_gap"]["missing_mechanisms"]
-    assert calls.count("fact_sheet") == 1 and calls.count("research_replan") == 2
+    assert calls.count("fact_sheet") == calls.count("fact_review") == 1
+    assert calls.count("research_replan") == 2
     assert any(row[:2] == ("research_replan", "SELECTED") for row in entries)
 
 def test_planner_contract_names_validation_limits():

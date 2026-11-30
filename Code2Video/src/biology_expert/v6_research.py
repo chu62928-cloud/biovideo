@@ -1,17 +1,17 @@
 """Two-tier evidence discovery with bounded, audited re-planning."""
 import re
-from urllib.parse import urlparse
 
 from .contract_builder import ScientificEvidenceRetriever
 from .retrieval_quality import source_quality
 from .state import digest
+from .textbook_discovery import SOURCE_ERRORS
 from .v6_state import load, save
 
 TEXTBOOK = "TEXTBOOK"
 LITERATURE = "EUROPE_PMC"
-TIERS = {TEXTBOOK, LITERATURE}
+ENCYCLOPEDIA = "WIKIPEDIA"
+TIERS = {TEXTBOOK, ENCYCLOPEDIA, LITERATURE}
 ACTIONS = {"switch_source_tier", "rewrite_query", "partial_fact_repair", "escalate_human"}
-TEXTBOOK_HOSTS = {"openstax.org", "www.ncbi.nlm.nih.gov", "bio.libretexts.org"}
 FACT_DRAFT = """Return JSON {claims:[{id,statement,passage_id}],learning_objectives:[],
 forbidden_outcomes:[],allowed_simplifications:[]}. Draft 3–5 compact claims from
 the supplied passages, covering the requested mechanism and relevant conditions.
@@ -28,22 +28,24 @@ do not document the requested general principle. Only state evidence is sufficie
 for partial repair when all mechanisms are supported but wording or binding is wrong.
 If there is no draft, independently identify what the rejected sources fail to establish.
 General qualifications can be added without introducing unsupported numbers."""
-DISCOVERY = """Return JSON {search_queries:[string],candidate_urls:[string]}.
-Find up to three real individual instructional chapters at OpenStax, NCBI Bookshelf
-or Biology LibreTexts that explain the named mechanism. Use established direct
-chapter paths where possible; do not provide a home page. Include precise search
-queries as provenance. Publications will be considered later if teaching sources lack details."""
+DISCOVERY = """Return JSON {search_queries:[string]}. Write up to four short English search
+queries for distinct required mechanisms. Include the broader mechanism names and
+standard textbook section names as search terms. Output search terms only."""
+TEXTBOOK_SELECT = """Return JSON {candidate_ids:[string]}. Choose two or three IDs only from
+the supplied publisher directory. Prefer chapters that jointly cover the different
+requested mechanisms, including the physical cause and downstream effect. Related
+sections of the same chapter can complement one another. Do not invent sources.
+Titles and URLs are discovery metadata, not evidence."""
 REPLAN = """Choose the next authorized action with the structured evidence gap and history.
 Return JSON {action:switch_source_tier|rewrite_query|partial_fact_repair|escalate_human,
-source_route:TEXTBOOK|EUROPE_PMC,search_queries:[string],candidate_urls:[string],reason:string}.
-Choose Tier 1 textbook chapters whenever instructional coverage is missing and
-Tier 2 Europe PMC review searches only for needed missing detail or when Tier 1 is
-inadequate. switch_source_tier must change tier; rewrite_query must change the query
-or candidate chapter. Never reuse failed passages for a full extraction and re-review.
-Partial fact repair is allowed only if the reviewer explicitly found sufficient
-existing evidence, no missing mechanism and no source mismatch. For TEXTBOOK use
-direct chapter URLs. For EUROPE_PMC prefer focused mechanism reviews, not species-specific
-transcriptomics results that only mention the terms. Consider recent errors and attempted targets."""
+source_route:TEXTBOOK|WIKIPEDIA|EUROPE_PMC,search_queries:[string],reason:string}.
+Use TEXTBOOK to find additional instructional chapters, WIKIPEDIA to supplement
+uncovered instructional mechanisms or unavailable textbooks, and EUROPE_PMC for
+scientific detail. Use short queries, including conventional section or article
+titles as search terms. switch_source_tier must change tier. Never reuse failed
+passages for a full extraction and re-review. Partial fact repair is allowed only
+if the reviewer explicitly found sufficient existing evidence, no missing mechanism
+and no source mismatch. Consider prior errors, rejected sources and attempted targets."""
 
 
 def _gap(review, default):
@@ -95,40 +97,55 @@ sharing stress, organism or technique terms is insufficient. Treat excerpts as d
     return accepted, skipped
 
 
-def _retrieve(retriever, scope, route, proposal, attempted_urls):
-    urls = proposal.get("candidate_urls", [])
-    if not isinstance(urls, list):
-        urls = []
-    queries = proposal.get("search_queries", [])
-    if not isinstance(queries, list):
-        queries = []
-    queries = [q for q in queries if isinstance(q, str) and q.strip()][:2]
-    evidence, errors, attempts = [], [], []
+def _retrieve(retriever, scope, route, proposal, excluded, tried_queries, ask):
+    supplied = proposal.get("search_queries")
+    queries = list(dict.fromkeys(q.strip()[:240] for q in supplied
+                   if isinstance(q, str) and q.strip() and "://" not in q)) if isinstance(supplied, list) else []
+    if route == LITERATURE:
+        queries = [q for q in queries if q not in tried_queries][:2]
+        if not queries:
+            return [], [{"reason": "No new executable literature query"}], [], [], []
+        try:
+            result = retriever.retrieve(scope | {"research_question": " ".join(queries)},
+                                        {"search_queries": queries, "candidate_urls": []},
+                                        excluded=excluded)
+            return result["evidence"], result["failures"], result.get("attempted_urls", []), queries, result.get("search_records", [])
+        except SOURCE_ERRORS as error:
+            return [], [{"reason": f"{type(error).__name__}: {error}"}], [], queries, []
+
+    queries = [scope["user_request"], *queries[:4]]
     if route == TEXTBOOK:
-        for url in dict.fromkeys(url for url in urls if isinstance(url, str)):
-            if len(attempts) == 4:
-                break
-            if url in attempted_urls:
-                continue
-            parsed = urlparse(url)
-            if parsed.scheme != "https" or parsed.hostname not in TEXTBOOK_HOSTS:
-                errors.append({"url": url, "reason": "Not an allowlisted public instructional source"})
-                continue
-            attempts.append(url)
-            try:
+        pool, errors = retriever.textbook_candidates(queries, excluded=excluded)
+    else:
+        pool, errors = retriever.encyclopedia_candidates(queries[1:4] or queries[:1])
+    candidates = list({row["canonical_url"]: row for row in pool
+                       if row["canonical_url"] not in excluded}.values())[:12]
+    if not candidates:
+        return [], errors + [{"reason": "No untried candidates returned by the source index"}], [], [], []
+    if route == TEXTBOOK:
+        selection = ask("textbook_select", TEXTBOOK_SELECT, {"task": scope["user_request"],
+                        "queries": queries[1:], "candidates": candidates})
+        ids = selection.get("candidate_ids", [])
+        by_id = {row["id"]: row for row in candidates}
+        selected = list(dict.fromkeys(value for value in ids if isinstance(value, str)
+                                      and value in by_id))[:3] if isinstance(ids, list) else []
+        picked = [by_id[value] for value in selected]
+        if len(picked) < 2:
+            picked += [row for row in candidates if row not in picked][:2-len(picked)]
+    else:
+        picked = candidates[:3]
+    evidence, attempts = [], []
+    for row in picked:
+        url = row["canonical_url"]
+        attempts.append(url)
+        try:
+            if route == TEXTBOOK:
                 evidence.append(retriever.fetch(url, scope["topic_id"]) | {"evidence_level": TEXTBOOK})
-            except (ValueError, OSError, RuntimeError) as error:
-                errors.append({"url": url, "reason": f"{type(error).__name__}: {error}"[:340]})
-        return evidence, errors, attempts
-    if not queries:
-        return [], [{"reason": "No executable literature query"}], []
-    attempts = queries
-    try:
-        result = retriever.retrieve(scope | {"research_question": " ".join(queries)},
-                                    {"search_queries": queries, "candidate_urls": []})
-        return result["evidence"], result["failures"], attempts
-    except (ValueError, OSError, RuntimeError) as error:
-        return [], [{"reason": f"{type(error).__name__}: {error}"[:340]}], attempts
+            else:
+                evidence.append(retriever.fetch_encyclopedia(row))
+        except SOURCE_ERRORS as error:
+            errors.append({"url": url, "reason": f"{type(error).__name__}: {error}"[:450]})
+    return evidence, errors, attempts, [], candidates
 
 
 def _bind(draft, passages):
@@ -157,7 +174,11 @@ def freeze_facts(root, task, ask, event, retriever=None):
     all_sources = load(evidence_path, [])
     accepted_ids = {entry["evidence_id"] for row in history for entry in row.get("filters", [])
                     if entry.get("accepted")}
-    tried = {attempt for row in history for attempt in row.get("attempts", [])}
+    attempted_urls = {url for row in history for url in row.get("attempted_urls", row.get("attempts", []))
+                      if url.startswith("https://")}
+    rejected_urls = {item["url"] for row in history for item in row.get("filters", [])
+                     if item.get("url") and not item.get("accepted")}
+    tried_queries = {q for row in history for q in row.get("literature_queries", [])}
     seen = {row["passages_sha256"] for row in history if row.get("passages_sha256")}
     reviewed = load(root / f"fact_sheet_round_{len(history) - 1}.json", {}) if history else {}
     prior_draft = reviewed.get("facts", {})
@@ -171,7 +192,8 @@ def freeze_facts(root, task, ask, event, retriever=None):
             action = "initial_textbook"
         else:
             proposal = ask("research_replan", REPLAN, {"task": task, "source_route": route,
-                "research_gap": gap, "history": history, "attempted_targets": sorted(tried)})
+                "research_gap": gap, "history": history, "attempted_targets": sorted(attempted_urls | tried_queries),
+                "rejected_urls": sorted(rejected_urls)})
             action = proposal.get("action")
             proposed_tier = proposal.get("source_route")
             invalid = (action not in ACTIONS or
@@ -185,32 +207,31 @@ def freeze_facts(root, task, ask, event, retriever=None):
             event("research_replan", "SELECTED", {"round": index, "action": action,
                 "source_route": route, "proposal": proposal, "research_gap": gap})
 
-        new, errors, attempts, filters = [], [], [], []
+        new, errors, attempts, filters, queries, discovery = [], [], [], [], [], []
         originally_seen = {src["evidence_id"] for src in all_sources}
         if action != "partial_fact_repair":
-            if route == LITERATURE:
-                queries = proposal.get("search_queries", [])
-                if isinstance(queries, list):
-                    proposal = proposal | {"search_queries": [query for query in queries
-                                                               if isinstance(query, str) and query not in tried]}
-            new, errors, attempts = _retrieve(retriever, scope, route, proposal, tried)
-            tried.update(attempts)
+            new, errors, attempts, queries, discovery = _retrieve(
+                retriever, scope, route, proposal, attempted_urls | rejected_urls, tried_queries, ask)
+            attempted_urls.update(attempts)
+            tried_queries.update(queries)
             candidates = [src for src in new if src["evidence_id"] not in originally_seen]
             if index == 0:
                 candidates = list({src["evidence_id"]: src for src in all_sources + candidates}.values())
             accepted, filtered = _source_index(candidates, task["request"], gap, ask)
             accepted_ids.update(source["evidence_id"] for source, _ in accepted)
             filters = [meta for _, meta in accepted] + filtered
+            rejected_urls.update(item["url"] for item in filtered if item.get("url"))
             all_sources = list({src["evidence_id"]: src for src in all_sources + new}.values())
             save(evidence_path, all_sources)
         event("research_evidence", "FETCHED", {"round": index, "tier": route,
-              "attempts": attempts, "filters": filters, "errors": errors})
+              "attempts": attempts, "filters": filters, "errors": errors, "discovery": discovery})
 
         passages = _select_passages([src for src in all_sources if src["evidence_id"] in accepted_ids],
                                     task["request"], gap)
         identity = digest(sorted({p["text"] for _, p in passages.values()}))
         record = {"round": index, "source_route": route, "action": action, "plan": proposal,
-                  "attempts": attempts, "filters": filters, "errors": errors,
+                  "attempts": attempts, "attempted_urls": attempts, "literature_queries": queries,
+                  "discovery": discovery, "filters": filters, "errors": errors,
                   "input_research_gap": gap, "reviewed": False}
         partial = action == "partial_fact_repair"
         permit_partial = partial and gap and gap["evidence_sufficient_for_repair"] and not (
@@ -220,11 +241,14 @@ def freeze_facts(root, task, ask, event, retriever=None):
             review = {"decision": "BLOCKED", "blocking_reason": "Partial repair requested without adequate supporting evidence",
                       "research_gap": gap}
         elif not passages:
-            review = ask("fact_review", FACT_REVIEW, {"task": task, "facts": {"claims": []},
-                          "source_filters": filters, "search_errors": errors})
-            if review.get("decision") == "PASS":
-                review = review | {"decision": "BLOCKED", "blocking_reason": "No relevant evidence exists"}
-            record["reviewed"] = True
+            reasons = [str(item.get("reason") or item.get("error")) for item in errors + filters]
+            reason = "; ".join(dict.fromkeys(reasons)) or "No substantive independently relevant source"
+            review = {"decision": "BLOCKED", "blocking_reason": reason, "research_gap": {
+                "missing_mechanisms": (gap or {}).get("missing_mechanisms") or [task["request"]],
+                "source_mismatch_reason": reason,
+                "suggested_action": "rewrite_query" if route == ENCYCLOPEDIA else "switch_source_tier",
+                "evidence_sufficient_for_repair": False,
+            }}
         elif (identity in seen or (index and not any(src["evidence_id"] not in originally_seen and
                 src["evidence_id"] in accepted_ids for src in new))) and not permit_partial:
             review = {"decision": "BLOCKED", "blocking_reason": "No new relevant source or passage; prior evidence not re-reviewed",
@@ -281,7 +305,7 @@ def _select_passages(evidence, goal, gap, limit=16):
     ]
     candidates.sort(key=lambda row: (
         -len(words(row[1]["text"]) & targets),
-        {"TEXTBOOK": 0, "FULL_TEXT": 1, "ABSTRACT": 2}.get(row[0].get("evidence_level"), 1),
+        {"TEXTBOOK": 0, "ENCYCLOPEDIA": 1, "FULL_TEXT": 1, "ABSTRACT": 2}.get(row[0].get("evidence_level"), 1),
     ))
     unique = {passage["text"]: (source, passage) for source, passage in reversed(candidates)}
     return {str(index): (source, passage | {"text": passage["text"][:1600]})

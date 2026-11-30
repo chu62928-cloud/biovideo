@@ -5,13 +5,42 @@ import requests,json,time,hashlib,re,ipaddress,socket,copy
 from bs4 import BeautifulSoup
 from .contracts import write,digest,schema_validate,ConstraintExecutor,ScientificCoverageAuditor,ScientificMutationTester,ScientificConflictAdjudicator,ReferenceAwareVideoReviewer,ContractStore
 from .providers import parse_json
+from .jats import parse_full_text
+from .textbook_discovery import OpenStaxCatalog, rank_chapters, wikipedia_search, wikipedia_extract
 
 class ScientificEvidenceRetriever:
  def __init__(self,root,limit=60,visual_limit=12):
   self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True);self.path=self.root/'network.json';self.rows=json.loads(self.path.read_text()) if self.path.exists() else [];self.limit=limit;self.visual_limit=visual_limit
- def get(self,url,kind='scientific'):
+ def textbook_candidates(self, queries, *, excluded=()):
+  catalog = OpenStaxCatalog(self.root, lambda url: self.get(url, refresh=True))
+  chapters, errors = catalog.discover()
+  return rank_chapters(chapters, queries, excluded=excluded), errors
+
+ def encyclopedia_candidates(self, queries):
+  return wikipedia_search(self.get, queries)
+
+ def fetch_encyclopedia(self, candidate):
+  return wikipedia_extract(self.get, candidate)
+
+ def _europe_get(self, url, deadline):
+  for attempt in range(3):
+   remaining = deadline - time.monotonic()
+   if remaining < 1:
+    raise TimeoutError("Europe PMC retrieval time budget exhausted")
+   try:
+    return self.get(url, timeout=(min(10, remaining / 2), min(25, remaining / 2)))
+   except (requests.ReadTimeout, requests.ConnectionError, requests.HTTPError) as error:
+    response = getattr(error, "response", None)
+    retryable = not isinstance(error, requests.HTTPError) or (
+     response is not None and 500 <= response.status_code < 600)
+    delay = .4 * 2**attempt
+    if not retryable or attempt == 2 or time.monotonic() + delay >= deadline:
+     raise
+    time.sleep(delay)
+
+ def get(self,url,kind='scientific',*,refresh=False,timeout=25):
   cache=self.root/'http_cache'/hashlib.sha256(url.encode()).hexdigest()
-  if cache.exists():
+  if cache.exists() and not refresh:
    saved=json.loads(cache.read_text());response=requests.Response();response.status_code=saved['status'];response._content=bytes.fromhex(saved['hex']);response.headers.update(saved['headers']);response.url=url;return response
   host=urlparse(url).hostname
   if urlparse(url).scheme!='https' or not host:raise ValueError('HTTPS public sources only')
@@ -20,12 +49,12 @@ class ScientificEvidenceRetriever:
   if sum(r['kind']==kind for r in self.rows)>=limit:raise RuntimeError('Persistent retrieval request budget exhausted: '+kind)
   row={'url':url,'kind':kind,'started_utc':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'status':'pending'};self.rows.append(row);write(self.path,self.rows)
   try:
-   response=requests.get(url,timeout=25,headers={'User-Agent':'Mozilla/5.0 (compatible; ScientificContractResearch/4.2)'},allow_redirects=False)
+   response=requests.get(url,timeout=timeout,headers={'User-Agent':'Mozilla/5.0 (compatible; ScientificContractResearch/4.2)'},allow_redirects=False)
    row['http_status']=response.status_code;response.raise_for_status()
    if response.is_redirect:
     destination=urljoin(url,response.headers.get('Location',''))
     row.update(status='redirect',destination=destination);write(self.path,self.rows)
-    return self.get(destination,kind)
+    return self.get(destination, kind, refresh=refresh, timeout=timeout)
    row.update(status='ok',content_sha256=hashlib.sha256(response.content).hexdigest());cache.parent.mkdir(exist_ok=True);write(cache,{'status':response.status_code,'headers':dict(response.headers),'hex':response.content.hex()});return response
   except Exception as ex:row.update(status='UNVERIFIED',error=type(ex).__name__);raise
   finally:write(self.path,self.rows)
@@ -45,35 +74,60 @@ class ScientificEvidenceRetriever:
    if img:
     src=img.get('src') or img.get('data-src')
     if src:figures.append({'url':urljoin(url,src),'caption':caption,'alt':img.get('alt',''),'source_page':url})
-  return {'evidence_id':eid,'url':url,'title':title,'author_or_institution':urlparse(url).hostname,'source_type':'retrieved_scientific_webpage','biological_scope':'Requires independent scope verification against quoted passages','accessed_utc':self.rows[-1]['started_utc'],'content_sha256':hashlib.sha256(text.encode()).hexdigest(),'saved_text':str(dest/(eid+'.txt')),'passages':paragraphs,'figures':figures,'fact_support':[],'conflicts':[],'trust_limitations':'Publisher authority and exact quotes do not establish entailment; independent contract review required','status':'RETRIEVED'}
- def retrieve(self,scope,plan):
+  return {'evidence_id':eid,'url':url,'title':title,'author_or_institution':urlparse(url).hostname,'source_type':'retrieved_scientific_webpage','biological_scope':'Requires independent scope verification against quoted passages','accessed_utc':next((row['started_utc'] for row in reversed(self.rows) if row['url']==url), None),'content_sha256':hashlib.sha256(text.encode()).hexdigest(),'saved_text':str(dest/(eid+'.txt')),'passages':paragraphs,'figures':figures,'fact_support':[],'conflicts':[],'trust_limitations':'Publisher authority and exact quotes do not establish entailment; independent contract review required','status':'RETRIEVED'}
+ def retrieve(self,scope,plan,*,excluded=()):
   from .retrieval_quality import validate_queries,source_quality
   from urllib.parse import urlencode
   queries=validate_queries(plan,scope);urls=list(dict.fromkeys(plan.get('candidate_urls',[])));evidence=[];failures=[];search_records=[]
+  deadline = time.monotonic() + 75
+  attempted = set(excluded)
   for query in queries[:2]:
    endpoint='https://www.ebi.ac.uk/europepmc/webservices/rest/search?'+urlencode({'query':query,'format':'json','pageSize':3,'resultType':'core'})
    try:
-    response=self.get(endpoint);data=response.json();results=data.get('resultList',{}).get('result',[]);search_records.append({'query':query,'service':'Europe PMC','url':endpoint,'results':results})
+    response=self._europe_get(endpoint, deadline);data=response.json();results=data.get('resultList',{}).get('result',[]);search_records.append({'query':query,'service':'Europe PMC','url':endpoint,'results':results})
     for item in results:
      abstract=item.get('abstractText');pmcid=item.get('pmcid')
-     if abstract:
-      text=BeautifulSoup(abstract,'html.parser').get_text(' ',strip=True);url='https://europepmc.org/article/'+item.get('source','MED')+'/'+item['id'];eid='E_'+hashlib.sha256(url.encode()).hexdigest()[:12]
-      evidence.append({'evidence_id':eid,'url':url,'title':item.get('title',''),'author_or_institution':item.get('authorString','Europe PMC'),'source_type':'bibliographic_abstract','evidence_level':'ABSTRACT','biological_scope':'Requires claim-specific scope review','status':'RETRIEVED_ABSTRACT','content_sha256':hashlib.sha256(text.encode()).hexdigest(),'passages':[{'location':'abstract','text':text,'evidence_level':'ABSTRACT'}],'figures':[],'limitations':['FULL_TEXT_UNAVAILABLE unless separately retrieved; no inference beyond abstract']})
-     if pmcid:
-      full='https://www.ebi.ac.uk/europepmc/webservices/rest/'+pmcid+'/fullTextXML'
-      try:
-       xml=self.get(full);soup=BeautifulSoup(xml.text,'xml');body=soup.find('body');paragraphs=[{'location':'body_paragraph_'+str(i),'text':p.get_text(' ',strip=True),'evidence_level':'FULL_TEXT'} for i,p in enumerate(body.find_all('p')) if len(p.get_text(' ',strip=True).split())>=12] if body else []
-       if paragraphs:
-        title=item.get('title','');url='https://europepmc.org/articles/'+pmcid;eid='E_'+hashlib.sha256(url.encode()).hexdigest()[:12];evidence.append({'evidence_id':eid,'url':url,'title':title,'source_type':'open_access_article','evidence_level':'FULL_TEXT','biological_scope':'Requires claim-specific scope review','status':'RETRIEVED','content_sha256':hashlib.sha256(xml.content).hexdigest(),'passages':paragraphs,'figures':[]});dest=self.root/scope['topic_id'];dest.mkdir(exist_ok=True);(dest/(eid+'.xml')).write_text(xml.text)
-      except Exception as ex:failures.append({'url':full,'error':type(ex).__name__,'status':'FULL_TEXT_UNAVAILABLE'})
-   except Exception as ex:failures.append({'url':endpoint,'error':type(ex).__name__,'status':'SEARCH_FAILED'})
+     article_url = 'https://europepmc.org/article/' + item.get('source', 'MED') + '/' + item['id']
+     if abstract and article_url not in attempted:
+      attempted.add(article_url)
+      text=BeautifulSoup(abstract,'html.parser').get_text(' ',strip=True);eid='E_'+hashlib.sha256(article_url.encode()).hexdigest()[:12]
+      evidence.append({'evidence_id':eid,'url':article_url,'title':item.get('title',''),'author_or_institution':item.get('authorString','Europe PMC'),'source_type':'bibliographic_abstract','evidence_level':'ABSTRACT','biological_scope':'Requires claim-specific scope review','status':'RETRIEVED_ABSTRACT','content_sha256':hashlib.sha256(text.encode()).hexdigest(),'passages':[{'location':'abstract','text':text,'evidence_level':'ABSTRACT'}],'figures':[],'limitations':['FULL_TEXT_UNAVAILABLE unless separately retrieved; no inference beyond abstract']})
+     if not pmcid or not re.fullmatch(r'PMC[0-9]+', pmcid):
+      continue
+     url = 'https://europepmc.org/articles/' + pmcid
+     full = 'https://www.ebi.ac.uk/europepmc/webservices/rest/' + pmcid + '/fullTextXML'
+     if url in attempted or full in attempted:
+      continue
+     attempted.update((url, full))
+     try:
+      xml = self._europe_get(full, deadline)
+      title, paragraphs, parser = parse_full_text(xml.content)
+      if not any(p["evidence_level"] == "FULL_TEXT" for p in paragraphs):
+       failures.append({"url": full, "status": "FULL_TEXT_UNAVAILABLE",
+                        "reason": "No substantive article body", "xml_parser": parser})
+       continue
+      eid = 'E_' + hashlib.sha256(url.encode()).hexdigest()[:12]
+      evidence.append({'evidence_id': eid, 'url': url, 'title': title or item.get('title', ''),
+                       'source_type': 'open_access_article', 'evidence_level': 'FULL_TEXT',
+                       'biological_scope': 'Requires claim-specific scope review', 'status': 'RETRIEVED',
+                       'content_sha256': hashlib.sha256(xml.content).hexdigest(),
+                       'passages': paragraphs, 'figures': [], 'xml_parser': parser})
+      dest = self.root / scope['topic_id']
+      dest.mkdir(exist_ok=True)
+      (dest / (eid + '.xml')).write_bytes(xml.content)
+     except Exception as error:
+      failures.append({'url': full, 'error': type(error).__name__,
+                       'reason': str(error), 'status': 'FULL_TEXT_UNAVAILABLE'})
+   except Exception as error:
+    failures.append({'url': endpoint, 'error': type(error).__name__,
+                     'reason': str(error), 'status': 'SEARCH_FAILED'})
   for url in urls[:4]:
    try:
     ev=self.fetch(url,scope['topic_id']);gate=source_quality(ev)
     if gate['status']!='READABLE_BODY':failures.append({'url':url,'status':'FULL_TEXT_UNAVAILABLE','reason':gate['reason']})
     else:ev.update(evidence_level='FULL_TEXT');evidence.append(ev)
    except Exception as ex:failures.append({'url':url,'error':type(ex).__name__,'status':'FULL_TEXT_UNAVAILABLE'})
-  result={'evidence':list({e['content_sha256']:e for e in evidence}.values()),'failures':failures,'search_records':search_records,'research_status':'RETRIEVED_UNREVIEWED' if evidence else 'UNVERIFIED','discovery':'Validated list queries, structured Europe PMC search/abstract/full text, candidate source fetch; source relevance is not assumed'}
+  result={'evidence':list({e['content_sha256']:e for e in evidence}.values()),'failures':failures,'search_records':search_records,'attempted_urls':sorted(attempted-set(excluded)),'research_status':'RETRIEVED_UNREVIEWED' if evidence else 'UNVERIFIED','discovery':'Validated list queries, structured Europe PMC search/abstract/full text, candidate source fetch; source relevance is not assumed'}
   write(self.root/(scope['topic_id']+'_retrieval.json'),result);return result
  def visual(self,scope,plan,retrieval):
   registry=[]
