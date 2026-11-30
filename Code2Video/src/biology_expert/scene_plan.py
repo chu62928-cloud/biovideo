@@ -36,6 +36,13 @@ preserve GENERATIVE_VISUAL. Show one dominant physical change or split it into
 adjacent generated shots. Never downgrade the macro action to PROGRAMMATIC_DIAGRAM.
 Use rejected drafts in revision_history to detect and reject this regression."""
 
+SCALE_SEPARATION = """Keep microscopic mechanism and natural whole-organism or organ
+posture change in different shots, even if they explain one causal chain. When the
+frozen facts or teaching objective require macro posture change or organic 3D
+deformation, allocate a dedicated GENERATIVE_VISUAL shot with one dominant action.
+Keep microscopic representations in their own PROGRAMMATIC_DIAGRAM shot. A small
+inset, cutaway, summary panel, or simplified silhouette does not exempt a shot."""
+
 PLAN_AUDIT = """Return JSON {decision:PASS|REVISE, issues:[string]}. Independently
 verify the scene contracts before generation. Check that each opening state contains
 only features already present before the described action. If both opening fields
@@ -45,7 +52,13 @@ in the right visual state, with no premature result or contradictory condition t
 Review route choices using the provided taxonomy and shared entity style. Catch
 mistimed captions and opposed physical actions in one short generated scene. Do not
 demand new mechanisms beyond the requested task and frozen statements."""
-PLAN_AUDIT += "\n" + PRESERVE_GENERATIVE
+PLAN_AUDIT += "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
+This is a mandatory rejection criterion. If any PROGRAMMATIC_DIAGRAM depicts
+natural macro posture change or mixes it with a microscopic mechanism, return
+REVISE and direct a split into a dedicated PROGRAMMATIC_DIAGRAM and a dedicated
+GENERATIVE_VISUAL. Also return REVISE if the required macro action has no dedicated
+generated shot. A note or secondary visual action in a diagram still counts.
+"""
 
 
 def validate_style_guide(value):
@@ -252,7 +265,7 @@ For a qualitative comparison use clearly stated relative conditions and no inven
 axis values. An explanatory caption supplements a visible mechanism. For a genuine
 change of conditions within the scene, declare non-overlapping states and bind any
 state-specific captions to their state_id (omit it for all-scene captions).
-""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE
+""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION
     ceiling = task.get("scene_max_duration", 10)
     count = next((n for n in (3, 4) if 5*n <= task["duration"] <= ceiling*n), None)
     if count is None:

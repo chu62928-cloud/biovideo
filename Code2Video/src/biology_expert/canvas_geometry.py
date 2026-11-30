@@ -1,5 +1,6 @@
 """Deterministic content checks shared by the sandbox probe and unit tests."""
 from itertools import combinations
+from math import hypot
 
 
 def luminance(rgb):
@@ -68,3 +69,46 @@ def needs_timeline_padding(actual, expected):
 
 def implausible_duration(actual, expected):
     return actual < .5 * expected or actual > 1.6 * expected
+
+
+MIN_OBJECT_SHIFT = .65
+MIN_OBJECT_RESIZE = .4
+MIN_OBJECT_SCALE_FRACTION = .18
+MIN_MOTION_SPAN = .45
+MIN_MOVING_STEPS = 2
+
+
+def geometry_motion(tracks):
+    """Measure persistent visible geometry, excluding text and object replacement."""
+    strongest = []
+    for name, samples in tracks:
+        if len(samples) < 3:
+            continue
+        previous_time, previous = samples[0]
+        left, bottom, right, top = previous
+        x, y = (left + right) / 2, (bottom + top) / 2
+        width, height = right - left, top - bottom
+        shift, resize, relative = 0., 0., 0.
+        moving_steps, span = 0, 0.
+        for time, box in samples[1:]:
+            left, bottom, right, top = box
+            dx, dy = (left + right) / 2 - x, (bottom + top) / 2 - y
+            width_change, height_change = abs(right-left-width), abs(top-bottom-height)
+            shift = max(shift, hypot(dx, dy))
+            resize = max(resize, width_change, height_change)
+            relative = max(relative, width_change / max(width, .01), height_change / max(height, .01))
+            if max(abs(a-b) for a, b in zip(box, previous)) >= .04:
+                moving_steps += 1
+                span += time - previous_time
+            previous_time, previous = time, box
+        if span >= MIN_MOTION_SPAN and moving_steps >= MIN_MOVING_STEPS and (
+            shift >= MIN_OBJECT_SHIFT or (resize >= MIN_OBJECT_RESIZE and relative >= MIN_OBJECT_SCALE_FRACTION)
+        ):
+            strongest.append({"object": name, "shift": round(shift, 4), "resize": round(resize, 4),
+                              "relative_resize": round(relative, 4), "span": round(span, 4),
+                              "moving_steps": moving_steps})
+    strongest.sort(key=lambda item: max(item["shift"], item["resize"]), reverse=True)
+    return {"passed": bool(strongest), "qualifying_objects": len(strongest), "examples": strongest[:8],
+            "thresholds": {"shift": MIN_OBJECT_SHIFT, "resize": MIN_OBJECT_RESIZE,
+                           "relative_resize": MIN_OBJECT_SCALE_FRACTION, "span": MIN_MOTION_SPAN,
+                           "moving_steps": MIN_MOVING_STEPS}}

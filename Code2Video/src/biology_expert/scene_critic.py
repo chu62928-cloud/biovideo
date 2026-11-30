@@ -11,6 +11,8 @@ from .overlay_composer import ffmpeg, font, layout_report
 from .scene_plan import DIAGRAM, scene_context
 from .state import digest
 
+MIN_PIXEL_MOTION = .00065
+
 CATEGORIES = {"LAYOUT", "CODE", "MORPHOLOGY", "MOTION", "EVIDENCE"}
 
 
@@ -50,13 +52,50 @@ def l0_check(video, base, expected_duration, layout, canvas_audit=None):
         checks["decode_and_duration"] = (abs(info["duration"] - expected_duration) <= .12
                                          and (info["width"], info["height"], info["fps"]) == (1280, 720, "30/1"))
         metrics = media_metrics(base)
-        checks.update(motion=metrics["motion_score"] >= .00065, continuity=not metrics["jump_times"])
+        object_motion = (canvas_audit or {}).get("object_motion", {})
+        geometric = checks.get("in_canvas_layout") is True and object_motion.get("passed") is True
+        pixel = metrics["motion_score"] >= MIN_PIXEL_MOTION
+        checks.update(motion=pixel or geometric, continuity=not metrics["jump_times"])
+        metrics.update(motion_threshold=MIN_PIXEL_MOTION, pixel_motion_pass=pixel, object_motion_pass=geometric)
     except Exception as exception:
         error = str(exception)[:1300]
     category = (None if all(checks.values()) else "LAYOUT" if not checks["layout"] or checks.get("in_canvas_layout") is False else
                 "CODE" if not checks["decode_and_duration"] else "MOTION")
     return {"passed": category is None, "checks": checks, "category": category,
             "metrics": metrics, "error": error, "in_canvas": canvas_audit, **counts}
+
+
+def l0_feedback(report):
+    checks = report["checks"]
+    notes = []
+    if checks.get("motion") is False and "motion_score" in report["metrics"]:
+        score = report["metrics"]["motion_score"]
+        notes.append(f"The current motion_score is {score:.7f}; pixel motion requires at least "
+                     f"{MIN_PIXEL_MOTION:.5f}, and the canvas probe did not verify sustained geometry motion. "
+                     "Move more visible persistent particles farther across the actual boundary, or make the "
+                     "physical outline visibly expand or contract together with its interior. Spread the "
+                     "motion across the relevant timing window; avoid long static holds and label-only changes.")
+    if checks.get("continuity") is False and report["metrics"].get("jump_times"):
+        notes.append("Use continuous interpolation across the jumps at seconds "
+                     + ", ".join(map(str, report["metrics"]["jump_times"])) + ".")
+    if checks.get("decode_and_duration") is False:
+        notes.append("Produce a decodable 1280x720 scene at 30 FPS matching the planned duration.")
+    if checks.get("layout") is False:
+        notes.append("Fit the caption and condition tracks within their measured safe zones.")
+    if checks.get("in_canvas_layout") is False:
+        for issue in report["in_canvas"].get("issues", [])[:10]:
+            where = " at " + str(issue["time_s"]) + " seconds" if "time_s" in issue else ""
+            objects = ", ".join(issue.get("objects", []))
+            advice = {
+                "low_luminance": "Use high-luminance lettering such as #FFFFFF or #E2E8F0.",
+                "out_of_bounds": "Move the visible geometry inside the canvas safe area.",
+                "text_overlap": "Separate the visible labels.",
+                "arrow_through_text": "Move the arrow path clear of the label.",
+                "timeline_drift": "Match the authored motion timeline to the planned duration.",
+                "missing_samples": "Keep the required states visible at their sample times.",
+            }.get(issue["type"], "Correct the reported canvas issue and render again.")
+            notes.append(f"Canvas {issue['type']}{where}{' (' + objects + ')' if objects else ''}. {advice}")
+    return " ".join(notes + ([report["error"]] if report.get("error") else []))
 
 
 def contact_sheet(items, target, columns=2):
@@ -88,6 +127,12 @@ def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=N
     diagram = scene.get("modality_route") == DIAGRAM
     clarity_rules = (
         "Central Manim entity labels and a small legend are allowed and required where appropriate. "
+        "Reject stick figures, detached geometric blocks, or stylized inserts used to represent natural "
+        "macro organism or organ deformation. This fails morphology_pass and visual_clarity_pass. "
+        "During motion, required attached parts must stay connected and nested boundaries and their "
+        "interiors must deform coherently. Floating detached parts or implausible collapse fail both "
+        "checks and require a REVISE verdict. Preserve scientifically intended separation when the "
+        "frozen facts and scene contract require it. "
         "Check clear spatial reference: each label sits beside, inside or is linked by a short leader "
         "to its exact target. Fail readability or visual_clarity_pass if lettering is obscured, "
         "arrows or other graphics cross it, color/shape identity changes erroneously, anatomy is "

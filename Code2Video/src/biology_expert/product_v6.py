@@ -8,9 +8,10 @@ import requests
 from openai import APIError
 
 from .code2video_adapter import probe
-from .diagram_renderer import diagram_prompt, render_diagram, unwrap_code_fence, validate_manim
+from .diagram_renderer import (diagram_prompt, normalized_code_sha256, render_diagram,
+                               unwrap_code_fence, validate_manim)
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg
-from .scene_critic import contact_sheet, critic, l0_check, sample_sheet
+from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet
 from .scene_plan import GENERATIVE, plan, scene_context
 from .state import digest
 from .v6_models import BudgetExhausted, PhaseModels, decode_diagram_response
@@ -356,14 +357,16 @@ class LessonRun:
                     mode, raw = self.generate_visual(scene, facts, folder, before, repair=route == "visual_spec")
                 else:
                     inputs = scene_context(scene, facts)
+                    prior_code = None
                     if before:
                         source_folder = self.root / before["attempt"]
                         source_path = source_folder / "model_lesson.py"
                         if not source_path.is_file():
                             source_path = source_folder / "lesson.py"
+                        if source_path.is_file():
+                            prior_code = source_path.read_text(encoding="utf-8")
                         inputs.update(repair_feedback=before.get("actionable_fix"),
-                                      previous_code=source_path.read_text(encoding="utf-8")
-                                      if source_path.exists() and not before.get("fresh_generation") else None)
+                                      previous_code=None if before.get("fresh_generation") else prior_code)
                         if before.get("fresh_generation"):
                             inputs["repair_feedback"] += (
                                 " | Rebuild a simple compact source from the scene contract; "
@@ -376,8 +379,12 @@ class LessonRun:
                         self.state.event("diagram_code", "REUSED_INTERRUPTED_CODE",
                                          {"source_sha256": digest(code)}, sid)
                     else:
-                        code = self.ask("diagram_repair" if before else "diagram_code",
-                                        diagram_prompt(scene.get("diagram_labels", ())), inputs)["code"]
+                        prompt = diagram_prompt(scene.get("diagram_labels", ()))
+                        purpose = "diagram_repair" if before else "diagram_code"
+                        if route == "manim" and prior_code is not None:
+                            code = self.generate_distinct_repair(prompt, inputs, prior_code, folder, sid)
+                        else:
+                            code = self.ask(purpose, prompt, inputs)["code"]
                     raw = render_diagram(code, folder, labels=scene.get("diagram_labels", ()), facts=facts, scene=scene)
                     mode = "MANIM"
                 if raw is None:
@@ -425,11 +432,7 @@ class LessonRun:
             return self.save_candidate(scene, folder, record | {"passed": False,
                 "actionable_fix": "Only a static illustration is available; mechanism unverified."})
         if not l0["passed"]:
-            details = l0["error"] or json.dumps(l0["checks"])
-            if l0["checks"].get("in_canvas_layout") is False:
-                details = "Correct these in-canvas geometry findings (keep approved biological meaning): " + json.dumps(
-                    l0["in_canvas"]["issues"][:10], ensure_ascii=False)
-            return self.save_candidate(scene, folder, record | {"actionable_fix": details})
+            return self.save_candidate(scene, folder, record | {"actionable_fix": l0_feedback(l0)})
         try:
             supplement = load(folder / "supplemental_evidence.json") if route == "research" else None
             review = critic(self.models, current, facts, sheet, movie, supplement=supplement)
@@ -451,6 +454,23 @@ class LessonRun:
             })
         except (BudgetExhausted, ValueError, RuntimeError, OSError, APIError) as error:
             return self.save_candidate(scene, folder, record | {"review_error": str(error)[:1300]})
+
+    def generate_distinct_repair(self, prompt, inputs, prior_code, folder, sid):
+        prior_sha = normalized_code_sha256(prior_code)
+        guidance = ("Make a substantive change to the animation structure that addresses the repair "
+                    "diagnosis. Changing comments or formatting or repeating the old script is insufficient.")
+        for attempt in (1, 2):
+            code = self.ask("diagram_repair", prompt, inputs)["code"]
+            candidate_sha = normalized_code_sha256(code)
+            if candidate_sha != prior_sha:
+                return code
+            (folder / f"duplicate_code_{attempt}.txt").write_text(code, encoding="utf-8")
+            self.state.event("repair_route", "DUPLICATE_CODE_BLOCKED", {
+                "attempt": self.relative(folder), "generation": attempt, "normalized_sha256": candidate_sha,
+                "reason": guidance,
+            }, sid)
+            inputs = inputs | {"repair_feedback": f"{inputs.get('repair_feedback') or ''} {guidance}"}
+        raise ValueError("Duplicate Manim repair blocked before rendering. " + guidance)
 
     def generate_visual(self, scene, facts, folder, before, repair=False):
         from .scene_critic import media_metrics

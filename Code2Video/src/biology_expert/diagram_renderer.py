@@ -1,5 +1,6 @@
 """Restricted Manim diagrams with a low-resolution probe in the existing sandbox."""
 import ast
+import hashlib
 import json
 import os
 import re
@@ -13,10 +14,11 @@ from .code2video_adapter import probe
 from .scene_plan import DIAGRAM_CLARITY
 
 SHAPES = set("""Circle Dot Ellipse Line DashedLine Polygon Rectangle RoundedRectangle Square
-Arc Arrow DoubleArrow Annulus Triangle VMobject VGroup Group NumberLine Axes
+Arc Arrow DoubleArrow Annulus Triangle VMobject VGroup Group NumberLine Axes ValueTracker
 SurroundingRectangle""".split())
 ANIMATIONS = set("""Create Uncreate FadeIn FadeOut GrowFromCenter GrowArrow Transform
-ReplacementTransform TransformFromCopy MoveAlongPath Indicate AnimationGroup LaggedStart""".split())
+ReplacementTransform TransformFromCopy MoveAlongPath Indicate AnimationGroup LaggedStart
+MoveToTarget Succession Circumscribe""".split())
 MATH = {"sqrt", "sin", "cos", "tan", "asin", "acos", "atan2", "hypot", "pi"}
 BUILTINS = {"range", "abs", "min", "max", "round", "len", "enumerate", "zip", "sum",
             "list", "tuple", "dict", "set"}
@@ -27,11 +29,14 @@ FUNCTIONS = SHAPES | ANIMATIONS | MATH | BUILTINS | (NUMPY - {"pi"}) | {"linear"
 BLOCKED_SYNTAX = {"While", "Lambda", "Try", "With", "AsyncFor", "Await"}
 BLOCKED_CALLS = {"open", "eval", "exec", "compile", "__import__", "getattr", "setattr",
                  "globals", "locals", "input", "breakpoint", "os", "subprocess"}
+UPDATE_APIS = {"always_redraw", "add_updater"}
+UPDATE_GUIDANCE = "use deterministic self.play with AnimationGroup or LaggedStart"
+METHODS_WITH_TARGET = {"generate_target", "get_value", "set_value", "increment_value"}
 BLOCKED_ATTRIBUTES = {"background_color", "get_area", "camera", "config"}
 METHODS = set("""play wait add remove move_to shift scale stretch rotate next_to align_to
 to_edge set_color set_fill set_stroke set_opacity set_z_index arrange copy
 get_center get_left get_right get_top get_bottom get_start get_end point_from_proportion
-set_points_as_corners set_points_smoothly c2p get_origin""".split()) | CONTAINER_METHODS
+set_points_as_corners set_points_smoothly c2p get_origin""".split()) | CONTAINER_METHODS | METHODS_WITH_TARGET
 NODES = (ast.Module, ast.ImportFrom, ast.Import, ast.alias, ast.ClassDef, ast.FunctionDef, ast.arguments,
          ast.arg, ast.Expr, ast.Assign, ast.Name, ast.Load, ast.Store, ast.Attribute, ast.Call,
          ast.keyword, ast.Constant, ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div,
@@ -113,6 +118,12 @@ def _pure_helpers(helpers, *, methods=False):
 
 def validate_manim(code, labels=(), facts=None):
     tree = ast.parse(code)
+    for node in ast.walk(tree):
+        names = ([node.id] if isinstance(node, ast.Name) else [node.attr] if isinstance(node, ast.Attribute)
+                 else [alias.name for alias in node.names] if isinstance(node, (ast.Import, ast.ImportFrom)) else [])
+        for name in names:
+            if name in UPDATE_APIS:
+                raise ValueError(f"Unsupported Manim API: {name}; {UPDATE_GUIDANCE}")
     imports = [node for node in tree.body if isinstance(node, (ast.ImportFrom, ast.Import))]
     classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
     helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
@@ -167,7 +178,7 @@ def validate_manim(code, labels=(), facts=None):
             raise ValueError("Unsupported Manim name: " + node.id)
         if isinstance(node, ast.Attribute):
             namespace = node.value.id if isinstance(node.value, ast.Name) else None
-            allowed = {"np": NUMPY, "math": MATH}.get(namespace, METHODS | {"animate"})
+            allowed = {"np": NUMPY, "math": MATH}.get(namespace, METHODS | {"animate", "target"})
             if namespace == "self" and node in private_calls:
                 allowed = allowed | scene_names
             if node.attr in BLOCKED_ATTRIBUTES or node.attr not in allowed or isinstance(node.ctx, ast.Store):
@@ -229,6 +240,15 @@ def sanitize_python_code(code):
 
 
 unwrap_code_fence = sanitize_python_code
+
+
+def normalized_code_sha256(code):
+    clean = sanitize_python_code(code)
+    try:
+        normalized = ast.dump(ast.parse(clean), include_attributes=False)
+    except SyntaxError:
+        normalized = clean
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
 def render_error(stderr):
@@ -337,6 +357,16 @@ Show the actual mechanism in geometry. Make boundary crossings, expansions,
 contractions and force changes visibly large enough to follow at normal playback.
 Use clear displacement, measurable-on-screen shape changes or visibly moving
 groups rather than tiny motions, flashes or highlight-only effects.
+Bind each deformable nested outline to its matching filled region with VGroup or
+transform both together to matching dimensions. For movement across a boundary,
+move the same persistent particles with move_to or shift along aligned crossings.
+Never replace the original particles with a fade-out and a newly spawned group.
+Align any channels, paths and directional arrows with the actual crossing.
+For attached parts, rotate the whole connected group with rotate(..., about_point=anchor).
+Use bounded particle counts and a small number of deterministic self.play calls
+with AnimationGroup or LaggedStart. Do not use always_redraw, add_updater or large
+nested Transform chains. For a target, use obj.generate_target(); move obj.target;
+then play MoveToTarget(obj). Animate visible groups directly when no target is needed.
 Use a short, complete code module, avoid needless intermediate declarations and
 compute the timeline from the scene duration in seconds.
 Align physical changes to the state anchors. The wrapper handles small total
@@ -344,7 +374,7 @@ duration differences. Omit zero-length waits; never call wait(0). Use the defaul
 dark background.
 {DIAGRAM_CLARITY}
 Allowed callable names: {', '.join(sorted(FUNCTIONS))}.
-Allowed member names: animate, {', '.join(sorted(METHODS))}.
+Allowed member names: animate, target, {', '.join(sorted(METHODS))}.
 Allowed Python syntax: {nodes}. Use bounded for loops, list comprehensions and
 conditional expressions. Forbidden syntax: {', '.join(sorted(BLOCKED_SYNTAX))}.
 Forbidden names: {', '.join(sorted(BLOCKED_CALLS))}. Forbidden attributes:
