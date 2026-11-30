@@ -44,7 +44,7 @@ def test_no_topic_hardcoding_in_prompts():
 def test_general_modality_routing_across_unseen_topics(topic, route):
     def ask(label, prompt, context):
         if label == "scene_plan_review":
-            assert context["storyboard"]["entity_style_guide"] == STYLE
+            assert context["current_proposal"]["entity_style_guide"] == STYLE
             assert "premature result" in prompt
             return {"decision": "PASS", "issues": []}
         assert "natural macro organism, organ or tissue posture" in prompt

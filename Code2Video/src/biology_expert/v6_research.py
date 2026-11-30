@@ -10,7 +10,8 @@ from .v6_state import load, save
 TEXTBOOK = "TEXTBOOK"
 LITERATURE = "EUROPE_PMC"
 ENCYCLOPEDIA = "WIKIPEDIA"
-TIERS = {TEXTBOOK, ENCYCLOPEDIA, LITERATURE}
+TIER_ORDER = (TEXTBOOK, ENCYCLOPEDIA, LITERATURE)
+TIERS = set(TIER_ORDER)
 ACTIONS = {"switch_source_tier", "rewrite_query", "partial_fact_repair", "escalate_human"}
 FACT_DRAFT = """Return JSON {claims:[{id,statement,passage_id}],learning_objectives:[],
 forbidden_outcomes:[],allowed_simplifications:[]}. Draft 3–5 compact claims from
@@ -30,7 +31,8 @@ If there is no draft, independently identify what the rejected sources fail to e
 General qualifications can be added without introducing unsupported numbers."""
 DISCOVERY = """Return JSON {search_queries:[string]}. Write up to four short English search
 queries for distinct required mechanisms. Include the broader mechanism names and
-standard textbook section names as search terms. Output search terms only."""
+standard textbook section names as search terms. Pair each specific mechanism with
+a broader textbook topic likely to appear in a table of contents. Output search terms only."""
 TEXTBOOK_SELECT = """Return JSON {candidate_ids:[string]}. Choose two or three IDs only from
 the supplied publisher directory. Prefer chapters that jointly cover the different
 requested mechanisms, including the physical cause and downstream effect. Related
@@ -45,7 +47,8 @@ scientific detail. Use short queries, including conventional section or article
 titles as search terms. switch_source_tier must change tier. Never reuse failed
 passages for a full extraction and re-review. Partial fact repair is allowed only
 if the reviewer explicitly found sufficient existing evidence, no missing mechanism
-and no source mismatch. Consider prior errors, rejected sources and attempted targets."""
+and no source mismatch. Consider prior errors, rejected sources and attempted targets.
+Choose only a tier absent from unreachable_tiers."""
 
 
 def _gap(review, default):
@@ -121,7 +124,7 @@ def _retrieve(retriever, scope, route, proposal, excluded, tried_queries, ask):
     candidates = list({row["canonical_url"]: row for row in pool
                        if row["canonical_url"] not in excluded}.values())[:12]
     if not candidates:
-        return [], errors + [{"reason": "No untried candidates returned by the source index"}], [], [], []
+        return [], errors or [{"reason": "No untried candidates returned by the source index"}], [], [], []
     if route == TEXTBOOK:
         selection = ask("textbook_select", TEXTBOOK_SELECT, {"task": scope["user_request"],
                         "queries": queries[1:], "candidates": candidates})
@@ -146,6 +149,22 @@ def _retrieve(retriever, scope, route, proposal, excluded, tried_queries, ask):
         except SOURCE_ERRORS as error:
             errors.append({"url": url, "reason": f"{type(error).__name__}: {error}"[:450]})
     return evidence, errors, attempts, [], candidates
+
+
+UNREACHABLE_ERRORS = (
+    "private network source rejected", "gaierror", "name resolution",
+    "name or service not known", "temporary failure in name resolution",
+    "nodename nor servname", "connection refused", "network is unreachable",
+    "no route to host",
+)
+
+
+def _infrastructure_failures(errors):
+    return bool(errors) and all(
+        any(reason in (str(item.get("error", "")) + " " + str(item.get("reason", ""))).casefold()
+            for reason in UNREACHABLE_ERRORS)
+        for item in errors
+    )
 
 
 def _bind(draft, passages):
@@ -178,6 +197,7 @@ def freeze_facts(root, task, ask, event, retriever=None):
                       if url.startswith("https://")}
     rejected_urls = {item["url"] for row in history for item in row.get("filters", [])
                      if item.get("url") and not item.get("accepted")}
+    unreachable = {tier for row in history for tier in row.get("unreachable_tiers", [])}
     tried_queries = {q for row in history for q in row.get("literature_queries", [])}
     seen = {row["passages_sha256"] for row in history if row.get("passages_sha256")}
     reviewed = load(root / f"fact_sheet_round_{len(history) - 1}.json", {}) if history else {}
@@ -193,7 +213,7 @@ def freeze_facts(root, task, ask, event, retriever=None):
         else:
             proposal = ask("research_replan", REPLAN, {"task": task, "source_route": route,
                 "research_gap": gap, "history": history, "attempted_targets": sorted(attempted_urls | tried_queries),
-                "rejected_urls": sorted(rejected_urls)})
+                "rejected_urls": sorted(rejected_urls), "unreachable_tiers": sorted(unreachable)})
             action = proposal.get("action")
             proposed_tier = proposal.get("source_route")
             invalid = (action not in ACTIONS or
@@ -210,10 +230,26 @@ def freeze_facts(root, task, ask, event, retriever=None):
         new, errors, attempts, filters, queries, discovery = [], [], [], [], [], []
         originally_seen = {src["evidence_id"] for src in all_sources}
         if action != "partial_fact_repair":
-            new, errors, attempts, queries, discovery = _retrieve(
-                retriever, scope, route, proposal, attempted_urls | rejected_urls, tried_queries, ask)
-            attempted_urls.update(attempts)
-            tried_queries.update(queries)
+            first = TIER_ORDER.index(route)
+            for tier in TIER_ORDER[first:] + TIER_ORDER[:first]:
+                if tier in unreachable:
+                    continue
+                new, failures, urls, searches, candidates_found = _retrieve(
+                    retriever, scope, tier, proposal, attempted_urls | rejected_urls, tried_queries, ask)
+                attempts.extend(urls)
+                queries.extend(searches)
+                errors.extend(failure | {"tier": tier} for failure in failures)
+                attempted_urls.update(urls)
+                tried_queries.update(searches)
+                if not new and _infrastructure_failures(failures):
+                    unreachable.add(tier)
+                    event("research_evidence", "UNREACHABLE_TIER", {
+                        "round": index, "tier": tier, "errors": failures,
+                        "attempts": urls, "discovery": candidates_found,
+                    })
+                    continue
+                route, discovery = tier, candidates_found
+                break
             candidates = [src for src in new if src["evidence_id"] not in originally_seen]
             if index == 0:
                 candidates = list({src["evidence_id"]: src for src in all_sources + candidates}.values())
@@ -232,6 +268,7 @@ def freeze_facts(root, task, ask, event, retriever=None):
         record = {"round": index, "source_route": route, "action": action, "plan": proposal,
                   "attempts": attempts, "attempted_urls": attempts, "literature_queries": queries,
                   "discovery": discovery, "filters": filters, "errors": errors,
+                  "unreachable_tiers": sorted(unreachable),
                   "input_research_gap": gap, "reviewed": False}
         partial = action == "partial_fact_repair"
         permit_partial = partial and gap and gap["evidence_sufficient_for_repair"] and not (

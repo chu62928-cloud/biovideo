@@ -134,7 +134,7 @@ def test_micro_macro_decoupling_in_plan_review():
         assert "mandatory rejection criterion" in prompt
         assert "has no dedicated" in prompt
         assert "return\nREVISE and direct a split" in prompt
-        scenes = context["storyboard"]["scenes"]
+        scenes = context["current_proposal"]["scenes"]
         reviews.append([item["modality_route"] for item in scenes])
         if scenes[0]["title"] == mixed["title"]:
             return {"decision": "REVISE", "issues": issues}

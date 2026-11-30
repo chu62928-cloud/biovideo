@@ -26,7 +26,7 @@ def _chapter_rows(html, book, title):
     base = f"https://openstax.org/books/{book}/pages/"
     rows = {}
 
-    def add(slug, heading):
+    def add(slug, heading, ancestors=()):
         if not isinstance(slug, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
             return
         heading = BeautifulSoup(heading, "html.parser").get_text(" ", strip=True)
@@ -34,14 +34,21 @@ def _chapter_rows(html, book, title):
             return
         url = urljoin(base, slug)
         rows[url] = {"id": sha256(url.encode()).hexdigest()[:12], "book_title": title,
-                     "chapter_title": heading, "canonical_url": url}
+                     "chapter_title": heading, "canonical_url": url,
+                     "parent_chapter_title": ancestors[-1] if ancestors else "",
+                     "toc_ancestors": list(ancestors)}
 
-    def visit(node):
-        if isinstance(node, dict):
-            if not node.get("contents") and isinstance(node.get("title"), str):
-                add(node.get("slug"), node["title"])
-            for child in node.get("contents") or []:
-                visit(child)
+    def visit(node, ancestors=()):
+        if not isinstance(node, dict):
+            return
+        name = node.get("title") or ""
+        children = node.get("contents") or []
+        if not children and isinstance(name, str):
+            add(node.get("slug"), name, ancestors)
+        if isinstance(name, str) and name:
+            ancestors = (*ancestors, BeautifulSoup(name, "html.parser").get_text(" ", strip=True))
+        for child in children:
+            visit(child, ancestors)
 
     soup = BeautifulSoup(html, "html.parser")
     for script in soup.find_all("script"):
@@ -73,7 +80,7 @@ class OpenStaxCatalog:
         for slug, title in self.books.items():
             path = self.root / f"openstax_toc_{slug}.json"
             cached = load(path, {}) or {}
-            if not refresh and cached.get("expires_at", 0) > time.time() and cached.get("chapters"):
+            if not refresh and cached.get("expires_at", 0) > time.time() and cached.get("chapters") and cached.get("index_version") == 2:
                 rows.extend(cached["chapters"])
                 continue
             # The standard book entry loads the publisher's entire navigation tree.
@@ -85,26 +92,42 @@ class OpenStaxCatalog:
             except SOURCE_ERRORS as error:
                 errors.append({"url": url, "reason": f"{type(error).__name__}: {error}"})
                 continue
-            save(path, {"index_url": url, "expires_at": time.time()+86400, "chapters": chapters})
+            save(path, {"index_version": 2, "index_url": url, "expires_at": time.time()+86400, "chapters": chapters})
             rows.extend(chapters)
         return rows, errors
 
 
+STOP_WORDS = frozenset("""
+    about after along and are before between biology build builds cause causes causing
+    describe different does drive drives during effect effects explain from high how
+    into mechanism mechanisms movement overview prevent prevents process relationship
+    school second seconds show solution such than that the their them these this those
+    through using what when where which while why will with without would
+""".split())
+
+
 def rank_chapters(rows, queries, *, excluded=(), limit=12):
     def tokens(text):
-        return {part.rstrip("s") for part in re.findall(r"[a-z]{3,}", text.casefold())}
-    documents = [tokens(row["chapter_title"] + " " + row["canonical_url"].rsplit("/", 1)[-1])
-                 for row in rows]
-    count = Counter(word for document in documents for word in document)
+        return {word.rstrip("s") for word in re.findall(r"[a-z]{3,}", text.casefold())
+                if word not in STOP_WORDS and word.rstrip("s") not in STOP_WORDS}
+
+    documents = []
+    for row in rows:
+        title = tokens(row["chapter_title"] + " " + row["canonical_url"].rsplit("/", 1)[-1])
+        parent = tokens(row.get("parent_chapter_title", ""))
+        unit = tokens(" ".join(row.get("toc_ancestors", [])[1:-1]))
+        documents.append((title, parent - title, unit - parent - title))
+    count = Counter(word for fields in documents for word in set.union(*fields))
     targets = [tokens(query) for query in queries]
-    weights = {word: log(1 + len(rows)/(1 + freq)) for word, freq in count.items()}
+    weights = {word: log(1 + (len(rows) - freq + .5) / (freq + .5)) for word, freq in count.items()}
     ranked = []
-    for row, words in zip(rows, documents):
+    for row, fields in zip(rows, documents):
         if row["canonical_url"] in excluded:
             continue
-        score = max((sum(weights[word] for word in words & query) for query in targets), default=0)
+        score = max((sum(weight * sum(weights[word] for word in sorted(words & query))
+                         for weight, words in zip((1, .62, .20), fields)) for query in targets), default=0)
         ranked.append((score, row))
-    ranked.sort(key=lambda item: -item[0])
+    ranked.sort(key=lambda item: (-item[0], item[1]["canonical_url"]))
     return [row for _, row in ranked[:limit]]
 
 

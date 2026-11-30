@@ -88,8 +88,10 @@ def test_plan_revision_preserves_generative_macro_modality():
         source = Path(__file__).resolve().parents[3] / "src/biology_expert/scene_plan.py"
         assert not re.search(r"anucleat|erythrocyte|red blood cell|plant cell|plasmolysis",
                              source.read_text(encoding="utf-8"), re.I)
-        if audit_count:
-            assert context["revision_history"][0]["storyboard"]["scenes"][0]["modality_route"] == GENERATIVE
+        if audit_count and stage == "scene_plan":
+            assert context["previous_proposal"]["scenes"][0]["modality_route"] == GENERATIVE
+        if stage == "scene_plan_review":
+            assert "previous_proposal" not in context
         if stage == "scene_plan":
             return data
         audit_count += 1

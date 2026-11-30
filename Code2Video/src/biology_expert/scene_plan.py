@@ -6,6 +6,8 @@ from .state import digest
 GENERATIVE = "GENERATIVE_VISUAL"
 DIAGRAM = "PROGRAMMATIC_DIAGRAM"
 ROUTES = {GENERATIVE, DIAGRAM}
+SCENE_COUNTS = range(3, 6)
+MIN_SCENE_DURATION = 4
 
 DIAGRAM_CLARITY = """Causal bridge: visibly distinguish the relevant cause or condition
 before the functional flow and state response; use continuous, directional evidence for
@@ -28,13 +30,12 @@ controlled comparisons. A short generated shot should show one dominant movement
 If the teaching request includes opposed macro changes, use separate adjacent
 shots if the schedule permits, or visually show one dominant change and leave a
 secondary condition to a clearly scoped caption. Do not require both directions in
-one five or six second physical shot. Choose routes from the task, not from keywords."""
+one short physical shot. Choose routes from the task, not from keywords."""
 
 PRESERVE_GENERATIVE = """When revising an overloaded GENERATIVE_VISUAL shot of a real
 organism or organ changing posture or a structure undergoing organic 3D deformation,
 preserve GENERATIVE_VISUAL. Show one dominant physical change or split it into
-adjacent generated shots. Never downgrade the macro action to PROGRAMMATIC_DIAGRAM.
-Use rejected drafts in revision_history to detect and reject this regression."""
+adjacent generated shots. Never downgrade the macro action to PROGRAMMATIC_DIAGRAM."""
 
 SCALE_SEPARATION = """Keep microscopic mechanism and natural whole-organism or organ
 posture change in different shots, even if they explain one causal chain. When the
@@ -43,7 +44,20 @@ deformation, allocate a dedicated GENERATIVE_VISUAL shot with one dominant actio
 Keep microscopic representations in their own PROGRAMMATIC_DIAGRAM shot. A small
 inset, cutaway, summary panel, or simplified silhouette does not exempt a shot."""
 
-PLAN_AUDIT = """Return JSON {decision:PASS|REVISE, issues:[string]}. Independently
+SLOT_ALLOCATION = """Block out the required visible goals before allocating durations.
+Allocate the dedicated GENERATIVE_VISUAL shot for required natural macro change first.
+If slots are full, merge neighboring microscopic scenes that share a view and show
+closely related steps of a continuous process, or rebalance the scene count and
+durations. Bind multiple compatible claim IDs to one shot when appropriate. Every
+required macro action needs an actual shot in this storyboard. A reference such as
+'reserved for a separate shot' does not allocate a shot. When two macro directions
+are relevant, show one dominant direction and scope the secondary recovery to a
+caption, or use distinct shots. Preserve all required teaching goals."""
+
+
+PLAN_AUDIT = """Review only the current_proposal. Give concrete issues keyed to a
+current scene ID or a missing required shot, grounded in the supplied current text.
+Return JSON {decision:PASS|REVISE, issues:[string]}. Independently
 verify the scene contracts before generation. Check that each opening state contains
 only features already present before the described action. If both opening fields
 are provided, compare their biology and visible pose, accepting paraphrases but
@@ -52,12 +66,15 @@ in the right visual state, with no premature result or contradictory condition t
 Review route choices using the provided taxonomy and shared entity style. Catch
 mistimed captions and opposed physical actions in one short generated scene. Do not
 demand new mechanisms beyond the requested task and frozen statements."""
-PLAN_AUDIT += "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
+PLAN_AUDIT += "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
 This is a mandatory rejection criterion. If any PROGRAMMATIC_DIAGRAM depicts
 natural macro posture change or mixes it with a microscopic mechanism, return
 REVISE and direct a split into a dedicated PROGRAMMATIC_DIAGRAM and a dedicated
 GENERATIVE_VISUAL. Also return REVISE if the required macro action has no dedicated
 generated shot. A note or secondary visual action in a diagram still counts.
+A required macro action described as 'reserved for a separate shot' is missing
+unless another actual scene in current_proposal shows it. Recommend merging
+redundant microscopic stages or redistributing durations to make room.
 """
 
 
@@ -140,8 +157,8 @@ def validate_states(scene, duration, scene_id=None):
 
 def validate_plan(value, facts, total_duration, backend="auto", scene_max_duration=10):
     scenes = value.get("scenes") if isinstance(value, dict) else None
-    if not isinstance(scenes, list) or len(scenes) not in (3, 4):
-        raise PlanStructureError("storyboard", "scenes", "Expected three or four independent scenes")
+    if not isinstance(scenes, list) or len(scenes) not in SCENE_COUNTS:
+        raise PlanStructureError("storyboard", "scenes", "Expected three to five independent scenes")
     styles = validate_style_guide(value.get("entity_style_guide"))
     known = {claim["id"] for claim in facts["claims"]}
     covered, routes, timeline = set(), set(), []
@@ -154,7 +171,7 @@ def validate_plan(value, facts, total_duration, backend="auto", scene_max_durati
         duration = scene.get("duration")
         if not isinstance(route, str) or route not in ROUTES:
             raise PlanStructureError(sid, "modality_route", "Invalid scene modality")
-        if type(duration) is not int or not 5 <= duration <= scene_max_duration:
+        if type(duration) is not int or not MIN_SCENE_DURATION <= duration <= scene_max_duration:
             raise PlanStructureError(sid, "duration", "Invalid scene duration")
         if backend == "manim" and route != DIAGRAM:
             raise PlanStructureError(sid, "modality_route", "The Manim backend requires programmatic diagrams")
@@ -232,7 +249,10 @@ def plan(task, facts, ask, event=None):
 title, design, duration, modality_route, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
-Use exactly the scheduled scene count and integer durations from scene_durations, in order.
+Choose any allowed_scene_counts value from timing. Use integer durations between
+min_scene_duration and max_scene_duration, summing exactly to total_duration.
+The count, durations and scene order may change on revision. Address the latest
+feedback and recheck the whole storyboard after reallocating time.
 The validator permits one to three timed caption cues per scene. Prefer two concise
 captions, and never produce more than three. Merge closely related explanations
 rather than adding cues. Use at most five plain diagram_labels, 1–35 characters
@@ -265,20 +285,21 @@ For a qualitative comparison use clearly stated relative conditions and no inven
 axis values. An explanatory caption supplements a visible mechanism. For a genuine
 change of conditions within the scene, declare non-overlapping states and bind any
 state-specific captions to their state_id (omit it for all-scene captions).
-""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION
+""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION
     ceiling = task.get("scene_max_duration", 10)
-    count = next((n for n in (3, 4) if 5*n <= task["duration"] <= ceiling*n), None)
-    if count is None:
-        raise ValueError("Duration cannot be split into three or four eligible scenes")
-    seconds, remainder = divmod(task["duration"], count)
-    schedule = [seconds + (index < remainder) for index in range(count)]
-    feedback, revision_history = None, []
+    allowed_counts = [count for count in SCENE_COUNTS
+                      if MIN_SCENE_DURATION * count <= task["duration"] <= ceiling * count]
+    if not allowed_counts:
+        raise ValueError("Duration cannot be split into three to five eligible scenes")
+    timing = {"allowed_scene_counts": allowed_counts, "min_scene_duration": MIN_SCENE_DURATION,
+              "max_scene_duration": ceiling, "total_duration": task["duration"]}
+    feedback, previous_proposal = None, None
     structure_retries = semantic_revisions = attempt = 0
     while True:
         attempt += 1
-        context = {"task": task, "facts": facts, "scene_durations": schedule, "feedback": feedback}
-        if revision_history:
-            context["revision_history"] = list(revision_history)
+        context = {"task": task, "facts": facts, "timing": timing, "feedback": feedback}
+        if previous_proposal is not None:
+            context["previous_proposal"] = previous_proposal
         proposal = ask("scene_plan", prompt, context)
         try:
             storyboard = validate_plan(proposal, facts, task["duration"], task["backend"], ceiling)
@@ -292,11 +313,13 @@ state-specific captions to their state_id (omit it for all-scene captions).
             if structure_retries >= 3:
                 raise
             structure_retries += 1
+            previous_proposal = proposal
             continue
 
-        audit_context = {"task": task, "facts": facts, "taxonomy": ROUTING_TAXONOMY, "storyboard": storyboard}
-        if revision_history:
-            audit_context["revision_history"] = list(revision_history)
+        audit_task = {key: task[key] for key in ("request", "duration", "audience", "language",
+                                                "backend", "require_mixed") if key in task}
+        audit_task["scene_max_duration"] = ceiling
+        audit_context = {"task": audit_task, "fact_sheet": facts, "current_proposal": storyboard}
         audit = ask("scene_plan_review", PLAN_AUDIT, audit_context)
         if audit.get("decision") == "PASS":
             return storyboard | {"review": audit}
@@ -309,4 +332,4 @@ state-specific captions to their state_id (omit it for all-scene captions).
         if semantic_revisions >= 2:
             raise ValueError("Independent storyboard audit: " + str(issues))
         semantic_revisions += 1
-        revision_history.append({"storyboard": storyboard, "feedback": feedback})
+        previous_proposal = proposal
