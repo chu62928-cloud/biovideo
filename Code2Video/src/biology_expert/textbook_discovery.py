@@ -22,6 +22,19 @@ WIKIMEDIA_API = "https://en.wikipedia.org/w/api.php"
 SOURCE_ERRORS = (ValueError, RuntimeError, OSError, requests.RequestException)
 
 
+NON_CONTENT_PAGES = {
+    "key terms", "chapter summary", "review questions", "critical thinking questions",
+    "visual connection questions", "exercises", "preface", "index", "introduction",
+}
+TOC_INDEX_VERSION = 3
+
+
+def _is_non_content_page(value):
+    name = re.sub(r"[\W_]+", " ", value.casefold()).strip()
+    name = re.sub(r"^(?:chapter )?(?:[0-9]+ )+", "", name)
+    return name in NON_CONTENT_PAGES
+
+
 def _chapter_rows(html, book, title):
     base = f"https://openstax.org/books/{book}/pages/"
     rows = {}
@@ -30,7 +43,7 @@ def _chapter_rows(html, book, title):
         if not isinstance(slug, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
             return
         heading = BeautifulSoup(heading, "html.parser").get_text(" ", strip=True)
-        if not heading:
+        if not heading or _is_non_content_page(heading) or _is_non_content_page(slug):
             return
         url = urljoin(base, slug)
         rows[url] = {"id": sha256(url.encode()).hexdigest()[:12], "book_title": title,
@@ -80,7 +93,7 @@ class OpenStaxCatalog:
         for slug, title in self.books.items():
             path = self.root / f"openstax_toc_{slug}.json"
             cached = load(path, {}) or {}
-            if not refresh and cached.get("expires_at", 0) > time.time() and cached.get("chapters") and cached.get("index_version") == 2:
+            if not refresh and cached.get("expires_at", 0) > time.time() and cached.get("chapters") and cached.get("index_version") == TOC_INDEX_VERSION:
                 rows.extend(cached["chapters"])
                 continue
             # The standard book entry loads the publisher's entire navigation tree.
@@ -92,7 +105,7 @@ class OpenStaxCatalog:
             except SOURCE_ERRORS as error:
                 errors.append({"url": url, "reason": f"{type(error).__name__}: {error}"})
                 continue
-            save(path, {"index_version": 2, "index_url": url, "expires_at": time.time()+86400, "chapters": chapters})
+            save(path, {"index_version": TOC_INDEX_VERSION, "index_url": url, "expires_at": time.time()+86400, "chapters": chapters})
             rows.extend(chapters)
         return rows, errors
 

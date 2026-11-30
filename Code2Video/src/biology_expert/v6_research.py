@@ -18,7 +18,7 @@ reverse process, downstream extension or supplementary phenomenon in a source pa
 or figure caption is optional unless requested. Omit it from claims and learning_objectives
 and never make it a required shot. If indispensable as context, label it as optional
 background under allowed_simplifications without requiring its depiction."""
-FACT_DRAFT = """Return JSON {claims:[{id,statement,passage_id}],learning_objectives:[],
+FACT_DRAFT = """Return JSON {claims:[{id,statement,passage_id}],learning_objectives:[string],
 forbidden_outcomes:[],allowed_simplifications:[]}. Draft 3–5 compact claims from
 the supplied passages, covering the requested mechanism and relevant conditions.
 Use exact passage IDs and distinct claim IDs; exclude unsupported measurements.
@@ -202,9 +202,45 @@ def _infrastructure_failures(errors):
     )
 
 
+def _claim_id(value):
+    return value.strip().casefold()
+
+
+def _normalize_objectives(values):
+    if not isinstance(values, list):
+        raise ValueError("Expected a list of learning objectives")
+    objectives = []
+    for value in values:
+        if isinstance(value, dict):
+            value = next((value[key] for key in ("statement", "text", "objective")
+                          if isinstance(value.get(key), str) and value[key].strip()), None)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Each learning objective needs nonempty text")
+        objectives.append(value.strip())
+    return objectives
+
+
+def _normalize_fact_review(review, claims, event, index):
+    submitted = review.get("passed_ids", [])
+    claim_ids = {_claim_id(item["id"]): item["id"] for item in claims}
+    valid_ids = {_claim_id(value) for value in submitted if isinstance(value, str)} if isinstance(submitted, list) else set()
+    canonical = [claim_id for key, claim_id in claim_ids.items() if key in valid_ids]
+    if "passed_ids" in review and canonical != submitted:
+        discarded = [value for value in submitted
+                     if not isinstance(value, str) or _claim_id(value) not in claim_ids] if isinstance(submitted, list) else submitted
+        event("fact_review", "PASSED_IDS_NORMALIZED", {
+            "round": index, "submitted_ids": submitted, "passed_ids": canonical, "discarded_ids": discarded,
+        })
+    review = review | {"passed_ids": canonical}
+    missing = [claim_id for key, claim_id in claim_ids.items() if key not in valid_ids]
+    if review.get("decision") == "PASS" and missing:
+        review = review | {"decision": "BLOCKED", "blocking_reason": "Not all claim IDs passed: " + ", ".join(missing)}
+    return review
+
+
 def _bind(draft, passages):
     claims = draft.get("claims", [])
-    if not 3 <= len(claims) <= 5 or len({item["id"] for item in claims}) != len(claims):
+    if not 3 <= len(claims) <= 5 or len({_claim_id(item["id"]) for item in claims}) != len(claims):
         raise ValueError("Expected 3–5 distinct claims")
     result = []
     for claim in claims:
@@ -213,7 +249,8 @@ def _bind(draft, passages):
         source, passage = passages[str(claim["passage_id"])]
         result.append({**claim, "source_url": source["url"], "evidence_id": source["evidence_id"],
                        "location": passage["location"], "support": passage["text"]})
-    return draft | {"claims": result}
+    return draft | {"claims": result,
+                    "learning_objectives": _normalize_objectives(draft.get("learning_objectives", []))}
 
 
 def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=False):
@@ -365,21 +402,18 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             except (ValueError, KeyError, AttributeError, TypeError) as error:
                 review = {"decision": "BLOCKED", "blocking_reason": str(error)}
             else:
-                review = ask("fact_review", FACT_REVIEW, {"task": task, "facts": draft})
+                raw_review = ask("fact_review", FACT_REVIEW, {"task": task, "facts": draft})
+                review = _normalize_fact_review(raw_review, draft["claims"], event, index)
                 record["reviewed"] = True
                 prior_draft = draft
-                reviewed = {"facts": draft, "review": review}
+                reviewed = {"facts": draft, "review": review, "raw_review": raw_review}
                 save(root / f"fact_sheet_round_{index}.json", reviewed)
-                if review.get("decision") == "PASS" and (
-                    set(review.get("passed_ids", [])) == {item["id"] for item in draft["claims"]}
-                ):
+                if review.get("decision") == "PASS":
                     result = draft | {"verified": True, "review": review}
                     save(frozen, result)
                     save(history_path, history + [record | {"verified": True, "review": review}])
                     event("fact_sheet", "FROZEN", {"sha256": digest(result), "round": index})
                     return result
-                if review.get("decision") == "PASS":
-                    review = review | {"decision": "BLOCKED", "blocking_reason": "Not all claim IDs passed"}
         gap = _gap(review, task["request"])
         record.update(research_gap=gap, review=review, verified=False)
         history.append(record)
