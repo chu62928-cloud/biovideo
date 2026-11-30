@@ -1080,9 +1080,10 @@ if __name__ == "__main__":
     # print(response_claude)
 
 
-def request_deepseek_token(prompt, log_id=None, max_tokens=10000, max_retries=2,json_mode=False):
+def request_deepseek_token(prompt, log_id=None, max_tokens=10000, max_retries=2, json_mode=False, *, sleep_fn=None):
     """OpenAI-compatible provider; all connection settings come from environment."""
     import uuid
+    from biology_expert.transport import http_status, retry_transport
     required = ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL")
     missing = [k for k in required if not os.environ.get(k)]
     if missing:
@@ -1093,7 +1094,11 @@ def request_deepseek_token(prompt, log_id=None, max_tokens=10000, max_retries=2,
     audit_dir = pathlib.Path(os.environ.get("CODE2VIDEO_AUDIT_DIR", "deepseek_audit"))
     audit_dir.mkdir(parents=True, exist_ok=True)
     (audit_dir / (call_id + ".prompt.txt")).write_text(prompt, encoding="utf-8")
-    for attempt in range(1, min(max_retries, 2) + 1):
+    attempt = 0
+
+    def send():
+        nonlocal attempt
+        attempt += 1
         started = time.monotonic()
         record = {"call_id": call_id, "attempt": attempt, "provider": "deepseek",
                   "requested_model": os.environ[required[2]], "max_tokens": max_tokens,
@@ -1114,21 +1119,21 @@ def request_deepseek_token(prompt, log_id=None, max_tokens=10000, max_retries=2,
                 raise ValueError("MODEL_OUTPUT_TRUNCATED: DeepSeek response truncated at token limit")
             return response, usage
         except Exception as exc:
-            status_code = getattr(exc, "status_code", None)
+            status_code = http_status(exc)
             record.update(status="error", error_type=type(exc).__name__, status_code=status_code)
-            # Authentication, account, format and rate-limit failures stop immediately.
-            if status_code in (400, 401, 402, 403, 404, 422, 429) or attempt >= min(max_retries, 2) or isinstance(exc, ValueError):
-                raise
-            time.sleep(1)
+            raise
         finally:
             record["elapsed_seconds"] = round(time.monotonic() - started, 3)
             with (audit_dir / "requests.jsonl").open("a", encoding="utf-8") as f:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
+    return retry_transport(send, max_retries=min(3, max(0, max_retries - 1)), sleep_fn=sleep_fn)
 
-def request_qwen_video_img(prompt, video_path, image_path, log_id=None, max_tokens=10000, max_retries=3):
-    """Qwen visual Critic via the OpenAI-compatible protocol; no implicit retries."""
+
+def request_qwen_video_img(prompt, video_path, image_path, log_id=None, max_tokens=10000, max_retries=3, *, sleep_fn=None):
+    """Qwen visual Critic via the OpenAI-compatible protocol; bounded transient transport retries."""
     import uuid
+    from biology_expert.transport import retry_transport
     import hashlib
     import re
     required = ("DASHSCOPE_API_KEY", "QWEN_BASE_URL", "QWEN_MODEL")
@@ -1152,8 +1157,13 @@ def request_qwen_video_img(prompt, video_path, image_path, log_id=None, max_toke
     client = OpenAI(api_key=os.environ["DASHSCOPE_API_KEY"], base_url=os.environ["QWEN_BASE_URL"],
                     max_retries=0, timeout=180)
     started = time.monotonic()
-    try:
-        response = client.chat.completions.create(
+
+    def failed_attempt(error, retry):
+        record.setdefault("transport_errors", []).append(type(error).__name__)
+        record["retries"] += int(retry)
+
+    def send():
+        return client.chat.completions.create(
             model=os.environ["QWEN_MODEL"],
             messages=[{"role": "user", "content": [
                 {"type": "text", "text": prompt},
@@ -1161,6 +1171,10 @@ def request_qwen_video_img(prompt, video_path, image_path, log_id=None, max_toke
                 {"type": "image_url", "image_url": {"url": grid_url}},
             ]}],
             max_tokens=max_tokens)
+
+    try:
+        response = retry_transport(send, max_retries=min(3, max(0, max_retries - 1)),
+                                   sleep_fn=sleep_fn, on_failure=failed_attempt)
         record.update(status="ok", model=response.model,
                       usage=response.usage.model_dump() if response.usage else None,
                       finish_reason=response.choices[0].finish_reason)

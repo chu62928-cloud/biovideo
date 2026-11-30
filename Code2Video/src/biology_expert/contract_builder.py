@@ -6,7 +6,7 @@ from bs4 import BeautifulSoup
 from .contracts import write,digest,schema_validate,ConstraintExecutor,ScientificCoverageAuditor,ScientificMutationTester,ScientificConflictAdjudicator,ReferenceAwareVideoReviewer,ContractStore
 from .providers import parse_json
 from .jats import parse_full_text
-from .textbook_discovery import OpenStaxCatalog, rank_chapters, wikipedia_search, wikipedia_extract
+from .textbook_discovery import OpenStaxCatalog, rank_chapters, retry_openstax, wikipedia_search, wikipedia_extract
 
 class ScientificEvidenceRetriever:
  def __init__(self,root,limit=60,visual_limit=12):
@@ -59,7 +59,11 @@ class ScientificEvidenceRetriever:
   except Exception as ex:row.update(status='UNVERIFIED',error=type(ex).__name__);raise
   finally:write(self.path,self.rows)
  def fetch(self,url,topic_id):
-  response=self.get(url);response.encoding='utf-8';soup=BeautifulSoup(response.text,'html.parser')
+  if urlparse(url).hostname in {"openstax.org", "www.openstax.org"}:
+   response = retry_openstax(lambda: self.get(url))
+  else:
+   response = self.get(url)
+  response.encoding='utf-8';soup=BeautifulSoup(response.text,'html.parser')
   title=soup.title.get_text(' ',strip=True) if soup.title else url
   for el in soup(['script','style','nav','header','footer']):el.decompose()
   text=soup.get_text(' ',strip=True)

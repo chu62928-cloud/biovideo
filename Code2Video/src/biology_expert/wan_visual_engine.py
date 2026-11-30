@@ -11,6 +11,7 @@ import requests
 from PIL import Image
 
 from .state import digest
+from .transport import http_status, is_transient
 from .v6_models import _require
 from .v6_state import load, save
 from .visual_spec import negative_prompt, visual_prompt
@@ -116,7 +117,14 @@ class WanVisualEngine:
                                   "response": reply})
                 return reply, reply.get("usage"), {"request_id": reply.get("request_id"),
                        "task_id": reply["output"].get("task_id"), "model": payload["model"]}
-            value = self.ledger.call(provider, "submit", scene_id, {"input_sha256": identity}, send)
+            def retry_submit(error):
+                # A lost response may hide a submitted generation. Only repeat known rejections
+                # or connection failures that occurred before sending the POST.
+                return is_transient(error) and (http_status(error) is not None or
+                                                isinstance(error, requests.ConnectTimeout))
+            value = self.ledger.call(provider, "submit", scene_id, {"input_sha256": identity},
+                                     send, retryable=retry_submit)
+            existing = load(submission)
         if provider == "wan_t2i":
             images = [item["image"] for choice in value["output"].get("choices", [])
                       for item in choice["message"]["content"] if item.get("image")]
@@ -132,10 +140,13 @@ class WanVisualEngine:
         for _ in range(120):
             if status.get("output", {}).get("task_status") in {"SUCCEEDED", "FAILED", "CANCELED", "UNKNOWN"}:
                 break
-            response = self.session.get(base + "/tasks/" + task_id, headers=headers, timeout=30,
-                                        allow_redirects=False)
-            response.raise_for_status()
-            status = response.json()
+            def poll():
+                response = self.session.get(base + "/tasks/" + task_id, headers=headers, timeout=30,
+                                            allow_redirects=False)
+                response.raise_for_status()
+                return response.json()
+
+            status = self.ledger.poll((existing or {}).get("call_id"), poll)
             save(status_path, status)
             if status.get("output", {}).get("task_status") in {"PENDING", "RUNNING"}:
                 time.sleep(5)

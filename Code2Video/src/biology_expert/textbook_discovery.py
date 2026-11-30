@@ -2,6 +2,8 @@
 from collections import Counter
 from hashlib import sha256
 import json
+import os
+from pathlib import Path
 from math import log
 import re
 import time
@@ -10,6 +12,7 @@ from urllib.parse import urlencode, urljoin
 from bs4 import BeautifulSoup
 import requests
 
+from .transport import retry_transport
 from .v6_state import load, save
 
 
@@ -83,30 +86,83 @@ def _chapter_rows(html, book, title):
     return list(rows.values())
 
 
+def _read_catalog_cache(path):
+    try:
+        data = load(path, {}) or {}
+    except (ValueError, OSError):
+        return {}
+    if not isinstance(data, dict) or data.get("index_version") != TOC_INDEX_VERSION:
+        return {}
+    books = data.get("books")
+    return books if isinstance(books, dict) else {}
+
+
+def _merge_catalog_cache(path, updates):
+    # The V6 CLI already uses a POSIX file lock. Keep the read/merge/write atomic
+    # against concurrent tasks while letting each task fetch outside the lock.
+    import fcntl
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(path.suffix + ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        save(path, {"index_version": TOC_INDEX_VERSION,
+                    "books": _read_catalog_cache(path) | updates})
+
+
+def retry_openstax(send, *, sleep_fn=None, on_failure=None):
+    return retry_transport(send, max_retries=2, sleep_fn=sleep_fn, on_failure=on_failure,
+                           retryable=lambda error: isinstance(error, (requests.Timeout, requests.ConnectionError))
+                           and not isinstance(error, requests.exceptions.SSLError))
+
+
 class OpenStaxCatalog:
-    def __init__(self, root, get, *, books=None):
-        self.root, self.get = root, get
+    def __init__(self, root, get, *, books=None, sleep_fn=None):
+        self.root, self.get = Path(root), get
         self.books = BOOKS if books is None else books
+        default_path = Path(__file__).resolve().parents[2] / ".cache" / "biovideo_openstax_toc.json"
+        self.cache_path = Path(os.environ.get("BIOVIDEO_TOC_CACHE") or default_path).expanduser()
+        self.sleep_fn = sleep_fn
 
     def discover(self, *, refresh=False):
-        rows, errors = [], []
+        rows, errors, audit = [], [], []
+        cached = _read_catalog_cache(self.cache_path)
+        updates = {}
         for slug, title in self.books.items():
-            path = self.root / f"openstax_toc_{slug}.json"
-            cached = load(path, {}) or {}
-            if not refresh and cached.get("expires_at", 0) > time.time() and cached.get("chapters") and cached.get("index_version") == TOC_INDEX_VERSION:
-                rows.extend(cached["chapters"])
-                continue
-            # The standard book entry loads the publisher's entire navigation tree.
+            entry = cached.get(slug, {})
             url = f"https://openstax.org/books/{slug}/pages/preface"
+            result = {"book": slug, "url": url, "cache_hit": False, "transport_retries": 0,
+                      "transport_errors": []}
+            audit.append(result)
+            if (not refresh and isinstance(entry, dict)
+                    and isinstance(entry.get("expires_at"), (int, float))
+                    and entry["expires_at"] > time.time() and entry.get("chapters")):
+                rows.extend(entry["chapters"])
+                result.update(cache_hit=True, status="ok")
+                continue
+
+            def on_failure(error, retry):
+                result["transport_errors"].append(type(error).__name__)
+                result["transport_retries"] += int(retry)
+
             try:
-                chapters = _chapter_rows(self.get(url).text, slug, title)
+                response = retry_openstax(lambda: self.get(url), sleep_fn=self.sleep_fn, on_failure=on_failure)
+                chapters = _chapter_rows(response.text, slug, title)
                 if not chapters:
                     raise ValueError("No chapters in publisher navigation tree")
             except SOURCE_ERRORS as error:
+                result["status"] = "error"
                 errors.append({"url": url, "reason": f"{type(error).__name__}: {error}"})
                 continue
-            save(path, {"index_version": TOC_INDEX_VERSION, "index_url": url, "expires_at": time.time()+86400, "chapters": chapters})
+            updates[slug] = {"expires_at": time.time() + 7 * 86400, "chapters": chapters}
             rows.extend(chapters)
+            result["status"] = "ok"
+        if updates:
+            try:
+                _merge_catalog_cache(self.cache_path, updates)
+            except OSError as error:
+                audit.append({"status": "cache_write_error", "error_type": type(error).__name__})
+        audit_path = self.root / "openstax_toc_events.json"
+        save(audit_path, load(audit_path, []) + audit)
         return rows, errors
 
 

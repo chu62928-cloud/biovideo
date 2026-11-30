@@ -66,7 +66,8 @@ def test_scene_plan_flexible_slots_and_no_deferred_shot_evasion():
     assert len(plan(TASK, FACTS, ask)["scenes"]) == 5
 
 
-def test_openstax_toc_parent_chapter_and_stopword_ranking(tmp_path):
+def test_openstax_toc_parent_chapter_and_stopword_ranking(tmp_path, monkeypatch):
+    monkeypatch.setenv("BIOVIDEO_TOC_CACHE", str(tmp_path / "toc.json"))
     topics = ["Passive Transport", "Enzyme Catalysis", "Synaptic Transmission", "Cellular Respiration"]
     units = [{"title": "Mechanisms", "contents": [
         {"title": topic, "contents": [{"title": "Mechanism overview", "slug": f"core-{i}"}]}

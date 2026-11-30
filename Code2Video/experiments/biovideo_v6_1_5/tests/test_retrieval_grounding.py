@@ -15,7 +15,8 @@ BASE = "https://openstax.org/books/test-book/pages/"
 TOPICS = ["Enzyme Catalysis", "Cellular Respiration", "Synaptic Transmission", "Stomatal Regulation"]
 
 
-def test_openstax_toc_discovery_and_ranking_across_unseen_topics(tmp_path):
+def test_openstax_toc_discovery_and_ranking_across_unseen_topics(tmp_path, monkeypatch):
+    monkeypatch.setenv("BIOVIDEO_TOC_CACHE", str(tmp_path / "toc.json"))
     html = '<script id="book">window.record = ' + json.dumps({"content": {"book": {"tree": {
         "title": "Test Book", "contents": [{"title": topic, "slug": f"section-{i}"}
                                            for i, topic in enumerate(TOPICS)]

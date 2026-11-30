@@ -1,4 +1,4 @@
-"""Single-attempt provider calls with a persistent Phase 1 budget."""
+"""Provider calls with a persistent Phase 1 budget."""
 import base64
 import json
 import re
@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .providers import parse_json
 from .state import digest
+from .transport import http_status, retry_transport
 from .v6_state import load, save
 
 CAPS = {"deepseek": 40, "wan_t2i": 6, "wan_i2v": 4, "qwen": 12}
@@ -46,7 +47,8 @@ class BudgetExhausted(RuntimeError):
 
 
 class CallLedger:
-    def __init__(self, root, deepseek_limit=30, overrides=None):
+    def __init__(self, root, deepseek_limit=30, overrides=None, *, sleep_fn=None):
+        self.sleep_fn = sleep_fn
         self.path = Path(root) / "model_calls.json"
         self.rows = load(self.path, [])
         limits = overrides or {}
@@ -76,30 +78,57 @@ class CallLedger:
             remaining = min(remaining, self.qwen_caps[purpose] - used)
         return max(0, remaining)
 
-    def call(self, provider, purpose, scene, metadata, send):
+    def call(self, provider, purpose, scene, metadata, send, *, retryable=None):
         if self.remaining(provider, scene, purpose) == 0:
             raise BudgetExhausted(f"{provider} budget exhausted for {scene or 'task'}")
         row = {"call_id": f"v6_{len(self.rows) + 1:03}", "provider": provider, "purpose": purpose,
-               "scene_id": scene, "status": "pending", "started": time.time(), **metadata}
+               "scene_id": scene, "status": "pending", "started": time.time(),
+               "transport_retries": 0, "transport_errors": [], **metadata}
         self.rows.append(row)
         save(self.path, self.rows)
         try:
-            value, usage, extra = send(row["call_id"])
+            value, usage, extra = self.transport(row, lambda: send(row["call_id"]), retryable=retryable)
             row.update(status="ok", usage=usage, **extra)
             return value
         except Exception as error:
-            response = getattr(error, "response", None)
-            status = getattr(error, "status_code", None)
-            if status is None and response is not None:
-                status = response.status_code
-            row.update(status="error", error_type=type(error).__name__,
-                       http_status=status, usage=getattr(error, "usage", None))
-            if getattr(error, "provider_code", None):
-                row["provider_code"] = error.provider_code
+            self._mark_error(row, error)
             raise
         finally:
             row["elapsed_seconds"] = round(time.time() - row["started"], 3)
             save(self.path, self.rows)
+
+    def _mark_error(self, row, error):
+        row.update(status="error", error_type=type(error).__name__,
+                   http_status=http_status(error), usage=getattr(error, "usage", None))
+        if getattr(error, "provider_code", None):
+            row["provider_code"] = error.provider_code
+
+    def transport(self, row, send, *, retryable=None, phase=None):
+        def record(error, retry):
+            cause = error.__cause__
+            row.setdefault("transport_errors", []).append({
+                "error_type": type(error).__name__, "http_status": http_status(error),
+                "cause_type": type(cause).__name__ if cause else None,
+                "will_retry": retry, **({"phase": phase} if phase else {}),
+            })
+            row["transport_retries"] += int(retry)
+            save(self.path, self.rows)
+
+        return retry_transport(send, sleep_fn=self.sleep_fn, on_failure=record,
+                               **({"retryable": retryable} if retryable else {}))
+
+    def poll(self, call_id, send):
+        row = next((item for item in self.rows if item["call_id"] == call_id), None)
+        if row is None:
+            return retry_transport(send, sleep_fn=self.sleep_fn)
+        row.setdefault("transport_retries", 0)
+        try:
+            return self.transport(row, send, phase="poll")
+        except Exception as error:
+            self._mark_error(row, error)
+            row["error_phase"] = "poll"
+            save(self.path, self.rows)
+            raise
 
     def record_reuse(self, purpose, provenance, scene=None):
         if any(row["provider"] == "reuse" and row["purpose"] == purpose and row["scene_id"] == scene
@@ -166,10 +195,10 @@ def decode_diagram_response(raw):
 
 
 class PhaseModels:
-    def __init__(self, root, limit, overrides=None):
+    def __init__(self, root, limit, overrides=None, *, sleep_fn=None):
         self.root = Path(root) / "calls"
         self.root.mkdir(parents=True, exist_ok=True)
-        self.ledger = CallLedger(self.root, limit, overrides)
+        self.ledger = CallLedger(self.root, limit, overrides, sleep_fn=sleep_fn)
 
     def ask(self, purpose, instruction, context, scene=None):
         from gpt_request import request_deepseek_token

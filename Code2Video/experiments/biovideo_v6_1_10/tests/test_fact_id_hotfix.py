@@ -60,7 +60,8 @@ def test_fact_review_accepts_pass_with_extra_lo_ids_and_normalizes_objectives(tm
                    for row in events)
 
 
-def test_openstax_toc_filters_non_content_backmatter_pages(tmp_path):
+def test_openstax_toc_filters_non_content_backmatter_pages(tmp_path, monkeypatch):
+    monkeypatch.setenv("BIOVIDEO_TOC_CACHE", str(tmp_path / "toc.json"))
     pages = [
         ("Key Terms", "1-key-terms"), ("Chapter Summary", "1-chapter-summary"),
         ("Review Questions", "1-review-questions"),
