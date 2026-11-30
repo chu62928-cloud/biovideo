@@ -1,4 +1,5 @@
 """Validated, claim-bound plans for independently rendered short scenes."""
+from math import isfinite
 import re
 
 from .state import digest
@@ -7,7 +8,8 @@ GENERATIVE = "GENERATIVE_VISUAL"
 DIAGRAM = "PROGRAMMATIC_DIAGRAM"
 ROUTES = {GENERATIVE, DIAGRAM}
 SCENE_COUNTS = range(3, 6)
-MIN_SCENE_DURATION = 4
+MIN_SCENE_DURATION = {DIAGRAM: 3, GENERATIVE: 4}
+MAX_POSE_LENGTH = 220
 
 DIAGRAM_CLARITY = """Causal bridge: visibly distinguish the relevant cause or condition
 before the functional flow and state response; use continuous, directional evidence for
@@ -88,22 +90,35 @@ redundant microscopic stages or redistributing durations to make room.
 """
 
 
-def validate_style_guide(value):
+def _check_style_guide(value, report):
     if not isinstance(value, list) or not 1 <= len(value) <= 12:
-        raise PlanStructureError("storyboard", "entity_style_guide", "Provide 1–12 recurring entity style entries")
+        report("entity_style_guide", _count(value), "1–12 recurring entity style entries")
+    if not isinstance(value, list):
+        return
     seen = set()
     for index, item in enumerate(value):
         path = f"entity_style_guide[{index}]"
         if not isinstance(item, dict):
-            raise PlanStructureError("storyboard", path, "Expected an object")
+            report(path, item, "an object")
+            continue
         entity, shape, color = (item.get(k) for k in ("entity", "geometry", "color"))
-        if not isinstance(entity, str) or not 1 <= len(entity.strip()) <= 60 or entity.strip().casefold() in seen:
-            raise PlanStructureError("storyboard", f"{path}.entity", "Expected a unique name of 1–60 characters")
+        if not isinstance(entity, str) or not 1 <= len(entity.strip()) <= 60:
+            report(f"{path}.entity", _length(entity), "a unique name of 1–60 characters")
+        elif entity.strip().casefold() in seen:
+            report(f"{path}.entity", entity, "a unique entity name")
+        else:
+            seen.add(entity.strip().casefold())
         if not isinstance(shape, str) or not 1 <= len(shape.strip()) <= 100:
-            raise PlanStructureError("storyboard", f"{path}.geometry", "Expected 1–100 characters")
+            report(f"{path}.geometry", _length(shape), "1–100 characters")
         if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-            raise PlanStructureError("storyboard", f"{path}.color", "Expected a #RRGGBB color")
-        seen.add(entity.strip().casefold())
+            report(f"{path}.color", color, "a #RRGGBB color")
+
+
+def validate_style_guide(value):
+    errors = []
+    _check_style_guide(value, _reporter(errors, "storyboard"))
+    if errors:
+        raise PlanStructureError(errors)
     return value
 
 
@@ -122,47 +137,158 @@ def scene_context(scene, facts):
 
 
 class PlanStructureError(ValueError):
-    def __init__(self, scene_id, field, message):
-        self.scene_id = scene_id
-        self.field = field
-        self.message = message
-        super().__init__(f"{scene_id}.{field}: {message}")
+    def __init__(self, errors, field=None, message=None):
+        if isinstance(errors, str):
+            errors = [{"scene_id": errors, "field": field, "got": None, "expected": message}]
+        self.errors = errors
+        self.scene_id, self.field = (errors[0][key] for key in ("scene_id", "field"))
+        self.message = self._describe(errors[0])
+        super().__init__("\n".join(f"{row['scene_id']}.{row['field']}: {self._describe(row)}" for row in errors))
+
+    @staticmethod
+    def _describe(row):
+        got = row["got"]
+        got = got if isinstance(got, str) and got.endswith(" chars") else repr(got)
+        return f"got {got}, expected {row['expected']}"
+
+
+def _reporter(errors, scene_id):
+    def report(field, got, expected):
+        errors.append({"scene_id": scene_id, "field": field, "got": got, "expected": expected})
+    return report
+
+
+def _length(value):
+    return f"{len(value.strip())} chars" if isinstance(value, str) else value
+
+
+def _count(value):
+    return len(value) if isinstance(value, list) else value
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _number(value):
+    return type(value) in (int, float) and (type(value) is int or isfinite(value))
+
+
+def _opening_excerpt(opening):
+    opening = opening.strip()
+    if len(opening) <= MAX_POSE_LENGTH:
+        return opening
+    excerpt = opening[:MAX_POSE_LENGTH]
+    if not opening[MAX_POSE_LENGTH].isspace():
+        excerpt = re.sub(r"\S+$", "", excerpt)
+    return excerpt.rstrip()
+
+
+def _normalize_scene(scene, scene_id):
+    if not isinstance(scene, dict):
+        return scene, []
+    scene = dict(scene)
+    changes = []
+
+    def record(field, action):
+        changes.append({"scene_id": scene_id, "field": field, "action": action})
+
+    contract = scene.get("observable_contract")
+    if isinstance(contract, dict):
+        opening, action = contract.get("initial_state"), contract.get("visible_action")
+        states = scene.get("states")
+        if isinstance(states, list) and states and isinstance(states[0], dict) and _text(opening):
+            pose = states[0].get("visual_state")
+            if pose is None or (isinstance(pose, str) and not pose.strip()):
+                excerpt = _opening_excerpt(opening)
+                if excerpt:
+                    scene["states"] = [states[0] | {"visual_state": excerpt}, *states[1:]]
+                    record("states[0].visual_state", "backfilled_and_truncated" if excerpt != opening.strip()
+                           else "backfilled_from_initial_state")
+        design = scene.get("design")
+        if design is None or (isinstance(design, str) and (len(design.strip()) < 15 or design.strip() in ROUTES)):
+            if _text(opening) and _text(action):
+                scene["design"] = f"Opening: {opening.strip()}\nVisible action: {action.strip()}"
+                record("design", "filled_from_observable_contract")
+    if scene.get("modality_route") == GENERATIVE:
+        labels = scene.get("diagram_labels", [])
+        if isinstance(labels, list) and labels:
+            scene["diagram_labels"] = []
+            record("diagram_labels", "cleared_for_generative_visual")
+    return scene, changes
+
+
+def _normalize_plan(value):
+    if not isinstance(value, dict) or not isinstance(value.get("scenes"), list):
+        return value, []
+    scenes, changes = [], []
+    for index, scene in enumerate(value["scenes"], 1):
+        normalized, records = _normalize_scene(scene, f"scene_{index:02}")
+        scenes.append(normalized)
+        changes.extend(records)
+    return value | {"scenes": scenes}, changes
+
+
+def _check_states(scene, duration, report, *, opening_backfilled=False):
+    states = scene.get("states")
+    if not isinstance(states, list) or not 1 <= len(states) <= 4:
+        report("states", _count(states), "1–4 condition states")
+    contract = scene.get("observable_contract")
+    if isinstance(contract, dict):
+        opening = contract.get("initial_state")
+        if not _text(opening) or (len(opening.strip()) > MAX_POSE_LENGTH and not opening_backfilled):
+            report("observable_contract.initial_state", _length(opening), "1–220 characters")
+    if not isinstance(states, list):
+        return {}
+    seen, ranges = set(), {}
+    previous = 0
+    for index, state in enumerate(states):
+        path = f"states[{index}]"
+        if not isinstance(state, dict):
+            report(path, state, "an object")
+            previous = None
+            continue
+        name, start, end, label, pose = (state.get(key) for key in
+                                         ("state_id", "start", "end", "condition_label", "visual_state"))
+        valid_id = _text(name) and name not in seen
+        if not valid_id:
+            report(f"{path}.state_id", name, "a nonempty unique ID")
+        else:
+            seen.add(name)
+        if not _text(label) or len(label.strip()) > 48:
+            report(f"{path}.condition_label", _length(label), "1–48 characters")
+        if not _text(pose) or len(pose.strip()) > MAX_POSE_LENGTH:
+            report(f"{path}.visual_state", _length(pose), "1–220 characters")
+        start_in_range = _number(start) and start >= 0 and (duration is None or start < duration)
+        if not start_in_range or (previous is not None and start != previous):
+            expected = f"condition state start={previous}" if previous is not None else (
+                f"a finite start in [0, {duration})" if duration is not None else "a nonnegative finite start"
+            )
+            report(f"{path}.start", start, expected)
+        end_in_range = _number(end) and end > 0 and (duration is None or end <= duration)
+        if not end_in_range or (start_in_range and end <= start):
+            expected = f"{start} < end <= {duration}" if start_in_range and duration is not None else "a finite end within the scene, after start"
+            report(f"{path}.end", end, expected)
+        elif index == len(states) - 1 and duration is not None and end != duration:
+            report(f"{path}.end", end, f"end={duration}")
+        if valid_id and start_in_range and end_in_range and start < end:
+            ranges[name] = state
+        previous = end if end_in_range else None
+    return ranges
 
 
 def validate_states(scene, duration, scene_id=None):
     scene_id = scene_id or scene.get("scene_id") or "scene_01"
-    states = scene.get("states")
-    if not isinstance(states, list) or not 1 <= len(states) <= 4:
-        raise PlanStructureError(scene_id, "states", "Expected 1–4 condition states")
-    contract = scene.get("observable_contract")
-    opening = contract.get("initial_state") if isinstance(contract, dict) else None
-    if not isinstance(opening, str) or not 1 <= len(opening.strip()) <= 220:
-        raise PlanStructureError(scene_id, "observable_contract.initial_state", "Expected 1–220 characters")
-    seen, previous, normalized = set(), 0, []
-    for index, state in enumerate(states):
-        path = f"states[{index}]"
-        if not isinstance(state, dict):
-            raise PlanStructureError(scene_id, path, "Expected an object")
-        if index == 0 and "visual_state" not in state:
-            state = state | {"visual_state": opening}
-        name, start, end, label, pose = (state.get(k) for k in
-            ("state_id", "start", "end", "condition_label", "visual_state"))
-        if not isinstance(name, str) or not name.strip() or name in seen:
-            raise PlanStructureError(scene_id, f"{path}.state_id", "Expected a nonempty unique ID")
-        if not isinstance(label, str) or not 1 <= len(label.strip()) <= 48:
-            raise PlanStructureError(scene_id, f"{path}.condition_label", "Expected 1–48 characters")
-        if not isinstance(pose, str) or not 1 <= len(pose.strip()) <= 220:
-            raise PlanStructureError(scene_id, f"{path}.visual_state", "Expected 1–220 characters")
-        if type(start) not in (int, float) or start != previous:
-            raise PlanStructureError(scene_id, f"{path}.start", f"Expected condition state start={previous}")
-        if type(end) not in (int, float) or not start < end <= duration:
-            raise PlanStructureError(scene_id, f"{path}.end", f"Expected {start} < end <= {duration}")
-        seen.add(name)
-        previous = end
-        normalized.append(state)
-    if previous != duration:
-        raise PlanStructureError(scene_id, f"states[{len(states)-1}].end", f"Expected end={duration}")
-    return normalized
+    scene, changes = _normalize_scene(scene, scene_id)
+    errors = []
+    report = _reporter(errors, scene_id)
+    if not isinstance(scene.get("observable_contract"), dict):
+        report("observable_contract.initial_state", None, "1–220 characters")
+    _check_states(scene, duration, report,
+                  opening_backfilled=any(row["field"] == "states[0].visual_state" for row in changes))
+    if errors:
+        raise PlanStructureError(errors)
+    return scene["states"]
 
 
 def _split_shared_caption_windows(cues, states, duration):
@@ -181,94 +307,144 @@ def _split_shared_caption_windows(cues, states, duration):
             cues[index] = cues[index] | {"start": boundaries[step], "end": boundaries[step + 1]}
 
 
+def _check_captions(cues, ranges, states, duration, report):
+    if not isinstance(cues, list) or not 1 <= len(cues) <= 3:
+        report("captions", _count(cues), "one to three timed captions")
+    if not isinstance(cues, list):
+        return []
+    state_ids = {row.get("state_id") for row in states if isinstance(row, dict)
+                 and isinstance(row.get("state_id"), str)} if isinstance(states, list) else set()
+    timed = []
+    for index, cue in enumerate(cues):
+        path = f"captions[{index}]"
+        if not isinstance(cue, dict):
+            report(path, cue, "an object with nonempty caption text")
+            continue
+        if not _text(cue.get("text")):
+            report(f"{path}.text", cue.get("text"), "nonempty caption text")
+        state_id = cue.get("state_id")
+        if state_id is not None and (not isinstance(state_id, str) or state_id not in state_ids):
+            report(f"{path}.state_id", state_id, f"an existing state ID from {sorted(state_ids)}")
+        state = ranges.get(state_id) if isinstance(state_id, str) else None
+        if state_id is None:
+            lo, hi = 0, duration
+        elif state is not None:
+            lo, hi = state["start"], state["end"]
+        else:
+            lo, hi = 0, None
+        if "start" not in cue and "end" not in cue:
+            if hi is not None:
+                timed.append(cue | {"start": lo, "end": hi})
+            continue
+        left, right = cue.get("start"), cue.get("end")
+        start_ok = _number(left) and lo <= left and (hi is None or left < hi)
+        if not start_ok:
+            report(f"{path}.start", left, f"finite start in [{lo}, {hi})" if hi is not None else "a finite nonnegative start")
+        end_ok = _number(right) and (hi is None or right <= hi) and (not start_ok or left < right)
+        if not end_ok:
+            rule = f"end in ({left if start_ok else lo}, {hi}]" if hi is not None else "a finite end greater than start"
+            report(f"{path}.end", right, f"{rule} (Caption extends beyond its declared state or has an invalid end)")
+        if start_ok and end_ok and hi is not None:
+            timed.append(cue)
+    _split_shared_caption_windows(timed, ranges, duration)
+    return timed
+
+
 def validate_plan(value, facts, total_duration, backend="auto", scene_max_duration=10):
-    scenes = value.get("scenes") if isinstance(value, dict) else None
+    normalized, normalizations = _normalize_plan(value)
+    return _validate_normalized_plan(normalized, normalizations, facts, total_duration, backend, scene_max_duration)
+
+
+def _validate_normalized_plan(value, normalizations, facts, total_duration, backend, ceiling, require_mixed=False):
+    errors = []
+    report_board = _reporter(errors, "storyboard")
+    if not isinstance(value, dict):
+        report_board("proposal", value, "a storyboard object")
+        raise PlanStructureError(errors)
+    scenes = value.get("scenes")
     if not isinstance(scenes, list) or len(scenes) not in SCENE_COUNTS:
-        raise PlanStructureError("storyboard", "scenes", "Expected three to five independent scenes")
-    styles = validate_style_guide(value.get("entity_style_guide"))
+        report_board("scenes", _count(scenes), "three to five independent scenes")
+    styles = value.get("entity_style_guide")
+    _check_style_guide(styles, report_board)
+    if not isinstance(scenes, list):
+        raise PlanStructureError(errors)
     known = {claim["id"] for claim in facts["claims"]}
+    backfilled = {item["scene_id"] for item in normalizations if item["field"] == "states[0].visual_state"}
     covered, routes, timeline = set(), set(), []
+    durations = []
     start = 0
     for index, scene in enumerate(scenes, 1):
         sid = f"scene_{index:02}"
+        report = _reporter(errors, sid)
+        previous_errors = len(errors)
         if not isinstance(scene, dict):
-            raise PlanStructureError(sid, "scene", "Expected an object")
+            report("scene", scene, "an object")
+            continue
         route = scene.get("modality_route")
+        valid_route = isinstance(route, str) and route in ROUTES
+        if not valid_route:
+            report("modality_route", route, f"one of {sorted(ROUTES)}")
+        else:
+            routes.add(route)
+            if backend == "manim" and route != DIAGRAM:
+                report("modality_route", route, f"{DIAGRAM} for the Manim backend")
         duration = scene.get("duration")
-        if not isinstance(route, str) or route not in ROUTES:
-            raise PlanStructureError(sid, "modality_route", "Invalid scene modality")
-        if type(duration) is not int or not MIN_SCENE_DURATION <= duration <= scene_max_duration:
-            raise PlanStructureError(sid, "duration", "Invalid scene duration")
-        if backend == "manim" and route != DIAGRAM:
-            raise PlanStructureError(sid, "modality_route", "The Manim backend requires programmatic diagrams")
+        floor = MIN_SCENE_DURATION[route] if valid_route else min(MIN_SCENE_DURATION.values())
+        if type(duration) is not int or not floor <= duration <= ceiling:
+            report("duration", duration, f"integer in [{floor}, {ceiling}] for {route!r} (exact total {total_duration} seconds)")
+        if type(duration) is int:
+            durations.append(duration)
+
         contract = scene.get("observable_contract")
         if not isinstance(contract, dict):
-            raise PlanStructureError(sid, "observable_contract", "Expected an object")
-        ids = contract.get("claim_ids")
-        if (not isinstance(ids, list) or not ids or any(not isinstance(i, str) for i in ids)
-            or len(set(ids)) != len(ids) or set(ids) - known):
-            raise PlanStructureError(sid, "observable_contract.claim_ids", "Missing, duplicate or unknown claims")
-        covered.update(ids)
-        routes.add(route)
-        for field in ("visible_action", "end_state"):
-            if not isinstance(contract.get(field), str) or not contract[field].strip():
-                raise PlanStructureError(sid, f"observable_contract.{field}", "Expected nonempty text")
-        forbidden = contract.get("forbidden_errors")
-        if not isinstance(forbidden, list) or not forbidden or any(
-            not isinstance(error, str) or not error.strip() for error in forbidden
-        ):
-            raise PlanStructureError(sid, "observable_contract.forbidden_errors", "Expected specific forbidden visual errors")
+            report("observable_contract", contract, "an object")
+        else:
+            ids = contract.get("claim_ids")
+            string_ids = [item for item in ids if isinstance(item, str)] if isinstance(ids, list) else []
+            covered.update(set(string_ids) & known)
+            if not isinstance(ids, list) or not ids or len(ids) != len(set(string_ids)) or set(string_ids) - known:
+                report("observable_contract.claim_ids", ids, f"nonempty distinct IDs from {sorted(known)} (no unknown claims)")
+            for field in ("visible_action", "end_state"):
+                if not _text(contract.get(field)):
+                    report(f"observable_contract.{field}", contract.get(field), "nonempty text")
+            forbidden = contract.get("forbidden_errors")
+            if not isinstance(forbidden, list) or not forbidden or any(not _text(item) for item in forbidden):
+                report("observable_contract.forbidden_errors", forbidden, "a nonempty list of specific visual errors")
         for field in ("title", "design"):
-            if not isinstance(scene.get(field), str) or not scene[field].strip():
-                raise PlanStructureError(sid, field, "Expected nonempty text")
-        cues = scene.get("captions")
-        if not isinstance(cues, list) or not 1 <= len(cues) <= 3:
-            raise PlanStructureError(sid, "captions", "Expected one to three timed captions")
-        states = validate_states(scene, duration, sid)
-        ranges = {state["state_id"]: state for state in states}
-        timed_cues = []
-        for cue_index, cue in enumerate(cues):
-            path = f"captions[{cue_index}]"
-            if not isinstance(cue, dict) or not isinstance(cue.get("text"), str) or not cue["text"].strip():
-                raise PlanStructureError(sid, f"{path}.text", "Invalid caption text")
-            state_id = cue.get("state_id")
-            if state_id is not None and (not isinstance(state_id, str) or state_id not in ranges):
-                raise PlanStructureError(sid, f"{path}.state_id", f"Caption references unknown state {state_id!r}")
-            state = ranges.get(state_id)
-            lo, hi = (state["start"], state["end"]) if state is not None else (0, duration)
-            if "start" not in cue and "end" not in cue:
-                cue = cue | {"start": lo, "end": hi}
-            left, right = cue.get("start"), cue.get("end")
-            if type(left) not in (int, float) or not lo <= left < hi:
-                raise PlanStructureError(sid, f"{path}.start", f"Caption extends beyond its declared state; use [{lo}, {hi})")
-            if type(right) not in (int, float) or not left < right <= hi:
-                raise PlanStructureError(sid, f"{path}.end", f"Caption extends beyond its declared state; use ({left}, {hi}]")
-            timed_cues.append(cue)
-        _split_shared_caption_windows(timed_cues, ranges, duration)
+            if not _text(scene.get(field)):
+                report(field, scene.get(field), "nonempty text")
+
+        span = duration if _number(duration) and duration > 0 else None
+        ranges = _check_states(scene, span, report, opening_backfilled=sid in backfilled)
+        timed = _check_captions(scene.get("captions"), ranges, scene.get("states"), span, report)
         labels = scene.get("diagram_labels", [])
-        if (not isinstance(labels, list) or len(labels) > 5 or any(
-            not isinstance(label, str) or not 1 <= len(label.strip()) <= 35 for label in labels
-        )):
-            raise PlanStructureError(sid, "diagram_labels", "Invalid diagram labels")
-        if labels and route != DIAGRAM:
-            raise PlanStructureError(sid, "diagram_labels", "Generated visuals cannot contain diagram labels")
+        if not isinstance(labels, list) or len(labels) > 5:
+            report("diagram_labels", _count(labels), "a list of at most five labels")
+        if isinstance(labels, list):
+            for label_index, label in enumerate(labels):
+                if not _text(label) or len(label.strip()) > 35:
+                    report(f"diagram_labels[{label_index}]", _length(label), "1–35 characters")
+        if len(errors) != previous_errors:
+            continue
         timeline.append({
-            **{k: scene[k] for k in ("title", "design", "modality_route",
-                                    "duration", "observable_contract")},
+            **{key: scene[key] for key in ("title", "design", "modality_route", "duration", "observable_contract")},
             **({"diagram_labels": labels} if "diagram_labels" in scene else {}),
-            "states": states, "captions": timed_cues, "route_reason": scene.get("route_reason", ""),
-            "entity_style_guide": styles,
-            "scene_id": sid, "start": start, "end": start + duration,
+            "states": scene["states"], "captions": timed, "route_reason": scene.get("route_reason", ""),
+            "entity_style_guide": styles, "scene_id": sid, "start": start, "end": start + duration,
         })
         start += duration
     if covered != known:
-        raise PlanStructureError("storyboard", "scenes[*].observable_contract.claim_ids",
-                                 "Uncovered frozen claim IDs: " + ", ".join(sorted(known - covered)))
-    if start != total_duration:
-        raise PlanStructureError("storyboard", "scenes[*].duration", f"Expected total duration {total_duration}")
+        report_board("scenes[*].observable_contract.claim_ids", sorted(covered), f"coverage of all frozen IDs {sorted(known)}")
+    if len(durations) == len(scenes) and sum(durations) != total_duration:
+        report_board("scenes[*].duration", sum(durations), f"exactly {total_duration} seconds")
     if DIAGRAM not in routes:
-        raise PlanStructureError("storyboard", "scenes[*].modality_route", "Include a programmatic diagram")
-    return {"fact_sheet_sha256": digest(facts), "entity_style_guide": styles, "scenes": timeline}
+        report_board("scenes[*].modality_route", sorted(routes), f"at least one {DIAGRAM}")
+    if require_mixed and GENERATIVE not in routes:
+        report_board("scenes[*].modality_route", sorted(routes), f"at least one {GENERATIVE} for mixed evaluation")
+    if errors:
+        raise PlanStructureError(errors)
+    return {"fact_sheet_sha256": digest(facts), "entity_style_guide": styles, "scenes": timeline,
+            "normalizations": normalizations}
 
 
 def _grade_plan_audit(response):
@@ -294,8 +470,11 @@ def plan(task, facts, ask, event=None):
 title, design, duration, modality_route, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
-Choose any allowed_scene_counts value from timing. Use integer durations between
-min_scene_duration and max_scene_duration, summing exactly to total_duration.
+Choose any allowed_scene_counts value from timing. Use integer durations within
+min_scene_duration_by_modality and max_scene_duration. A diagram can use 3 seconds
+and a generated scene needs at least 4 seconds. Sum durations exactly to
+total_duration. If a duration is invalid, redistribute seconds among adjacent
+scenes and update affected state endpoints while preserving their intended order.
 On revision, make the smallest local edits required by the latest feedback.
 For semantic revision, act only on the supplied blocker issues. Preserve valid,
 unflagged scenes and their cause-to-effect order. Change the count,
@@ -338,13 +517,16 @@ change of conditions within the scene, declare non-overlapping states and bind a
 state-specific captions to their state_id (omit it for all-scene captions).
 """ + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION
     ceiling = task.get("scene_max_duration", 10)
+    require_mixed = task.get("require_mixed", False)
+    diagram_min = MIN_SCENE_DURATION[DIAGRAM]
+    extra = MIN_SCENE_DURATION[GENERATIVE] - diagram_min if require_mixed else 0
     allowed_counts = [count for count in SCENE_COUNTS
-                      if MIN_SCENE_DURATION * count <= task["duration"] <= ceiling * count]
+                      if diagram_min * count + extra <= task["duration"] <= ceiling * count]
     if not allowed_counts:
         raise ValueError("Duration cannot be split into three to five eligible scenes")
-    timing = {"allowed_scene_counts": allowed_counts, "min_scene_duration": MIN_SCENE_DURATION,
+    timing = {"allowed_scene_counts": allowed_counts, "min_scene_duration_by_modality": MIN_SCENE_DURATION,
               "max_scene_duration": ceiling, "total_duration": task["duration"]}
-    feedback, previous_proposal = None, None
+    feedback, previous_proposal, previous_hash = None, None, None
     structure_retries = semantic_revisions = attempt = 0
     while True:
         attempt += 1
@@ -352,19 +534,29 @@ state-specific captions to their state_id (omit it for all-scene captions).
         if previous_proposal is not None:
             context["previous_proposal"] = previous_proposal
         proposal = ask("scene_plan", prompt, context)
+        normalized, normalizations = _normalize_plan(proposal)
+        proposal_hash = digest(normalized)
+        if normalizations and event:
+            event("scene_plan", "NORMALIZED", {"attempt": attempt, "normalizations": normalizations})
         try:
-            storyboard = validate_plan(proposal, facts, task["duration"], task["backend"], ceiling)
-            if task.get("require_mixed") and not any(s["modality_route"] == GENERATIVE for s in storyboard["scenes"]):
-                raise PlanStructureError("storyboard", "scenes[*].modality_route", "This evaluation requires a mixed storyboard")
+            storyboard = _validate_normalized_plan(normalized, normalizations, facts, task["duration"],
+                                                  task["backend"], ceiling, require_mixed=require_mixed)
         except PlanStructureError as error:
-            feedback = {"kind": "structure", "scene_id": error.scene_id,
-                        "field": error.field, "message": error.message}
+            feedback = {"kind": "structure", "scene_id": error.scene_id, "field": error.field,
+                        "message": str(error), "errors": error.errors}
+            if proposal_hash == previous_hash:
+                feedback["instruction"] = (
+                    "Previous retry produced an identical proposal without changing the invalid fields; "
+                    "you MUST directly modify each listed field to satisfy the exact expected range."
+                )
+                if event:
+                    event("scene_plan", "DUPLICATE_PROPOSAL", {"attempt": attempt, "sha256": proposal_hash})
             if event:
                 event("scene_plan", "REJECTED", {"attempt": attempt, **feedback})
             if structure_retries >= 3:
                 raise
             structure_retries += 1
-            previous_proposal = proposal
+            previous_proposal, previous_hash = proposal, proposal_hash
             continue
 
         audit_task = {key: task[key] for key in ("request", "duration", "audience", "language",
@@ -384,4 +576,4 @@ state-specific captions to their state_id (omit it for all-scene captions).
         if semantic_revisions >= 2:
             raise ValueError("Independent storyboard audit: " + str(issues))
         semantic_revisions += 1
-        previous_proposal = proposal
+        previous_proposal, previous_hash = proposal, proposal_hash

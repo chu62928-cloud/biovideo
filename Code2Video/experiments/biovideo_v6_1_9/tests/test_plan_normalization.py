@@ -1,0 +1,91 @@
+from copy import deepcopy
+
+import pytest
+
+from biology_expert.scene_plan import DIAGRAM, GENERATIVE, PlanStructureError, plan, validate_plan
+
+FACTS = {"claims": [{"id": "c"}]}
+TASK = {"request": "Show a change in orientation.", "duration": 18, "scene_max_duration": 6, "backend": "auto"}
+
+
+def proposal(durations=(3, 5, 5, 5)):
+    return {
+        "entity_style_guide": [{"entity": "Structure", "geometry": "Oval", "color": "#FFFFFF"}],
+        "scenes": [{
+            "title": "Turning", "design": "The visible structure rotates in place.",
+            "modality_route": GENERATIVE if index == 1 else DIAGRAM, "duration": seconds,
+            "observable_contract": {"claim_ids": ["c"], "initial_state": "The structure faces left",
+                                    "visible_action": "The structure turns right", "end_state": "Faces right",
+                                    "forbidden_errors": ["Motion in the wrong direction"]},
+            "states": [{"state_id": "a", "start": 0, "end": seconds, "condition_label": "Turning"}],
+            "captions": [{"text": "The structure turns", "state_id": "a"}],
+        } for index, seconds in enumerate(durations)],
+    }
+
+
+def test_normalize_plan_backfills_opening_state_clears_gen_labels_and_design():
+    draft = proposal()
+    opening = "An elongated structure " + "with a distinct outline " * 12
+    draft["scenes"][0]["observable_contract"]["initial_state"] = opening
+    draft["scenes"][0]["states"][0]["visual_state"] = "  "
+    draft["scenes"][1].update(diagram_labels=["Structure"], design=GENERATIVE)
+    original = deepcopy(draft)
+    checked = validate_plan(draft, FACTS, 18, scene_max_duration=6)
+    assert draft == original
+    pose = checked["scenes"][0]["states"][0]["visual_state"]
+    assert len(pose) <= 220 and opening.startswith(pose) and opening[len(pose)] == " "
+    assert checked["scenes"][0]["observable_contract"]["initial_state"] == opening
+    assert checked["scenes"][1]["diagram_labels"] == []
+    assert "turns right" in checked["scenes"][1]["design"]
+    assert {"states[0].visual_state", "diagram_labels", "design"} <= {
+        row["field"] for row in checked["normalizations"]}
+    calls, events = [], []
+    def ask(purpose, prompt, context):
+        calls.append(purpose)
+        return draft if purpose == "scene_plan" else {"blocker_issues": [], "minor_notes": []}
+    assert plan(TASK, FACTS, ask, lambda *row: events.append(row))["normalizations"] == checked["normalizations"]
+    assert calls == ["scene_plan", "scene_plan_review"]
+    assert any(row[1] == "NORMALIZED" for row in events)
+
+
+def test_validate_plan_collects_all_structural_errors_with_bounds():
+    draft = proposal((6, 2, 5, 5))
+    draft["scenes"][0]["states"][0]["start"] = 1
+    draft["scenes"][2]["states"][0]["visual_state"] = "x" * 221
+    with pytest.raises(PlanStructureError) as caught:
+        validate_plan(draft, FACTS, 18, scene_max_duration=6)
+    errors = caught.value.errors
+    assert [(row["scene_id"], row["field"], row["got"]) for row in errors] == [
+        ("scene_01", "states[0].start", 1), ("scene_02", "duration", 2),
+        ("scene_03", "states[0].visual_state", "221 chars"),
+    ]
+    assert "start=0" in errors[0]["expected"]
+    assert "[4, 6]" in errors[1]["expected"] and "GENERATIVE_VISUAL" in errors[1]["expected"]
+    assert "1–220 characters" in errors[2]["expected"]
+
+
+def test_validate_plan_duration_floor_by_modality():
+    assert validate_plan(proposal(), FACTS, 18, scene_max_duration=6)["scenes"][0]["duration"] == 3
+    for durations, scene_id, bounds in [((2, 6, 5, 5), "scene_01", "[3, 6]"),
+                                        ((6, 3, 4, 5), "scene_02", "[4, 6]")]:
+        with pytest.raises(PlanStructureError) as caught:
+            validate_plan(proposal(durations), FACTS, 18, scene_max_duration=6)
+        assert caught.value.scene_id == scene_id and bounds in caught.value.errors[0]["expected"]
+
+
+def test_plan_structural_retry_flags_duplicate_proposal():
+    bad = proposal((6, 3, 4, 5))
+    repeated = dict(reversed(list(deepcopy(bad).items())))
+    repeated["scenes"][1].update(design=GENERATIVE, diagram_labels=["Unneeded"])
+    bad["scenes"][1].update(design="", diagram_labels=[])
+    drafts = iter([bad, repeated, proposal()])
+    calls, events = [], []
+    def ask(purpose, prompt, context):
+        if purpose == "scene_plan_review":
+            return {"blocker_issues": [], "minor_notes": []}
+        calls.append(context)
+        return next(drafts)
+    assert plan(TASK, FACTS, ask, lambda *row: events.append(row))["review"]["decision"] == "PASS"
+    assert "identical proposal" in calls[2]["feedback"]["instruction"]
+    assert calls[2]["feedback"]["errors"][0]["got"] == 3
+    assert any(row[1] == "DUPLICATE_PROPOSAL" for row in events)

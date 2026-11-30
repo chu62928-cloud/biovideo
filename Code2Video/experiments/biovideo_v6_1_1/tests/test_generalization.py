@@ -68,8 +68,13 @@ def test_validate_plan_state_consistency():
         validate_plan(payload, FACTS, 18)
     first["states"][1]["start"] = 3
     first["states"][0]["visual_state"] = ""
-    with pytest.raises(ValueError, match=r"scene_01\.states\[0\]\.visual_state"):
+    normalized = validate_plan(payload, FACTS, 18)["scenes"][0]
+    assert normalized["states"][0]["visual_state"] == first["observable_contract"]["initial_state"]
+    later_pose = first["states"][1]["visual_state"]
+    first["states"][1]["visual_state"] = ""
+    with pytest.raises(ValueError, match=r"scene_01\.states\[1\]\.visual_state"):
         validate_plan(payload, FACTS, 18)
+    first["states"][1]["visual_state"] = later_pose
     del first["states"][0]["visual_state"]
     first["captions"] = [{"text": "Opening caption", "state_id": first["states"][0]["state_id"]}]
     corrected = validate_plan(payload, FACTS, 18)["scenes"][0]
