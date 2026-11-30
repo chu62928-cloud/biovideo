@@ -98,6 +98,7 @@ def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=N
         "mechanism_pass. Name the timestamp and exact timeline correction. Return visual_clarity_pass (bool)."
         if diagram else "The central Wan visual must have no embedded text. Return no_embedded_text_pass (bool)."
     )
+    final_visual_flag = "visual_clarity_pass" if diagram else "no_embedded_text_pass"
     prompt = """Inspect four chronological timestamps from this actual composed scene.
 The controlled title and bottom subtitle tracks and the grid timestamp strips are
 allowed. Require the observable
@@ -107,18 +108,19 @@ When the contract specifies translocation, verify that the visible subject or
 particles actually cross the declared boundary or traverse the declared route.
 Keep the ongoing containment or attachment relationship and terminal shape accountable
 at the measured time points. Use the style guide to check persistent entity identity.
-Return JSON {morphology_pass:bool,mechanism_pass:bool,
+Return one JSON object with these exact keys and no renamed or prefixed keys:
+{morphology_pass:bool,mechanism_pass:bool,VISUAL_FLAG:bool,
 verdict:PASS|REVISE|UNCERTAIN,defect_category:LAYOUT|CODE|MORPHOLOGY|MOTION|EVIDENCE|null,
 actionable_fix:string,time_range:[relative start,relative end]}.
 Assess only the scene's frozen claims. Require causal conditions to be visible before function where declared.
 A caption or condition label must match the current biological state, and stale state labels fail.
 For a quantitative diagram, also check that
 visual encodings do not imply invented measurements. For uncertainty use a local time range.
-""" + clarity_rules + "\nContext: " + json.dumps(scene_context(scene, facts) | {"supplemental_evidence": supplement},
+""".replace("VISUAL_FLAG", final_visual_flag) + clarity_rules + "\nContext: " + json.dumps(scene_context(scene, facts) | {"supplemental_evidence": supplement},
                            ensure_ascii=False)
     result = models.vision(purpose, prompt, sheet, scene["scene_id"])
     flags = {key: result.get(key) for key in ("morphology_pass", "mechanism_pass",
-                                            "visual_clarity_pass" if diagram else "no_embedded_text_pass")}
+                                            final_visual_flag)}
     verdict = result.get("verdict")
     if verdict not in {"PASS", "REVISE", "UNCERTAIN"} or any(type(v) is not bool for v in flags.values()):
         verdict = "UNCERTAIN"

@@ -39,6 +39,15 @@ def _repaired_check(category, before):
             "EVIDENCE": "evidence"}.get(category)
 
 
+def l1_schema_needs_recheck(candidate, scene):
+    review = candidate.get("l1", {})
+    checks = review.get("checks", {})
+    visual_flag = "no_embedded_text_pass" if scene["modality_route"] == GENERATIVE else "visual_clarity_pass"
+    return (candidate.get("l0", {}).get("passed") is True and review.get("verdict") == "UNCERTAIN"
+            and any(type(checks.get(field)) is not bool
+                    for field in ("morphology_pass", "mechanism_pass", visual_flag)))
+
+
 class LessonRun:
     def __init__(self, root, task, models=None):
         self.root, self.task = Path(root), task
@@ -121,6 +130,19 @@ class LessonRun:
         if working and working["passed"]:
             return working
         scene_dir = self.root / "scenes" / sid
+        if working and l1_schema_needs_recheck(working, scene) and (
+            self.models.ledger.remaining("qwen", sid, "l1_review")
+        ):
+            recheck = scene_dir / "l1_schema_recheck"
+            prior = recheck / "prior_evaluation.json"
+            if not prior.exists():
+                save(prior, working)
+                self.state.event("l1_schema_recheck", "SELECTED",
+                                 {"video_sha256": working["video_sha256"]}, sid)
+            reviewed = self.evaluate(scene, facts, recheck, working, "l1_schema_recheck")
+            if reviewed["passed"] and reviewed["video_sha256"] == working["video_sha256"]:
+                self.state.commit(sid, reviewed)
+                return reviewed
         base_folder = scene_dir / "initial"
         seed = load(scene_dir / "prior_feedback.json")
         initial = self.evaluate(scene, facts, base_folder, seed)
@@ -163,9 +185,23 @@ class LessonRun:
         failure_feedback = None
         if (folder / "decision.json").exists():
             rejected = load(folder / "evaluation.json", {})
-            if route != "manim" or rejected.get("video"):
+            geometry_only = (
+                category == "LAYOUT" and working["checks"].get("in_canvas_layout") is False
+                and all(value is True for key, value in working["l0"]["checks"].items()
+                        if key != "in_canvas_layout")
+                and self.models.ledger.remaining("deepseek")
+            )
+            if route == "manim" and rejected.get("video") and geometry_only:
+                folder = scene_dir / "canvas_repair"
+                if rejected["attempt"] != working["attempt"]:
+                    failure_feedback = {
+                        "actionable_fix": f"{working['actionable_fix']}\n"
+                                          f"Prior repair failed with: {rejected.get('actionable_fix', '')}",
+                        "attempt": rejected["attempt"],
+                    }
+            elif route != "manim" or rejected.get("video"):
                 return working
-            if folder.name == "repair_2" and (rejected.get("actionable_fix") or "").startswith("Unsupported Manim"):
+            elif folder.name == "repair_2" and (rejected.get("actionable_fix") or "").startswith("Unsupported Manim"):
                 folder = scene_dir / "repair_3"
                 feedback = rejected.get("actionable_fix")
                 failure_feedback = {"actionable_fix": f"{working['actionable_fix']}\nLatest rejection: {feedback}",
@@ -293,7 +329,7 @@ class LessonRun:
             mode, raw = artifact["render_mode"], self.root / artifact["raw"]
         else:
             try:
-                if route in {"overlay", "research"} and before.get("raw"):
+                if route in {"overlay", "research", "l1_schema_recheck"} and before.get("raw"):
                     mode, raw = before["render_mode"], self.root / before["raw"]
                 elif route == "degraded_static":
                     choices = [self.approved_keyframe(path) for path in (folder.parent / "repair_1",
@@ -308,7 +344,9 @@ class LessonRun:
                     inputs = scene_context(scene, facts)
                     if before:
                         source_folder = self.root / before["attempt"]
-                        source_path = source_folder / "lesson.py"
+                        source_path = source_folder / "model_lesson.py"
+                        if not source_path.is_file():
+                            source_path = source_folder / "lesson.py"
                         inputs.update(repair_feedback=before.get("actionable_fix"),
                                       previous_code=source_path.read_text(encoding="utf-8")
                                       if source_path.exists() and not before.get("fresh_generation") else None)
@@ -351,7 +389,11 @@ class LessonRun:
             duration = scene["duration"]
             current = scene | {"captions": [cue | {"start": index*duration/len(cues),
                        "end": (index+1)*duration/len(cues)} for index, cue in enumerate(cues)]}
-        movie, geometry = self.overlay.compose(current, raw, probe(raw)["duration"], folder)
+        if route == "l1_schema_recheck":
+            movie = self.root / before["video"]
+            geometry = load(self.root / before["attempt"] / "layout.json")
+        else:
+            movie, geometry = self.overlay.compose(current, raw, probe(raw)["duration"], folder)
         save(folder / "layout.json", geometry)
         if movie is None:
             return self.save_candidate(scene, folder, {"passed": False, "checks": {"layout": False},

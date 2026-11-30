@@ -285,7 +285,9 @@ and mechanism visible. Do not re-submit the same rejected syntax or disallowed l
 Use one Scene class with construct(self), beginning with from manim import *.
 Start from the standard imports from manim import *, import math, and import numpy as np.
 Top-level short pure numeric helpers have plain parameters, no closure or outside state.
-No nested functions, lambdas, helper classes, file or system operations. Use bounded loops. Every point/vector has three numeric coordinates
+No nested functions, lambdas, helper classes, file or system operations. Use bounded loops.
+Use PI, math.pi or np.pi. Bare pi requires an explicit from math import pi.
+Every point/vector has three numeric coordinates
 [x, y, 0], even in a flat 2D scene. If using an array constructor use np.array only
 after import numpy as np, or explicitly import the allowed function. Do not include
 a trailing token or extra brace.

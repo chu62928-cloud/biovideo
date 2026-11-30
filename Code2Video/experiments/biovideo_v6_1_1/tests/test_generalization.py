@@ -142,3 +142,17 @@ def test_source_relevance_matches_original_evidence_id():
     accepted, skipped = _source_index([source], "membrane", None,
         lambda *_: {"sources": [positive, {"id": "1", "accepted": False}]})
     assert not accepted and skipped[0]["reason"] == "Ambiguous independent relevance verdict"
+
+
+def test_l1_schema_recheck_does_not_override_visual_failure():
+    from biology_expert.product_v6 import l1_schema_needs_recheck
+
+    generated = {"modality_route": "GENERATIVE_VISUAL"}
+    review = {"verdict": "UNCERTAIN", "checks": {"morphology_pass": True, "mechanism_pass": True}}
+    candidate = {"l0": {"passed": True}, "l1": review}
+    assert l1_schema_needs_recheck(candidate, generated)
+    review["checks"]["no_embedded_text_pass"] = False
+    assert not l1_schema_needs_recheck(candidate, generated)
+    candidate["l0"]["passed"] = False
+    del review["checks"]["no_embedded_text_pass"]
+    assert not l1_schema_needs_recheck(candidate, generated)
