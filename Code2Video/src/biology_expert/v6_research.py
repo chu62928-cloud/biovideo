@@ -13,12 +13,18 @@ ENCYCLOPEDIA = "WIKIPEDIA"
 TIER_ORDER = (TEXTBOOK, ENCYCLOPEDIA, LITERATURE)
 TIERS = set(TIER_ORDER)
 ACTIONS = {"switch_source_tier", "rewrite_query", "partial_fact_repair", "escalate_human"}
+REQUEST_SCOPE = """Use task.request as the scope boundary for claims and learning_objectives.
+Cover the explicit mechanisms and prerequisites necessary to explain them. An incidental
+reverse process, downstream extension or supplementary phenomenon in a source passage
+or figure caption is optional unless requested. Omit it from claims and learning_objectives
+and never make it a required shot. If indispensable as context, label it as optional
+background under allowed_simplifications without requiring its depiction."""
 FACT_DRAFT = """Return JSON {claims:[{id,statement,passage_id}],learning_objectives:[],
 forbidden_outcomes:[],allowed_simplifications:[]}. Draft 3–5 compact claims from
 the supplied passages, covering the requested mechanism and relevant conditions.
 Use exact passage IDs and distinct claim IDs; exclude unsupported measurements.
 For partial repair change only statements or bindings that independently failed;
-preserve supported statements and IDs. Group related steps if supported."""
+preserve supported statements and IDs. Group related steps if supported.""" + "\n" + REQUEST_SCOPE
 FACT_REVIEW = """Independently verify the actual evidence and the requested high-school coverage.
 Return JSON {decision:PASS|REVISE|BLOCKED,passed_ids:[string],blocking_reason:string,
 research_gap:{missing_mechanisms:[string],source_mismatch_reason:string,
@@ -28,7 +34,9 @@ Reject unsupported claims and empty evidence, including specialized studies that
 do not document the requested general principle. Only state evidence is sufficient
 for partial repair when all mechanisms are supported but wording or binding is wrong.
 If there is no draft, independently identify what the rejected sources fail to establish.
-General qualifications can be added without introducing unsupported numbers."""
+General qualifications can be added without introducing unsupported numbers.
+Return REVISE if the draft elevates optional content to a required claim or objective.
+Request removal of that requirement, without treating it as missing evidence.""" + "\n" + REQUEST_SCOPE
 DISCOVERY = """Return JSON {search_queries:[string]}. Write up to four short English search
 queries for distinct required mechanisms. Include the broader mechanism names and
 standard textbook section names as search terms. Pair each specific mechanism with

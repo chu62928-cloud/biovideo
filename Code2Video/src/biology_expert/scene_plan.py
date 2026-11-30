@@ -57,7 +57,17 @@ caption, or use distinct shots. Preserve all required teaching goals."""
 
 PLAN_AUDIT = """Review only the current_proposal. Give concrete issues keyed to a
 current scene ID or a missing required shot, grounded in the supplied current text.
-Return JSON {decision:PASS|REVISE, issues:[string]}. Independently
+Return JSON {decision:PASS|REVISE, blocker_issues:[string], minor_notes:[string]}.
+Use task.request as the sole authority for whether a core teaching mechanism is
+missing. Frozen evidence verifies accuracy and does not add required objectives.
+Do not request an unasked reverse process, extension or enhancement.
+Use blocker_issues for material defects: missing requested mechanisms, modality
+violations, opposite macro actions in one short generated shot, clear scientific
+errors, serious causal inversions, or captions that conflict with what is shown.
+Put wording tweaks, optional transitions, and acceptable simplifications in
+minor_notes. Never list an observation that requires no change as a blocker.
+Return PASS when blocker_issues is empty, including when minor_notes is nonempty.
+Independently
 verify the scene contracts before generation. Check that each opening state contains
 only features already present before the described action. If both opening fields
 are provided, compare their biology and visible pose, accepting paraphrases but
@@ -65,7 +75,7 @@ rejecting conflicting states or premature action. Check that transitions end
 in the right visual state, with no premature result or contradictory condition text.
 Review route choices using the provided taxonomy and shared entity style. Catch
 mistimed captions and opposed physical actions in one short generated scene. Do not
-demand new mechanisms beyond the requested task and frozen statements."""
+demand optional material mentioned in the frozen evidence."""
 PLAN_AUDIT += "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
 This is a mandatory rejection criterion. If any PROGRAMMATIC_DIAGRAM depicts
 natural macro posture change or mixes it with a microscopic mechanism, return
@@ -155,6 +165,22 @@ def validate_states(scene, duration, scene_id=None):
     return normalized
 
 
+def _split_shared_caption_windows(cues, states, duration):
+    groups = {}
+    for index, cue in enumerate(cues):
+        groups.setdefault(cue.get("state_id"), []).append(index)
+    for state_id, indices in groups.items():
+        windows = {(cues[index]["start"], cues[index]["end"]) for index in indices}
+        if len(indices) < 2 or len(windows) != 1:
+            continue
+        state = states.get(state_id)
+        start, end = (state["start"], state["end"]) if state else (0, duration)
+        boundaries = [start + (end - start) * step / len(indices) for step in range(len(indices))]
+        boundaries.append(end)
+        for step, index in enumerate(indices):
+            cues[index] = cues[index] | {"start": boundaries[step], "end": boundaries[step + 1]}
+
+
 def validate_plan(value, facts, total_duration, backend="auto", scene_max_duration=10):
     scenes = value.get("scenes") if isinstance(value, dict) else None
     if not isinstance(scenes, list) or len(scenes) not in SCENE_COUNTS:
@@ -218,6 +244,7 @@ def validate_plan(value, facts, total_duration, backend="auto", scene_max_durati
             if type(right) not in (int, float) or not left < right <= hi:
                 raise PlanStructureError(sid, f"{path}.end", f"Caption extends beyond its declared state; use ({left}, {hi}]")
             timed_cues.append(cue)
+        _split_shared_caption_windows(timed_cues, ranges, duration)
         labels = scene.get("diagram_labels", [])
         if (not isinstance(labels, list) or len(labels) > 5 or any(
             not isinstance(label, str) or not 1 <= len(label.strip()) <= 35 for label in labels
@@ -244,6 +271,24 @@ def validate_plan(value, facts, total_duration, backend="auto", scene_max_durati
     return {"fact_sheet_sha256": digest(facts), "entity_style_guide": styles, "scenes": timeline}
 
 
+def _grade_plan_audit(response):
+    blocker_field = "blocker_issues" if "blocker_issues" in response else "issues"
+    blockers = response.get(blocker_field, [])
+    if not isinstance(blockers, list) or any(
+        not isinstance(issue, str) or not issue.strip() for issue in blockers
+    ):
+        blockers = ["Independent reviewer returned invalid blocker issues. Review the current plan again."]
+    elif blocker_field == "issues":
+        if response.get("decision") == "PASS":
+            blockers = []
+        elif not blockers:
+            blockers = ["Independent review did not approve; address the opening pose, causal timing and modality rules."]
+    notes = response.get("minor_notes", [])
+    notes = [note for note in notes if isinstance(note, str) and note.strip()] if isinstance(notes, list) else []
+    return {"decision": "REVISE" if blockers else "PASS", "blocker_issues": blockers,
+            "minor_notes": notes}
+
+
 def plan(task, facts, ask, event=None):
     prompt = """Build a storyboard using only frozen claims. Return JSON {entity_style_guide:[{entity,geometry,color}],scenes:[{
 title, design, duration, modality_route, route_reason, diagram_labels:[string],
@@ -251,8 +296,11 @@ states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,stat
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
 Choose any allowed_scene_counts value from timing. Use integer durations between
 min_scene_duration and max_scene_duration, summing exactly to total_duration.
-The count, durations and scene order may change on revision. Address the latest
-feedback and recheck the whole storyboard after reallocating time.
+On revision, make the smallest local edits required by the latest feedback.
+For semantic revision, act only on the supplied blocker issues. Preserve valid,
+unflagged scenes and their cause-to-effect order. Change the count,
+duration or position of a scene only when necessary to resolve a blocker, and
+retain the causal sequence when reallocating time.
 The validator permits one to three timed caption cues per scene. Prefer two concise
 captions, and never produce more than three. Merge closely related explanations
 rather than adding cues. Use at most five plain diagram_labels, 1–35 characters
@@ -265,7 +313,10 @@ system copies it to that state. If supplied, both fields must describe the same
 static opening pose in meaning. Limit every pose description to 220 characters.
 Describe only what is already visible at the start of each state. Write captions
 with text and state_id only, omitting start and end. The system uses the referenced
-state interval exactly. For a caption that is true throughout the shot, omit state_id.
+state interval, splitting shared windows sequentially. Omit state_id only for a
+caption valid throughout the shot. Every caption must describe the visible state
+or dominant action in that shot. Reserve captions about other actions for the
+shots that depict those actions.
 When a shot should show a natural macro action, put its microscopic causal mechanism
 in another diagram and allocate a continuous shot to the macro action.
 Define one shared palette with 1–12 unique task entities, shape/geometry descriptions
@@ -320,13 +371,14 @@ state-specific captions to their state_id (omit it for all-scene captions).
                                                 "backend", "require_mixed") if key in task}
         audit_task["scene_max_duration"] = ceiling
         audit_context = {"task": audit_task, "fact_sheet": facts, "current_proposal": storyboard}
-        audit = ask("scene_plan_review", PLAN_AUDIT, audit_context)
-        if audit.get("decision") == "PASS":
+        raw_audit = ask("scene_plan_review", PLAN_AUDIT, audit_context)
+        audit = _grade_plan_audit(raw_audit)
+        if event:
+            event("scene_plan_review", audit["decision"], {"attempt": attempt, **audit})
+        if audit["decision"] == "PASS":
             return storyboard | {"review": audit}
-        issues = audit.get("issues")
-        if not isinstance(issues, list) or not issues:
-            issues = ["Independent review did not approve; address the opening pose, causal timing and modality rules."]
-        feedback = {"kind": "semantic", "issues": issues, "decision": audit.get("decision")}
+        issues = audit["blocker_issues"]
+        feedback = {"kind": "semantic", "issues": issues, "decision": audit["decision"]}
         if event:
             event("scene_plan", "REJECTED", {"attempt": attempt, **feedback})
         if semantic_revisions >= 2:

@@ -108,18 +108,22 @@ STOP_WORDS = frozenset("""
 
 def rank_chapters(rows, queries, *, excluded=(), limit=12):
     def tokens(text):
-        return {word.rstrip("s") for word in re.findall(r"[a-z]{3,}", text.casefold())
-                if word not in STOP_WORDS and word.rstrip("s") not in STOP_WORDS}
+        words = [word.rstrip("s") for word in re.findall(r"[a-z]{3,}", text.casefold())
+                 if word not in STOP_WORDS and word.rstrip("s") not in STOP_WORDS]
+        return set(words) | {f"{first}_{second}" for first, second in zip(words, words[1:])}
 
     documents = []
     for row in rows:
-        title = tokens(row["chapter_title"] + " " + row["canonical_url"].rsplit("/", 1)[-1])
+        title = tokens(row["chapter_title"]) | tokens(row["canonical_url"].rsplit("/", 1)[-1])
         parent = tokens(row.get("parent_chapter_title", ""))
         unit = tokens(" ".join(row.get("toc_ancestors", [])[1:-1]))
         documents.append((title, parent - title, unit - parent - title))
     count = Counter(word for fields in documents for word in set.union(*fields))
     targets = [tokens(query) for query in queries]
     weights = {word: log(1 + (len(rows) - freq + .5) / (freq + .5)) for word, freq in count.items()}
+    bigram_weight = 2.5
+    weights = {term: weight * (bigram_weight if "_" in term else 1)
+               for term, weight in weights.items()}
     ranked = []
     for row, fields in zip(rows, documents):
         if row["canonical_url"] in excluded:

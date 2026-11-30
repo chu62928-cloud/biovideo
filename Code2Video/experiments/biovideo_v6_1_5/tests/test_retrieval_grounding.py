@@ -108,7 +108,7 @@ def test_research_replan_zero_source_fast_path_and_url_dedup(tmp_path):
 
 def test_no_topic_hardcoding_in_prompts_and_research():
     root = Path(__file__).resolve().parents[3] / "src/biology_expert"
-    banned = re.compile(r"\b(?:osmosis|plasmolysis|turgor|erythrocyte|plant cells?|red blood cells?|wilting|capillary)\b"
+    banned = re.compile(r"\b(?:osmosis|plasmolysis|turgor|erythrocyte|plant cells?|red blood cells?|wilting|watering|abdominal wall|capillary)\b"
                         r"|https?://[^\s\"']+/pages/\d", re.I)
     for path in [root / "v6_research.py", root / "textbook_discovery.py", root / "scene_plan.py", *root.glob("prompts/*.md")]:
         assert not banned.search(path.read_text()), path
