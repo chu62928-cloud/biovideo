@@ -122,7 +122,7 @@ def test_research_skips_unreachable_private_network_tier_without_burning_replan(
         return {"decision": "PASS", "passed_ids": ["0", "1", "2"]}
 
     assert freeze_facts(tmp_path, {"request": "Explain a biological process"}, ask,
-                        lambda *row: events.append(row), Retriever())["verified"]
+                        lambda *row: events.append(row), Retriever(), enable_wikipedia=True)["verified"]
     assert calls == ["research_replan", "wiki", "literature", "research_replan", "literature"]
     blocked, = [row[2] for row in events if row[1] == "UNREACHABLE_TIER"]
     assert blocked["round"] == 1 and blocked["tier"] == "WIKIPEDIA"

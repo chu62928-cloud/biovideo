@@ -94,7 +94,8 @@ def test_relevance_blocks_irrelevant_abstract_and_agent_switches_back(tmp_path):
             assert url == BOOK_URL
             return BOOK
         def retrieve(self, _, proposal, *, excluded=()):
-            assert proposal["search_queries"] == ["osmosis drought"]
+            assert len(proposal["search_queries"]) == 1
+            assert proposal["search_queries"][0].startswith("osmosis drought ")
             return {"evidence": [GRASS], "failures": []}
 
     def ask(stage, _, ctx):

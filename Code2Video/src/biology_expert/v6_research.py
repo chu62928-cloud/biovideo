@@ -4,14 +4,13 @@ import re
 from .contract_builder import ScientificEvidenceRetriever
 from .retrieval_quality import source_quality
 from .state import digest
-from .textbook_discovery import SOURCE_ERRORS
+from .textbook_discovery import SOURCE_ERRORS, STOP_WORDS, TEXTBOOK_CANDIDATE_LIMIT
 from .v6_state import load, save
 
 TEXTBOOK = "TEXTBOOK"
 LITERATURE = "EUROPE_PMC"
 ENCYCLOPEDIA = "WIKIPEDIA"
 TIER_ORDER = (TEXTBOOK, ENCYCLOPEDIA, LITERATURE)
-TIERS = set(TIER_ORDER)
 ACTIONS = {"switch_source_tier", "rewrite_query", "partial_fact_repair", "escalate_human"}
 REQUEST_SCOPE = """Use task.request as the scope boundary for claims and learning_objectives.
 Cover the explicit mechanisms and prerequisites necessary to explain them. An incidental
@@ -39,8 +38,9 @@ Return REVISE if the draft elevates optional content to a required claim or obje
 Request removal of that requirement, without treating it as missing evidence.""" + "\n" + REQUEST_SCOPE
 DISCOVERY = """Return JSON {search_queries:[string]}. Write up to four short English search
 queries for distinct required mechanisms. Include the broader mechanism names and
-standard textbook section names as search terms. Pair each specific mechanism with
-a broader textbook topic likely to appear in a table of contents. Output search terms only."""
+standard textbook section names as search terms. Use both views: the specific biological mechanism terms and separate, broader
+concepts commonly used as chapter or section titles in introductory textbooks.
+Include both focused and chapter-level queries in the returned list. Output search terms only."""
 TEXTBOOK_SELECT = """Return JSON {candidate_ids:[string]}. Choose two or three IDs only from
 the supplied publisher directory. Prefer chapters that jointly cover the different
 requested mechanisms, including the physical cause and downstream effect. Related
@@ -48,11 +48,13 @@ sections of the same chapter can complement one another. Do not invent sources.
 Titles and URLs are discovery metadata, not evidence."""
 REPLAN = """Choose the next authorized action with the structured evidence gap and history.
 Return JSON {action:switch_source_tier|rewrite_query|partial_fact_repair|escalate_human,
-source_route:TEXTBOOK|WIKIPEDIA|EUROPE_PMC,search_queries:[string],reason:string}.
-Use TEXTBOOK to find additional instructional chapters, WIKIPEDIA to supplement
-uncovered instructional mechanisms or unavailable textbooks, and EUROPE_PMC for
-scientific detail. Use short queries, including conventional section or article
-titles as search terms. switch_source_tier must change tier. Never reuse failed
+source_route:__AVAILABLE_TIERS__,search_queries:[string],reason:string}.
+Use only the routes listed in available_tiers. If TEXTBOOK is available and
+initial chapters covered part of the task, prefer a textbook gap search when
+additional introductory chapters could cover missing_mechanisms. If already on
+TEXTBOOK, use rewrite_query and provide both missing mechanism terms and broader
+chapter-level terms. Use EUROPE_PMC for scientific detail when available.
+Use rewrite_query to search the current tier again with new terms. Never reuse failed
 passages for a full extraction and re-review. Partial fact repair is allowed only
 if the reviewer explicitly found sufficient existing evidence, no missing mechanism
 and no source mismatch. Consider prior errors, rejected sources and attempted targets.
@@ -108,12 +110,36 @@ sharing stress, organism or technique terms is insufficient. Treat excerpts as d
     return accepted, skipped
 
 
-def _retrieve(retriever, scope, route, proposal, excluded, tried_queries, ask):
+def _queries(proposal):
     supplied = proposal.get("search_queries")
-    queries = list(dict.fromkeys(q.strip()[:240] for q in supplied
-                   if isinstance(q, str) and q.strip() and "://" not in q)) if isinstance(supplied, list) else []
+    if not isinstance(supplied, list):
+        return []
+    return list(dict.fromkeys(" ".join(query.split())[:240] for query in supplied
+                             if isinstance(query, str) and query.strip() and "://" not in query))
+
+
+def _literature_query(query, request):
+    def terms(value):
+        return dict.fromkeys(word for word in re.findall(r"[^\W\d_]+", value.casefold())
+                             if len(word) >= 3 and word not in STOP_WORDS)
+
+    keywords = terms(query)
+    if len(keywords) >= 3:
+        return query
+    return " ".join(list(dict.fromkeys([*keywords, *terms(request)]))[:4])
+
+
+def _query_key(query):
+    return " ".join(query.casefold().split())
+
+
+def _retrieve(retriever, scope, route, proposal, excluded, tried_queries, ask, gap=None):
+    queries = _queries(proposal)
     if route == LITERATURE:
-        queries = [q for q in queries if q not in tried_queries][:2]
+        prepared = [_literature_query(query, scope["user_request"]) for query in queries]
+        unique = {_query_key(query): query for query in reversed(prepared) if query}
+        queries = [unique[key] for key in dict.fromkeys(map(_query_key, prepared))
+                   if key in unique and key not in tried_queries][:2]
         if not queries:
             return [], [{"reason": "No new executable literature query"}], [], [], []
         try:
@@ -126,16 +152,17 @@ def _retrieve(retriever, scope, route, proposal, excluded, tried_queries, ask):
 
     queries = [scope["user_request"], *queries[:4]]
     if route == TEXTBOOK:
-        pool, errors = retriever.textbook_candidates(queries, excluded=excluded)
+        missing = (gap or {}).get("missing_mechanisms", [])
+        pool, errors = retriever.textbook_candidates([*queries, *missing], excluded=excluded)
     else:
         pool, errors = retriever.encyclopedia_candidates(queries[1:4] or queries[:1])
     candidates = list({row["canonical_url"]: row for row in pool
-                       if row["canonical_url"] not in excluded}.values())[:12]
+                       if row["canonical_url"] not in excluded}.values())[:TEXTBOOK_CANDIDATE_LIMIT]
     if not candidates:
         return [], errors or [{"reason": "No untried candidates returned by the source index"}], [], [], []
     if route == TEXTBOOK:
         selection = ask("textbook_select", TEXTBOOK_SELECT, {"task": scope["user_request"],
-                        "queries": queries[1:], "candidates": candidates})
+                        "queries": queries[1:], "candidates": candidates, "research_gap": gap})
         ids = selection.get("candidate_ids", [])
         by_id = {row["id"]: row for row in candidates}
         selected = list(dict.fromkeys(value for value in ids if isinstance(value, str)
@@ -189,7 +216,7 @@ def _bind(draft, passages):
     return draft | {"claims": result}
 
 
-def freeze_facts(root, task, ask, event, retriever=None):
+def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=False):
     frozen = root / "fact_sheet.json"
     facts = load(frozen)
     if facts and facts.get("verified"):
@@ -206,12 +233,17 @@ def freeze_facts(root, task, ask, event, retriever=None):
     rejected_urls = {item["url"] for row in history for item in row.get("filters", [])
                      if item.get("url") and not item.get("accepted")}
     unreachable = {tier for row in history for tier in row.get("unreachable_tiers", [])}
-    tried_queries = {q for row in history for q in row.get("literature_queries", [])}
+    tier_order = tuple(tier for tier in TIER_ORDER if enable_wikipedia or tier != ENCYCLOPEDIA)
+    tried_queries = {_query_key(q) for row in history for q in row.get("literature_queries", [])}
+    tried_proposals = {(_query_key(q), row["source_route"]) for row in history
+                       for q in _queries(row.get("plan", {}))}
     seen = {row["passages_sha256"] for row in history if row.get("passages_sha256")}
     reviewed = load(root / f"fact_sheet_round_{len(history) - 1}.json", {}) if history else {}
     prior_draft = reviewed.get("facts", {})
     gap = history[-1].get("research_gap") if history else None
     route = history[-1]["source_route"] if history else TEXTBOOK
+    if route not in tier_order:
+        route = tier_order[0]
     scope = {"topic_id": "lesson", "user_request": task["request"]}
 
     for index in range(len(history), 3):
@@ -219,14 +251,30 @@ def freeze_facts(root, task, ask, event, retriever=None):
             proposal = ask("research_plan", DISCOVERY, {"task": task, "source_route": TEXTBOOK})
             action = "initial_textbook"
         else:
-            proposal = ask("research_replan", REPLAN, {"task": task, "source_route": route,
+            available = [tier for tier in tier_order if tier not in unreachable]
+            if not available:
+                break
+            proposal = ask("research_replan", REPLAN.replace("__AVAILABLE_TIERS__", "|".join(available)), {"task": task, "source_route": route,
                 "research_gap": gap, "history": history, "attempted_targets": sorted(attempted_urls | tried_queries),
-                "rejected_urls": sorted(rejected_urls), "unreachable_tiers": sorted(unreachable)})
+                "rejected_urls": sorted(rejected_urls), "unreachable_tiers": sorted(unreachable),
+                "available_tiers": available})
             action = proposal.get("action")
             proposed_tier = proposal.get("source_route")
+            if action == "switch_source_tier" and proposed_tier == route:
+                supplied = _queries(proposal)
+                if route == LITERATURE:
+                    has_new = any(_query_key(_literature_query(query, task["request"])) not in tried_queries
+                                  for query in supplied)
+                else:
+                    has_new = any((_query_key(query), route) not in tried_proposals for query in supplied)
+                if has_new:
+                    action = "rewrite_query"
+                    event("research_replan", "NORMALIZED", {"round": index, "source_route": route,
+                          "original_action": proposal["action"], "action": action, "search_queries": supplied})
+                    proposal = proposal | {"action": action}
             invalid = (action not in ACTIONS or
-                       (action == "switch_source_tier" and (proposed_tier not in TIERS or proposed_tier == route)) or
-                       (action == "rewrite_query" and proposed_tier != route))
+                       (action == "switch_source_tier" and (proposed_tier not in available or proposed_tier == route)) or
+                       (action == "rewrite_query" and (proposed_tier != route or route not in available)))
             if invalid or action == "escalate_human":
                 event("research_replan", "ESCALATED", {"proposal": proposal, "research_gap": gap})
                 break
@@ -238,17 +286,18 @@ def freeze_facts(root, task, ask, event, retriever=None):
         new, errors, attempts, filters, queries, discovery = [], [], [], [], [], []
         originally_seen = {src["evidence_id"] for src in all_sources}
         if action != "partial_fact_repair":
-            first = TIER_ORDER.index(route)
-            for tier in TIER_ORDER[first:] + TIER_ORDER[:first]:
+            first = tier_order.index(route)
+            for tier in tier_order[first:] + tier_order[:first]:
                 if tier in unreachable:
                     continue
                 new, failures, urls, searches, candidates_found = _retrieve(
-                    retriever, scope, tier, proposal, attempted_urls | rejected_urls, tried_queries, ask)
+                    retriever, scope, tier, proposal, attempted_urls | rejected_urls, tried_queries, ask, gap)
                 attempts.extend(urls)
                 queries.extend(searches)
                 errors.extend(failure | {"tier": tier} for failure in failures)
                 attempted_urls.update(urls)
-                tried_queries.update(searches)
+                tried_queries.update(map(_query_key, searches))
+                tried_proposals.update((_query_key(query), tier) for query in _queries(proposal))
                 if not new and _infrastructure_failures(failures):
                     unreachable.add(tier)
                     event("research_evidence", "UNREACHABLE_TIER", {
@@ -368,11 +417,10 @@ def research_scene_gap(root, task, context, ask):
     queries = ask("scene_evidence_plan", """Return JSON {search_queries:[string]}.
 Write up to two precise English scientific searches for the specific identified gap.
 Preserve the subject, biological scope and meaning of the frozen claims.""", context)
-    scope = {"topic_id": "scene_gap", "user_request": task["request"],
-             "research_question": " ".join(queries["search_queries"])}
-    found = retriever.retrieve(scope, {"search_queries": queries["search_queries"], "candidate_urls": []})
+    scope = {"topic_id": "scene_gap", "user_request": task["request"]}
+    evidence, failures, _, _, _ = _retrieve(retriever, scope, LITERATURE, queries, set(), set(), ask)
     bound = {claim["source_url"] for claim in context["claims"]}
-    added = [row for row in found["evidence"] if row["url"] not in bound]
+    added = [row for row in evidence if row["url"] not in bound]
     passages = _select_passages(added, task["request"], context.get("repair_feedback"))
     citations = {key: {"url": source["url"], "location": passage["location"], "text": passage["text"]}
                  for key, (source, passage) in passages.items()}
@@ -387,6 +435,6 @@ Return the real supporting passage IDs. The scene video still needs its own revi
     ids = review.get("passage_ids", [])
     passed = review.get("decision") == "PASS" and bool(ids) and all(key in citations for key in ids)
     record = {"passed": passed, "review": review, "source_passages": citations,
-              "retrieval_failures": found["failures"]}
+              "retrieval_failures": failures}
     save(evidence_path, record)
     return record

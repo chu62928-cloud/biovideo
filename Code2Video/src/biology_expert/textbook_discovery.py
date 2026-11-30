@@ -106,7 +106,10 @@ STOP_WORDS = frozenset("""
 """.split())
 
 
-def rank_chapters(rows, queries, *, excluded=(), limit=12):
+TEXTBOOK_CANDIDATE_LIMIT = 24
+
+
+def rank_chapters(rows, queries, *, excluded=(), limit=TEXTBOOK_CANDIDATE_LIMIT):
     def tokens(text):
         words = [word.rstrip("s") for word in re.findall(r"[a-z]{3,}", text.casefold())
                  if word not in STOP_WORDS and word.rstrip("s") not in STOP_WORDS]
