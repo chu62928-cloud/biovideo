@@ -67,8 +67,8 @@ def test_validate_plan_state_consistency():
     with pytest.raises(ValueError, match="condition state"):
         validate_plan(payload, FACTS, 18)
     first["states"][1]["start"] = 3
-    first["states"][0]["visual_state"] = "Objects already overlap"
-    with pytest.raises(ValueError, match="Opening visual state"):
+    first["states"][0]["visual_state"] = ""
+    with pytest.raises(ValueError, match=r"scene_01\.states\[0\]\.visual_state"):
         validate_plan(payload, FACTS, 18)
     del first["states"][0]["visual_state"]
     first["captions"] = [{"text": "Opening caption", "state_id": first["states"][0]["state_id"]}]
