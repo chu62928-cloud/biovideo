@@ -1,5 +1,6 @@
 """Textbook images are evidence for vision reviews, never generator inputs."""
 import io
+import json
 import re
 from hashlib import sha256
 from pathlib import Path
@@ -41,15 +42,60 @@ def extract_figures(html, page, evidence_id):
     return list({item["figure_id"]: item for item in figures}.values())
 
 
+MICRO_TERMS = {"cell", "cellular", "subcellular", "microscopic", "organelle", "molecule", "molecular"}
+MACRO_TERMS = {"organ", "organism", "whole", "posture", "phenotype", "body", "tissue", "plant", "animal"}
+APPARATUS_TERMS = {"apparatus", "beaker", "tube", "flask", "instrument"}
+ANATOMY_TERMS = {"anatomy", "structure", "cross", "contour", "section", "shape", "outline"}
+
+
 def rank_figures(figures, request, facts):
     def terms(text):
-        return {t.rstrip("s") for t in re.findall(r"[a-z]{3,}", text.casefold()) if t not in STOP_WORDS}
+        return {t.rstrip("s") if t not in APPARATUS_TERMS else t for t in re.findall(r"[a-z]{3,}", text.casefold()) if t not in STOP_WORDS}
+
     targets = terms(request)
     claims = [terms(c["statement"]) for c in facts["claims"]]
-    def score(item):
-        words = terms(item["caption"]+" "+item["alt_text"])
-        return len(words & targets) + max((len(words & claim) for claim in claims), default=0)
-    return sorted((f for f in figures if score(f)), key=score, reverse=True)
+    scope = targets.union(*claims)
+    ranked = []
+    for figure in figures:
+        alt = terms(figure["alt_text"])
+        words = terms(figure["caption"]) | alt
+        relevance = len(words & targets) + max((len(words & claim) for claim in claims), default=0)
+        if not relevance:
+            continue
+        # Prefer the depicted subject in alt text over contextual mentions in captions.
+        subject = alt or words
+        apparatus = bool(subject & APPARATUS_TERMS and not subject & ANATOMY_TERMS)
+        score = relevance + 2 * bool(subject & ANATOMY_TERMS) - 4 * apparatus
+        ranked.append((score, figure, subject, apparatus))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    ordered = [item[1] for item in ranked]
+    if scope & MICRO_TERMS and scope & MACRO_TERMS:
+        micro = next((row[1] for row in ranked if not row[3] and row[2] & MICRO_TERMS), None)
+        macro = next((row[1] for row in ranked if not row[3] and row[2] & MACRO_TERMS and row[1] != micro), None)
+        if micro and macro:
+            ordered = [micro, macro, *(figure for figure in ordered if figure not in (micro, macro))]
+    return ordered
+
+
+def _blueprint_rows(reply, downloaded):
+    entities = reply.get("entities")
+    if not isinstance(entities, list) or not 1 <= len(entities) <= 5:
+        raise ValueError("Expected a compact list of visible entities")
+    result = []
+    for row in entities:
+        if not isinstance(row, dict):
+            continue
+        index = row.get("figure_index")
+        if type(index) is not int or not 1 <= index <= len(downloaded):
+            continue
+        values = {key: row.get(key) for key in ("entity", "geometry", "landmarks", "topology", "state_comparison")}
+        fields = {key: value.strip() for key, value in values.items()
+                  if isinstance(value, str) and 0 < len(value.split()) <= 25}
+        if fields.get("entity") and fields.get("geometry"):
+            result.append(fields | {"figure_id": downloaded[index-1]["figure_id"]})
+    if not result:
+        raise ValueError("No complete entity with visible geometry and source index")
+    return result
 
 
 def build_morphology_reference(root, task, facts, models, event, retriever=None):
@@ -75,10 +121,18 @@ def build_morphology_reference(root, task, facts, models, event, retriever=None)
         try:
             response = retry_openstax(lambda: retriever.get(figure["image_url"], kind="visual", timeout=12))
             with Image.open(io.BytesIO(response.content)) as image:
-                image.thumbnail((1280, 1280))
+                alpha = image.mode in {"RGBA", "LA", "PA"} or "transparency" in image.info
+                if alpha:
+                    rgba = image.convert("RGBA")
+                    rgb = Image.new("RGB", rgba.size, "white")
+                    rgb.paste(rgba, mask=rgba.getchannel("A"))
+                else:
+                    rgb = image.convert("RGB")
+                rgb.thumbnail((1280, 1280))
                 file = folder / (figure["figure_id"]+".jpg")
-                image.convert("RGB").save(file, "JPEG", quality=88)
+                rgb.save(file, "JPEG", quality=88)
             downloaded.append(figure | {"path": file.relative_to(root).as_posix(),
+                                        "alpha_composited_on_white": alpha,
                                         "sha256": digest(file),
                                         "source_image_sha256": sha256(response.content).hexdigest()})
             paths.append(file)
@@ -86,25 +140,28 @@ def build_morphology_reference(root, task, facts, models, event, retriever=None)
             event("textbook_figures", "DOWNLOAD_FAILED", {"figure_id": figure["figure_id"], "error": str(exc)[:400]})
     blueprint = []
     if paths:
-        import json
         prompt = """Derive objective anatomy from the numbered textbook illustrations.
 Return JSON {entities:[{entity,geometry,landmarks,topology,state_comparison,figure_index}]}.
-Use figure_index starting at 1. Extract contours, relative proportions, anatomical
-features, nesting and state comparisons tied to the claims. Ignore white backgrounds,
-labels, arrows and panel markings. Do not infer anatomy that is not visible.
-Frozen claims: """ + json.dumps(facts["claims"], ensure_ascii=False)
-        try:
-            reply = models.vision("visual_morphology_reference", prompt, paths[0], None, references=paths[1:])
-            for row in reply.get("entities", []):
-                if not isinstance(row, dict):
-                    continue
-                index = row.get("figure_index")
-                if not isinstance(row.get("entity"), str) or not row["entity"].strip() or type(index) is not int or not 1 <= index <= len(paths):
-                    continue
-                blueprint.append({key: row[key] for key in ("entity","geometry","landmarks","topology","state_comparison")
-                                  if key in row} | {"figure_id": downloaded[index-1]["figure_id"]})
-        except Exception as exc:
-            event("visual_morphology_reference", "TEXT_ONLY", {"error": str(exc)[:400]})
+Choose 3–5 core visible biological entities when available; include fewer if necessary.
+Use short strings: at most 1–2 sentences and no more than 25 words per descriptive field.
+Supply entity, geometry and the 1-based figure_index. Omit unsupported optional fields.
+Extract visible contours, proportions, anatomical landmarks, nesting and state comparisons.
+Ignore background, labels, arrows and panel markings. Do not infer unseen anatomy.
+Frozen claim statements: """ + json.dumps([row["statement"] for row in facts["claims"]], ensure_ascii=False)
+        for attempt in (1, 2):
+            try:
+                instruction = prompt if attempt == 1 else prompt + (
+                    "\nFormat retry: output only the JSON object, using brief phrases and omitting optional fields."
+                )
+                reply = models.vision("visual_morphology_reference", instruction, paths[0], None, references=paths[1:])
+                blueprint = _blueprint_rows(reply, downloaded)
+                break
+            except (ValueError, TypeError) as exc:
+                event("visual_morphology_reference", "FORMAT_RETRY" if attempt == 1 else "TEXT_ONLY",
+                      {"attempt": attempt, "error": str(exc)[:400]})
+            except Exception as exc:
+                event("visual_morphology_reference", "TEXT_ONLY", {"attempt": attempt, "error": str(exc)[:400]})
+                break
     report = {"textbook_figures": figures, "downloaded_figures": downloaded,
               "visual_morphology_reference": blueprint}
     save(manifest, report)

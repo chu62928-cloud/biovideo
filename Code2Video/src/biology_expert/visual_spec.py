@@ -116,6 +116,17 @@ insets, cellular diagrams and abstract force arrows. Where discrete particles ar
 required, use moderate counts, sparse readable spacing and ample clean dark negative
 space. Keep camera_and_lighting consistent with a pure dark scientific studio backdrop."""
 
+VISIBLE_SURFACES = """Positive entity_morphology describes only visible external surfaces,
+contours, exposed cutaway features when explicitly shown, and visible interfaces.
+In positive fields, never name hidden, buried, or fully occluded structures, even
+as something enclosed or concealed. Describe the visible enclosing surface and
+interface instead. Keep unintended exposure and stray objects in negative_constraints.
+For repair, delete every mention of the exposed hidden structure from the previous
+positive description; keep its unintended exposure only in negative_constraints.
+In preflight, request REVISE if the positive excerpt names such an unseen structure.
+Preserve all visible containment and topology required by the scene contract."""
+
+
 class VisualSpecCompiler:
     def __init__(self, ask):
         self.ask = ask
@@ -141,11 +152,11 @@ guide (geometry and palette) and the exact state time anchors. For initial phase
 omit single_motion_action or return an empty string. Describe static containment,
 morphology and framing only in a concise visual
 description. For an enclosed subject positively describe the enclosing structure as
-continuous and the subject entirely inside it. Use no negatives in the description.
+continuous and describe any subject features that the camera can actually see.
 For motion describe one coherent action, the physical transition, and final state;
 preserve the declared boundary/shape relationships and relative timing across states.
 In a five or six second shot center on one directional change, not opposed actions. Repair feedback may contain guesses or conflicting
-proposals; retain the factual defect and follow the current scene contract.""" + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE, context)
+proposals; retain the factual defect and follow the current scene contract.""" + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE + "\n" + VISIBLE_SURFACES, context)
                 action = proposal.get("single_motion_action", "")
                 valid = (all(isinstance(proposal.get(field), str) and proposal[field].strip()
                              for field in ("entity_morphology", "camera_and_lighting"))
@@ -163,7 +174,7 @@ proposals; retain the factual defect and follow the current scene contract.""" +
                 elif repeated:
                     review = {"decision": "REVISE", "actionable_fix": "Normalized specification repeated"}
                 else:
-                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase] + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE,
+                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase] + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE + "\n" + VISIBLE_SURFACES,
                                       context | {"spec": spec, "actual_positive_prompt": ". ".join(filter(None, (
                                           positive_fragment(spec["entity_morphology"]),
                                           positive_fragment(spec["single_motion_action"]) if phase == "motion" else "",

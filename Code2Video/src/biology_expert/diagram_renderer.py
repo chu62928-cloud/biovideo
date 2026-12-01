@@ -248,6 +248,22 @@ def sanitize_python_code(code):
     result = "\n".join(lines).strip("\n")
     if not result:
         raise ValueError("No Python code body found")
+    if lines and lines[-1].strip() == "}":
+        try:
+            ast.parse(result)
+        except SyntaxError as error:
+            if error.msg == "unmatched '}'" and error.lineno == len(result.splitlines()):
+                candidate = "\n".join(lines[:-1]).rstrip()
+                try:
+                    tree = ast.parse(candidate)
+                except SyntaxError:
+                    pass
+                else:
+                    if any(isinstance(node, ast.ClassDef) and any(
+                        isinstance(method, ast.FunctionDef) and method.name == "construct"
+                        for method in node.body
+                    ) for node in tree.body):
+                        result = candidate
     return result + "\n"
 
 

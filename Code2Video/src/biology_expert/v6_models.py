@@ -268,7 +268,7 @@ class PhaseModels:
                             max_retries=0, timeout=180)
             response = client.chat.completions.create(
                 model=os.environ["QWEN_MODEL"], messages=[{"role": "user", "content": content}],
-                max_completion_tokens=1600, response_format={"type": "json_object"},
+                max_completion_tokens=4096 if purpose == "visual_morphology_reference" else 1600, response_format={"type": "json_object"},
                 extra_body={"thinking_budget": 512},
             )
             (self.root / f"{call_id}_response.json").write_text(
@@ -281,7 +281,15 @@ class PhaseModels:
                 raise error
             return response.choices[0].message.content, usage, {"response_model": response.model}
         raw = self.ledger.call("qwen", purpose, scene, {"request_sha256": identity, "reference_sha256": [digest(path) for path in references]}, send)
-        value = parse_json(raw)
+        try:
+            value = parse_json(raw)
+        except json.JSONDecodeError:
+            if purpose != "visual_morphology_reference" or not isinstance(raw, str):
+                raise
+            match = re.search(r'\{\s*"entities"\s*:', raw)
+            if not match:
+                raise
+            value, _ = json.JSONDecoder().raw_decode(raw[match.start():])
         if not isinstance(value, dict):
             raise ValueError("Expected a structured image review")
         save(cached, value)

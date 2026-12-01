@@ -8,9 +8,9 @@ import numpy as np
 from manim import Rectangle, Arrow, MarkupText, Text, VMobject, config
 
 if __package__:
-    from .canvas_geometry import frame_sample_times, geometry_motion, implausible_duration, inspect_frame, needs_timeline_padding
+    from .canvas_geometry import TEXT_PADDING, frame_sample_times, geometry_motion, implausible_duration, inspect_frame, needs_timeline_padding
 else:
-    from canvas_geometry import frame_sample_times, geometry_motion, implausible_duration, inspect_frame, needs_timeline_padding
+    from canvas_geometry import TEXT_PADDING, frame_sample_times, geometry_motion, implausible_duration, inspect_frame, needs_timeline_padding
 
 
 def visible_paint(obj):
@@ -188,5 +188,5 @@ class CanvasAuditMixin:
             "sampling_times": sorted({round(t, 4) for t in self._audit_frames}),
             "critical_times": [round(t, 4) for t in critical], "issues": issues,
             "object_motion": geometry_motion(tracks),
-            "checks": {"text_padding": [.18, .10], "shape_overlap_fraction": .08, "min_text_luminance": .35, "frame_margin": .12},
+            "checks": {"text_padding": TEXT_PADDING, "shape_overlap_fraction": .08, "min_text_luminance": .35, "frame_margin": .12},
         }, ensure_ascii=False, indent=2), encoding="utf-8")

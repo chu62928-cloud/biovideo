@@ -43,7 +43,9 @@ SCALE_SEPARATION = """Keep microscopic mechanism and natural whole-organism or o
 posture change in different shots, even if they explain one causal chain. When the
 frozen facts or teaching objective require macro posture change or organic 3D
 deformation, allocate a dedicated GENERATIVE_VISUAL shot with one dominant action.
-Keep microscopic representations in their own PROGRAMMATIC_DIAGRAM shot. A small
+Keep pure abstract microscopic gradients, particles and vectors in their own
+PROGRAMMATIC_DIAGRAM shot. Route true microscopic organic 3D deformation to a
+dedicated GENERATIVE_VISUAL shot, separate from the macroscopic posture shot. A small
 inset, cutaway, summary panel, or simplified silhouette does not exempt a shot."""
 
 SLOT_ALLOCATION = """Block out the required visible goals before allocating durations.
@@ -81,8 +83,10 @@ demand optional material mentioned in the frozen evidence."""
 PLAN_AUDIT += "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
 This is a mandatory rejection criterion. If any PROGRAMMATIC_DIAGRAM depicts
 natural macro posture change or mixes it with a microscopic mechanism, return
-REVISE and direct a split into a dedicated PROGRAMMATIC_DIAGRAM and a dedicated
-GENERATIVE_VISUAL. Also return REVISE if the required macro action has no dedicated
+REVISE and direct a split. The macro change must use a dedicated GENERATIVE_VISUAL.
+Use a separate GENERATIVE_VISUAL for true microscopic organic 3D deformation, or a
+PROGRAMMATIC_DIAGRAM for an abstract microscopic mechanism. Apply this same split
+to mixed-scale generated shots. Also return REVISE if the required macro action has no dedicated
 generated shot. A note or secondary visual action in a diagram still counts.
 A required macro action described as 'reserved for a separate shot' is missing
 unless another actual scene in current_proposal shows it. Recommend merging
@@ -530,8 +534,8 @@ state interval, splitting shared windows sequentially. Omit state_id only for a
 caption valid throughout the shot. Every caption must describe the visible state
 or dominant action in that shot. Reserve captions about other actions for the
 shots that depict those actions.
-When a shot should show a natural macro action, put its microscopic causal mechanism
-in another diagram and allocate a continuous shot to the macro action.
+Use a dedicated generated shot for natural macro action. Show its causal
+mechanism separately using the same modality taxonomy.
 For 3D structures choose distinct clean colors that stay readable in translucent
 scientific material. Avoid muddy, low-contrast tones on thick boundaries.
 Define one shared palette with 1–12 unique task entities, shape/geometry descriptions
@@ -553,7 +557,7 @@ change of conditions within the scene, declare non-overlapping states and bind a
 state-specific captions to their state_id (omit it for all-scene captions).
 """ + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION
     prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide.
-Optionally set continuity_from_scene_id to the preceding scene ID only when both
+Set continuity_from_scene_id to the preceding scene ID when both
 scenes are generated, the same physical subject persists unchanged in identity,
 and the prior end pose directly matches this initial state. Otherwise set null."""
     ceiling = task.get("scene_max_duration", 10)

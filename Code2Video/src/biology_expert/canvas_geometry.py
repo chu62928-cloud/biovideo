@@ -27,7 +27,7 @@ def _segment_intersects(start, end, box):
     return high > max(0., low)
 
 
-TEXT_PADDING = (.18, .10)
+TEXT_PADDING = (.06, .04)
 
 
 def intersection(a, b):
@@ -44,6 +44,8 @@ def inspect_frame(objects, safe_box, time_s):
     flagged = []
     labels = [item for item in objects if item["kind"] == "text"]
     def issue(kind, items, **data):
+        if len(items) == 2:
+            data["boxes"] = [[round(value, 2) for value in item["box"]] for item in items]
         flagged.append({"type": kind, "time_s": round(time_s, 4),
                         "objects": [item["name"] for item in items], **data})
     for item in objects:
