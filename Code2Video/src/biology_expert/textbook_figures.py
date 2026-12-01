@@ -58,7 +58,7 @@ def caption_tokens(figure):
 
 
 def difference_hash(image):
-    pixels = list(image.convert("L").resize((9, 8), Image.Resampling.LANCZOS).getdata())
+    pixels = image.convert("L").resize((9, 8), Image.Resampling.LANCZOS).tobytes()
     result = 0
     for row in range(8):
         for column in range(8):

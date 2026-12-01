@@ -80,7 +80,7 @@ FORMULA = re.compile(r"(?:[A-Z][a-z]?(?:[1-9][0-9]*)?)+(?:[+-])?")
 
 
 def _label_allowed(label, labels, facts):
-    if not isinstance(label, str) or len(label.strip()) > 60 or any(c in label for c in "<>\\n\\r"):
+    if not isinstance(label, str) or len(label.strip()) > 60 or any(c in label for c in "<>\n\r"):
         return False
     text = unicodedata.normalize("NFKC", label.strip()).replace("−", "-")
     if text in BIOCHEMICAL_ABBREVIATIONS:
