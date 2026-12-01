@@ -89,7 +89,9 @@ def l0_feedback(report):
             advice = {
                 "low_luminance": "Use high-luminance lettering such as #FFFFFF or #E2E8F0.",
                 "out_of_bounds": "Move the visible geometry inside the canvas safe area.",
-                "text_overlap": "Separate the visible labels.",
+                "text_shape_overlap": "Move the foreground shape away from the text.",
+                "text_border_overlap": "Move the label off the container stroke.",
+               "text_overlap": "Separate the visible labels.",
                 "arrow_through_text": "Move the arrow path clear of the label.",
                 "timeline_drift": "Match the authored motion timeline to the planned duration.",
                 "missing_samples": "Keep the required states visible at their sample times.",

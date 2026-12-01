@@ -73,7 +73,7 @@ def inspect_frame(objects, safe_box, time_s):
             if (label_area and cover/label_area > .08 and
                 (shape.get("filled") or shape["kind"] == "arrow") and
                 (area < .30*canvas_area or shape.get("moving")) and
-                shape.get("draw_order", 0) > label.get("draw_order", -1)):
+                shape.get("draw_order", 0) > label.get("draw_order", 0)):
                 issue("text_shape_overlap", [label, shape], intersection_fraction=round(cover/label_area,5))
     for arrow in (item for item in objects if item["kind"] == "arrow"):
         for item in labels:
