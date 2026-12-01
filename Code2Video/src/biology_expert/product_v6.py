@@ -84,7 +84,7 @@ class LessonRun:
         return scene
 
     def register_entity_anchors(self, scene, spec, keyframe, approval):
-        if (scene["modality_route"] != GENERATIVE or approval.get("passed") is not True
+        if (scene.get("modality_route") != GENERATIVE or approval.get("passed") is not True
             or approval.get("spatial_topology_pass") is not True
             or approval.get("keyframe_sha256") != digest(keyframe)):
             return
