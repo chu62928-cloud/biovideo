@@ -190,6 +190,10 @@ must visibly demonstrate the specified spatial relationship. Reject separated bo
 missing contacts, or subjects in front of or outside their required enclosing space. Ambiguous or uninspectable containment must fail.
 On a topology failure, name the concrete composition change needed. Isolated subjects with
 no container must still have coherent spatial relationships.
+For actionable feedback on a filled microscopic interior, describe the expected
+uniform pale translucent matrix and preserve declared objects and spatial relations.
+Use that wording instead of an empty or hollow interior when no separate particles
+are required. Preserve intentionally open lumens and actual required material.
 Context: """ + json.dumps(context, ensure_ascii=False), keyframe, scene["scene_id"])
     flags = ("morphology_pass", "no_embedded_text_pass", "spatial_topology_pass")
     return review | {"keyframe_sha256": digest(keyframe),

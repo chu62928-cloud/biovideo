@@ -18,7 +18,7 @@ Arc Arrow DoubleArrow Annulus Triangle VMobject VGroup Group NumberLine Axes Val
 SurroundingRectangle""".split())
 ANIMATIONS = set("""Create Uncreate FadeIn FadeOut GrowFromCenter GrowArrow Transform
 ReplacementTransform TransformFromCopy MoveAlongPath Indicate AnimationGroup LaggedStart
-MoveToTarget Succession Circumscribe""".split())
+MoveToTarget Succession Circumscribe ApplyMethod""".split())
 MATH = {"sqrt", "sin", "cos", "tan", "asin", "acos", "atan2", "hypot", "pi"}
 BUILTINS = {"range", "abs", "min", "max", "round", "len", "enumerate", "zip", "sum",
             "list", "tuple", "dict", "set"}
@@ -171,6 +171,12 @@ def validate_manim(code, labels=(), facts=None):
         raise ValueError("Use unique private names for pure Scene helpers")
     _pure_helpers(scene_helpers, methods=True)
     private_calls = {node.func for node in ast.walk(entry) if isinstance(node, ast.Call)}
+    generated_targets = {
+        node.func.value.id for node in ast.walk(entry)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "generate_target" and isinstance(node.func.value, ast.Name)
+        and node.func.value.id != "self"
+    }
     for node in ast.walk(tree):
         if type(node).__name__ in BLOCKED_SYNTAX or not isinstance(node, NODES):
             raise ValueError("Unsupported Manim syntax: " + type(node).__name__)
@@ -183,7 +189,11 @@ def validate_manim(code, labels=(), facts=None):
             allowed = {"np": NUMPY, "math": MATH}.get(namespace, METHODS | {"animate", "target"})
             if namespace == "self" and node in private_calls:
                 allowed = allowed | scene_names
-            if node.attr in BLOCKED_ATTRIBUTES or node.attr not in allowed or isinstance(node.ctx, ast.Store):
+            paired_store = node.attr == "target" and namespace in generated_targets
+            if node.attr == "target" and isinstance(node.ctx, ast.Store) and not paired_store:
+                raise ValueError("Assign .target only on a named object paired with generate_target()")
+            if (node.attr in BLOCKED_ATTRIBUTES or node.attr not in allowed
+                or isinstance(node.ctx, ast.Store) and not paired_store):
                 raise ValueError("Unsupported Manim API: " + node.attr)
         if isinstance(node, ast.comprehension) and node.is_async:
             raise ValueError("Unsupported Manim syntax: async comprehension")
@@ -344,7 +354,10 @@ Use the style guide colors only on shapes, outlines, particles and arrows. All
 Text/MarkupText and legend lettering must use a separate high-luminance color
 (relative luminance >= 0.45): #FFFFFF, #E2E8F0, #F5C542 or #7DD3FC. Keep a
 clear gap of at least 0.25 Manim units between label glyphs and shape outlines.
-Keep arrows out of text boxes; label each exact target nearby, inside, or with a
+Reserve a distinct anchor for each concurrently displayed label. A new phase or
+force label must avoid the side occupied by a persistent boundary label. Use a free
+side, the bottom, or clear interior space. Alternatively remove the old label
+before reusing its anchor. Keep arrows out of text boxes; label each exact target nearby, inside, or with a
 short leader. Match the guide's exact geometry and single/double outline count.
 If a label changes, use one slot and remove the old label with self.remove,
 FadeOut or ReplacementTransform. Add a result label only at or after its
@@ -367,8 +380,10 @@ Align any channels, paths and directional arrows with the actual crossing.
 For attached parts, rotate the whole connected group with rotate(..., about_point=anchor).
 Use bounded particle counts and a small number of deterministic self.play calls
 with AnimationGroup or LaggedStart. Do not use always_redraw, add_updater or large
-nested Transform chains. For a target, use obj.generate_target(); move obj.target;
-then play MoveToTarget(obj). Animate visible groups directly when no target is needed.
+nested Transform chains. Prefer mobject.animate.<method>(...) to ApplyMethod.
+Use bounded for ... in range(...) loops. While loops are rejected.
+For a target, call obj.generate_target(), update obj.target (or assign a replacement
+target to that same object), then play MoveToTarget(obj).
 Use a short, complete code module, avoid needless intermediate declarations and
 compute the timeline from the scene duration in seconds.
 Align physical changes to the state anchors. The wrapper handles small total

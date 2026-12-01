@@ -525,6 +525,8 @@ or dominant action in that shot. Reserve captions about other actions for the
 shots that depict those actions.
 When a shot should show a natural macro action, put its microscopic causal mechanism
 in another diagram and allocate a continuous shot to the macro action.
+For 3D structures choose distinct clean colors that stay readable in translucent
+scientific material. Avoid muddy, low-contrast tones on thick boundaries.
 Define one shared palette with 1–12 unique task entities, shape/geometry descriptions
 and #RRGGBB colors. Each repeated entity keeps its geometry and color across routes.
 Check these counts and ranges before returning JSON.

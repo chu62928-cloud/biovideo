@@ -12,6 +12,36 @@ NEGATIVE_TEXT = "text, labels, arrows, numbers, watermark"
 NEGATED = re.compile(r"\b(no|not|without|avoid|never|don't|cannot|mustn't|forbid|exclude)\b", re.I)
 
 
+MICRO_MATERIAL = ("Smooth, clean, softly translucent biomedical gel or frosted-glass material "
+                  "with crisp cross-sectional edges and soft scientific lighting.")
+PALE_MATRIX = "clean, uniform, softly translucent pale interior matrix"
+MICRO_TEXTURE_EXCLUSIONS = ("lumpy fleshy texture", "wrinkled skin", "rough bark", "porous bread crust",
+                            "dark hollow cavern", "grotesque organic folds")
+MICRO_SUBJECT = re.compile(r"\b(?:microscopic|subcellular|organelle[s]?|cellular|cells?|membranes?)\b", re.I)
+EMPTY_INTERIOR = re.compile(r"\b(?:(?:empty|hollow) (?:cellular |cell )?interior|"
+                            r"dark hollow cavern)\b", re.I)
+INTERIOR_GUIDANCE = """For a microscopic or subcellular cross-section, use smooth,
+clean, softly translucent biomedical gel or frosted glass with crisp section edges.
+Where the contract specifies a filled interior with no modeled particles or extra
+objects, describe a clean, uniform, softly translucent pale interior matrix.
+Avoid wording that depicts it as an empty or hollow interior. Preserve genuinely
+open channels, lumens, prescribed material, and all required spatial relationships.
+Avoid lumpy fleshy textures, coarse surfaces, or cavern-like shadows in the fill."""
+
+
+def microscopic_render(spec, scene):
+    contract = (scene or {}).get("observable_contract", {})
+    fields = [spec.get("entity_morphology", ""), (scene or {}).get("title", ""),
+              *(contract.get(key, "") for key in ("initial_state", "end_state"))]
+    return any(isinstance(field, str) and MICRO_SUBJECT.search(field) for field in fields)
+
+
+def material_description(text, microscopic):
+    if microscopic:
+        return EMPTY_INTERIOR.sub(PALE_MATRIX, text)
+    return text
+
+
 def positive_fragment(text):
     fragments = re.split(r"[.!?;\n]+", text)
     return ". ".join(f.strip() for f in fragments if f.strip() and not NEGATED.search(f))
@@ -37,17 +67,20 @@ def camera_without_backdrop(camera):
 
 
 def visual_prompt(spec, moving, scene=None):
-    description = positive_fragment(spec["entity_morphology"])
-    camera = positive_fragment(spec["camera_and_lighting"])
-    action = positive_fragment(spec["single_motion_action"]) if moving else ""
+    microscopic = microscopic_render(spec, scene)
+    description = positive_fragment(material_description(spec["entity_morphology"], microscopic))
+    camera = positive_fragment(material_description(spec["camera_and_lighting"], microscopic))
+    action = positive_fragment(material_description(spec["single_motion_action"], microscopic)) if moving else ""
     camera = camera_without_backdrop(camera)
     camera = ". ".join(filter(None, (camera, "Pure dark scientific studio background")))
-    return " ".join(part for part in (CLEAN_VISUAL, description, action, camera) if part)
+    return " ".join(part for part in (CLEAN_VISUAL, description, MICRO_MATERIAL if microscopic else "", action, camera) if part)
 
 
 def negative_prompt(spec, scene):
     clauses = [NEGATIVE_TEXT] + [re.sub(r"^(?:no|avoid|without)\s+", "", text, flags=re.I)
                                   for text in spec.get("negative_constraints", [])]
+    if microscopic_render(spec, scene):
+        clauses[1:1] = MICRO_TEXTURE_EXCLUSIONS
     return ", ".join(dict.fromkeys(clauses))[:500]
 
 
@@ -112,7 +145,7 @@ continuous and the subject entirely inside it. Use no negatives in the descripti
 For motion describe one coherent action, the physical transition, and final state;
 preserve the declared boundary/shape relationships and relative timing across states.
 In a five or six second shot center on one directional change, not opposed actions. Repair feedback may contain guesses or conflicting
-proposals; retain the factual defect and follow the current scene contract.""" + "\n" + SUBJECT_SCOPE, context)
+proposals; retain the factual defect and follow the current scene contract.""" + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE, context)
                 action = proposal.get("single_motion_action", "")
                 valid = (all(isinstance(proposal.get(field), str) and proposal[field].strip()
                              for field in ("entity_morphology", "camera_and_lighting"))
@@ -130,7 +163,7 @@ proposals; retain the factual defect and follow the current scene contract.""" +
                 elif repeated:
                     review = {"decision": "REVISE", "actionable_fix": "Normalized specification repeated"}
                 else:
-                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase] + "\n" + SUBJECT_SCOPE,
+                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase] + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE,
                                       context | {"spec": spec, "actual_positive_prompt": ". ".join(filter(None, (
                                           positive_fragment(spec["entity_morphology"]),
                                           positive_fragment(spec["single_motion_action"]) if phase == "motion" else "",
