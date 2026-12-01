@@ -42,14 +42,14 @@ def test_generative_visual_aesthetics_guards_against_fleshy_hollow_artifacts(tmp
             "negative_constraints": [], "no_text_constraint": True}
 
     def ask(stage, prompt, context):
-        assert "frosted glass" in prompt and "pale interior matrix" in prompt
+        assert "matte flat fills" in prompt and "pale interior matrix" in prompt
         if stage == "visual_spec":
             return spec
         return {"decision": "PASS"}
 
     assert VisualSpecCompiler(ask).compile(tmp_path, scene, {"claims": []}, phase="initial") == spec
     positive = visual_prompt(spec, False, scene)
-    assert "softly translucent biomedical gel" in positive
+    assert "2D flat vector" in positive
     assert "pale interior matrix" in positive and "hollow interior" not in positive
     negative = negative_prompt(spec, scene)
     assert "lumpy fleshy texture" in negative and "dark hollow cavern" in negative

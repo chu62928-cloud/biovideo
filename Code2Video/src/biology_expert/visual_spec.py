@@ -1,44 +1,49 @@
 """Compile independent initial-frame and motion specifications."""
 import re
 
-from .scene_plan import scene_context
+from .scene_plan import MICRO, infer_visual_scale, locked_layer_palette, scene_context, scope_entity_style_guide
 from .state import digest
 from .v6_state import load, save
 
-CLEAN_VISUAL = "Clean 3D biomedical scientific illustration."
+CLEAN_VISUAL = "Realistic scientific studio rendering."
 FIELDS = ("entity_morphology", "single_motion_action", "camera_and_lighting",
           "negative_constraints", "no_text_constraint")
 NEGATIVE_TEXT = "text, labels, arrows, numbers, watermark"
 NEGATED = re.compile(r"\b(no|not|without|avoid|never|don't|cannot|mustn't|forbid|exclude)\b", re.I)
 
 
-MICRO_MATERIAL = ("Smooth, clean, softly translucent biomedical gel or frosted-glass material "
-                  "with crisp cross-sectional edges and soft scientific lighting.")
-PALE_MATRIX = "clean, uniform, softly translucent pale interior matrix"
-MICRO_TEXTURE_EXCLUSIONS = ("lumpy fleshy texture", "wrinkled skin", "rough bark", "porous bread crust",
-                            "dark hollow cavern", "grotesque organic folds")
-MICRO_SUBJECT = re.compile(r"\b(?:microscopic|subcellular|organelle[s]?|cellular|cells?|membranes?)\b", re.I)
-EMPTY_INTERIOR = re.compile(r"\b(?:(?:empty|hollow) (?:cellular |cell )?interior|"
-                            r"dark hollow cavern)\b", re.I)
-INTERIOR_GUIDANCE = """For a microscopic or subcellular cross-section, use smooth,
-clean, softly translucent biomedical gel or frosted glass with crisp section edges.
-Where the contract specifies a filled interior with no modeled particles or extra
-objects, describe a clean, uniform, softly translucent pale interior matrix.
-Avoid wording that depicts it as an empty or hollow interior. Preserve genuinely
-open channels, lumens, prescribed material, and all required spatial relationships.
-Avoid lumpy fleshy textures, coarse surfaces, or cavern-like shadows in the fill."""
+MICRO_STYLE = ("Clean 2D flat vector scientific textbook illustration, BioRender-style orthographic "
+               "cross-section diagram, crisp solid outlines, distinct matte flat color fills for each "
+               "structural layer, pure dark clean background")
+MICRO_TEXTURE_EXCLUSIONS = (
+    "3D render", "glossy glass", "translucent gel", "frosted plastic", "glowing neon aura",
+    "soap bubble sheen", "photorealistic 3D depth", "dramatic rim lighting", "perspective tilt",
+    "lumpy fleshy texture", "dark hollow cavern",
+)
+EMPTY_INTERIOR = re.compile(r"\b(?:(?:empty|hollow) (?:cellular |cell )?interior|dark hollow cavern)\b", re.I)
+DEPTH_STYLE = re.compile(r"\b(?:3D|glass|gel|glossy|translucent|frosted|neon)\b", re.I)
+MICRO_GUIDANCE = """Use an orthographic 2D flat vector section with crisp solid contours and
+distinct matte flat fills. Preserve visible topology. Where the contract specifies a
+filled interior, use a uniform matte pale interior matrix. Preserve open channels
+and other declared openings. Apply each locked_layer_palette color to its named
+visible layer in outside-to-inside order. In review, a generic circle replacing a
+declared noncircular outline, a missing declared layer, flattened color distinctions,
+or reflective depth obscuring structure must fail morphology_pass."""
+MACRO_GUIDANCE = "Use realistic studio rendering of the complete external subject with clean dark margins."
 
 
 def microscopic_render(spec, scene):
-    contract = (scene or {}).get("observable_contract", {})
-    fields = [spec.get("entity_morphology", ""), (scene or {}).get("title", ""),
-              *(contract.get(key, "") for key in ("initial_state", "end_state"))]
-    return any(isinstance(field, str) and MICRO_SUBJECT.search(field) for field in fields)
+    scene = scene or {}
+    guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
+    if infer_visual_scale(scene, guide) == MICRO:
+        return True
+    return not scene and infer_visual_scale({"title": spec.get("entity_morphology")}, []) == MICRO
 
 
 def material_description(text, microscopic):
     if microscopic:
-        return EMPTY_INTERIOR.sub(PALE_MATRIX, text)
+        text = EMPTY_INTERIOR.sub("uniform matte pale interior matrix", text)
+        text = " ".join(DEPTH_STYLE.sub("", text).split())
     return text
 
 
@@ -88,10 +93,18 @@ def visual_prompt(spec, moving, scene=None):
         f"{look['layer_order']}; material: {look['material']}; layer colors: {', '.join(look['layer_palette'])}."
         for record in anchors.values() for look in (record["appearance"],)
     )
+    if microscopic:
+        scoped = scope_entity_style_guide(scene or {}, (scene or {}).get("entity_style_guide", []))
+        palette = locked_layer_palette(scene or {}, scoped)
+        if palette:
+            layers = " / ".join(f"{layer['entity_name']}: {layer['geometry']} {layer['color']}"
+                                for layer in palette)
+            established += " Locked layers from outside inward: " + layers + "."
+        established = material_description(established, True)
     action = positive_fragment(material_description(spec["single_motion_action"], microscopic)) if moving else ""
     camera = camera_without_backdrop(camera)
     camera = ". ".join(filter(None, (camera, "Pure dark scientific studio background")))
-    return " ".join(part for part in (CLEAN_VISUAL, description, established, MICRO_MATERIAL if microscopic else "", action, camera) if part)
+    return " ".join(part for part in (MICRO_STYLE if microscopic else CLEAN_VISUAL, description, established, action, camera) if part)
 
 
 def negative_prompt(spec, scene):
@@ -165,6 +178,7 @@ class VisualSpecCompiler:
         context = scene_context(scene, facts) | {"repair_feedback": defect, "phase": phase}
         if scene.get("shared_appearance_lock"):
             context["shared_appearance_lock"] = scene["shared_appearance_lock"]
+        style = MICRO_GUIDANCE if microscopic_render({}, scene) else MACRO_GUIDANCE
         key = digest(context)
         seen = set()
         best = None
@@ -185,7 +199,7 @@ continuous and describe any subject features that the camera can actually see.
 For motion describe one coherent action, the physical transition, and final state;
 preserve the declared boundary/shape relationships and relative timing across states.
 In a five or six second shot center on one directional change, not opposed actions. Repair feedback may contain guesses or conflicting
-proposals; retain the factual defect and follow the current scene contract.""" + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE + "\n" + VISIBLE_SURFACES + "\n" + FULL_SUBJECT_FRAMING + "\n" + MORPHOLOGY_FIDELITY, context)
+proposals; retain the factual defect and follow the current scene contract.""" + "\n" + SUBJECT_SCOPE + "\n" + style + "\n" + VISIBLE_SURFACES + "\n" + FULL_SUBJECT_FRAMING + "\n" + MORPHOLOGY_FIDELITY, context)
                 action = proposal.get("single_motion_action", "")
                 valid = (all(isinstance(proposal.get(field), str) and proposal[field].strip()
                              for field in ("entity_morphology", "camera_and_lighting"))
@@ -203,7 +217,7 @@ proposals; retain the factual defect and follow the current scene contract.""" +
                 elif repeated:
                     review = {"decision": "REVISE", "actionable_fix": "Normalized specification repeated"}
                 else:
-                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase] + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE + "\n" + VISIBLE_SURFACES + "\n" + FULL_SUBJECT_FRAMING + "\n" + MORPHOLOGY_FIDELITY,
+                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase] + "\n" + SUBJECT_SCOPE + "\n" + style + "\n" + VISIBLE_SURFACES + "\n" + FULL_SUBJECT_FRAMING + "\n" + MORPHOLOGY_FIDELITY,
                                       context | {"spec": spec, "actual_positive_prompt": ". ".join(filter(None, (
                                           positive_morphology(spec["entity_morphology"]),
                                           positive_fragment(spec["single_motion_action"]) if phase == "motion" else "",
@@ -211,6 +225,8 @@ proposals; retain the factual defect and follow the current scene contract.""" +
                                       )))})
                 record = {"context_sha256": key, "spec": spec, "review": review, "valid": valid,
                           "phase": phase, "spec_sha256": candidate_hash, "duplicate": repeated,
+                          **{field: context[field] for field in ("visual_scale", "locked_layer_palette",
+                                                                "entity_visual_anchor") if field in context},
                           "passed": review.get("decision") == "PASS"}
                 save(path, record)
             if record["context_sha256"] != key:

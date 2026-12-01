@@ -177,11 +177,13 @@ class WanVisualEngine:
 
 
 def review_keyframe(models, scene, spec, keyframe, *, references=()):
-    from .scene_plan import scope_entity_style_guide
-    from .visual_spec import MORPHOLOGY_FIDELITY
+    from .scene_plan import MICRO, infer_visual_scale, locked_layer_palette, scope_entity_style_guide
+    from .visual_spec import MACRO_GUIDANCE, MICRO_GUIDANCE, MORPHOLOGY_FIDELITY
 
     guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
-    context = {"entity_style_guide": guide,
+    scale = infer_visual_scale(scene, guide)
+    palette = locked_layer_palette(scene, guide) if scale == MICRO else []
+    context = {"entity_style_guide": guide, "visual_scale": scale, "locked_layer_palette": palette,
                "visual_morphology_reference": scope_entity_style_guide(
                    scene, scene.get("visual_morphology_reference", [])),
                "entity_visual_anchor": scene.get("entity_visual_anchor", {}), "entity_morphology": spec["entity_morphology"],
@@ -200,10 +202,6 @@ must visibly demonstrate the specified spatial relationship. Reject separated bo
 missing contacts, or subjects in front of or outside their required enclosing space. Ambiguous or uninspectable containment must fail.
 On a topology failure, name the concrete composition change needed. Isolated subjects with
 no container must still have coherent spatial relationships.
-For actionable feedback on a filled microscopic interior, describe the expected
-uniform pale translucent matrix and preserve declared objects and spatial relations.
-Use that wording instead of an empty or hollow interior when no separate particles
-are required. Preserve intentionally open lumens and actual required material.
 Context: """ + json.dumps(context, ensure_ascii=False)
     prompt += "\n" + MORPHOLOGY_FIDELITY + (
         " Set morphology_pass = false if the actual image violates that geometry, topology or appearance."
@@ -212,6 +210,7 @@ Context: """ + json.dumps(context, ensure_ascii=False)
         " If an external subject is clipped at the tip, apex, base or a key moving end, "
         "set spatial_topology_pass = false and ask for wider framing."
     )
+    prompt += "\n" + (MICRO_GUIDANCE if scale == MICRO else MACRO_GUIDANCE)
     if references:
         from .textbook_figures import ROLE_GUIDANCE
 
@@ -221,5 +220,5 @@ Context: """ + json.dumps(context, ensure_ascii=False)
     flags = ("morphology_pass", "no_embedded_text_pass", "spatial_topology_pass")
     if context["entity_visual_anchor"]:
         review["entity_visual_anchor"] = context["entity_visual_anchor"]
-    return review | {"keyframe_sha256": digest(keyframe), "textbook_reference_sha256": [digest(path) for path in references],
+    return review | {"visual_scale": scale, "locked_layer_palette": palette, "keyframe_sha256": digest(keyframe), "textbook_reference_sha256": [digest(path) for path in references],
                      "passed": all(review.get(name) is True for name in flags)}

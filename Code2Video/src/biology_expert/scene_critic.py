@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from .code2video_adapter import probe
 from .overlay_composer import ffmpeg, font, layout_report
-from .scene_plan import DIAGRAM, scene_context
+from .scene_plan import DIAGRAM, MICRO, scene_context\nfrom .visual_spec import MICRO_GUIDANCE
 from .state import digest
 
 MIN_PIXEL_MOTION = .00065
@@ -107,7 +107,7 @@ def l0_feedback(report):
                                "otherwise reverse those directions. Keep at least 0.12 horizontal or 0.08 vertical clearance.")
                 elif issue["type"] == "text_border_overlap":
                     advice += " Move the label inward or outward perpendicular to the intersecting edge."
-                elif issue["type"] != "auxiliary_box_border_overlap":
+                elif issue["type"] not in {"auxiliary_box_border_overlap", "particle_substructure_overlap"}:
                     advice += " Move the label above or below the swept path, clear of both bounding boxes."
             notes.append(f"Canvas {issue['type']}{where}{' (' + objects + ')' if objects else ''}. {advice}")
     return " ".join(notes + ([report["error"]] if report.get("error") else []))
@@ -163,6 +163,9 @@ def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=N
             "set mechanism_pass = false and specify the required relative boundary motion."
         )
     )
+    context = scene_context(scene, facts)
+    if not diagram and context.get("visual_scale") == MICRO:
+        clarity_rules += "\n" + MICRO_GUIDANCE
     final_visual_flag = "visual_clarity_pass" if diagram else "no_embedded_text_pass"
     prompt = """Inspect four chronological timestamps from this actual composed scene.
 The controlled title and bottom subtitle tracks and the grid timestamp strips are
@@ -183,7 +186,7 @@ Assess only the scene's frozen claims. Require causal conditions to be visible b
 A caption or condition label must match the current biological state, and stale state labels fail.
 For a quantitative diagram, also check that
 visual encodings do not imply invented measurements. For uncertainty use a local time range.
-""".replace("VISUAL_FLAG", final_visual_flag) + clarity_rules + "\nContext: " + json.dumps(scene_context(scene, facts) | {"supplemental_evidence": supplement},
+""".replace("VISUAL_FLAG", final_visual_flag) + clarity_rules + "\nContext: " + json.dumps(context | {"supplemental_evidence": supplement},
                            ensure_ascii=False)
     if references:
         from .textbook_figures import ROLE_GUIDANCE

@@ -39,6 +39,28 @@ def padded(box):
     return [box[0]-x, box[1]-y, box[2]+x, box[3]+y]
 
 
+def _contains(outer, inner):
+    return outer[0] <= inner[0] and outer[1] <= inner[1] and inner[2] <= outer[2] and inner[3] <= outer[3]
+
+
+def _particle_overlaps(objects, canvas_area):
+    closed = [(item, intersection(item["box"], item["box"]))
+              for item in objects if item.get("closed_outline")]
+    containers = [item["box"] for item, area in closed if area >= .05 * canvas_area]
+    structures = [(item, area) for item, area in closed if area >= .008 * canvas_area and any(
+        _contains(outer, item["box"]) and intersection(outer, outer) >= 1.25 * area
+        for outer in containers)]
+    for marker, area in closed:
+        if not marker.get("marker_shape") or marker.get("active_transit"):
+            continue
+        for structure, structure_area in structures:
+            if .0 < area <= .10 * structure_area and any(
+                _segment_intersects(start, end, marker["box"], inset=-.02)
+                for start, end in structure["closed_outline"]
+            ):
+                yield marker, structure
+
+
 def inspect_frame(objects, safe_box, time_s):
     """Boxes use displayed Manim axes; time refers to the scene video timeline."""
     flagged = []
@@ -74,6 +96,11 @@ def inspect_frame(objects, safe_box, time_s):
                for start, end in primary.get("outline_segments", [])):
             issue("auxiliary_box_border_overlap", [primary, auxiliary],
                   actionable_fix="Move the auxiliary box outside the main container bounds into clear space.")
+    for marker, structure in _particle_overlaps(objects, canvas_area):
+        x0, y0, x1, y1 = marker["box"]
+        issue("particle_substructure_overlap", [marker, structure],
+              particle_center=[round((x0 + x1) / 2, 3), round((y0 + y1) / 2, 3)],
+              actionable_fix="Place the resting marker clear of the internal outline with a geometric exclusion margin.")
     for shape in (item for item in objects if item["kind"] in {"shape", "arrow"}):
         box = shape["box"]
         area = intersection(box, box)

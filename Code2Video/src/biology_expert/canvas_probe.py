@@ -5,7 +5,7 @@ import weakref
 from pathlib import Path
 
 import numpy as np
-from manim import Polygon, Rectangle, Arrow, MarkupText, Text, VMobject, config
+from manim import Dot, Ellipse, Polygon, Rectangle, RegularPolygon, Arrow, MarkupText, Text, VMobject, config
 
 if __package__:
     from .canvas_geometry import TEXT_PADDING, frame_sample_times, geometry_motion, implausible_duration, inspect_frame, needs_timeline_padding
@@ -78,6 +78,14 @@ def drawing_objects(scene):
                 if len(vertices) >= 3:
                     item["outline_segments"] = list(zip(vertices, vertices[1:] + vertices[:1]))
 
+            item["marker_shape"] = isinstance(obj, (Dot, Polygon, RegularPolygon))
+            if isinstance(obj, (Ellipse, Polygon, Rectangle, RegularPolygon)):
+                if item.get("outline_segments"):
+                    item["closed_outline"] = item["outline_segments"]
+                else:
+                    vertices = [obj.point_from_proportion(i / 32)[:2].tolist() for i in range(33)]
+                    item["closed_outline"] = list(zip(vertices, vertices[1:]))
+
     return objects
 
 
@@ -139,6 +147,12 @@ class CanvasAuditMixin:
                     self._audit_finished_tracks.append((entry[1], entry[2]))
                 entry = (weakref.ref(obj), item["name"], [])
             if entry[2]:
+                previous_time, prior_box = entry[2][-1]
+                elapsed = timestamp - previous_time
+                displacement = max(abs((item["box"][axis] + item["box"][axis + 2]
+                                        - prior_box[axis] - prior_box[axis + 2]) / 2)
+                                   for axis in (0, 1))
+                item["active_transit"] = elapsed > 0 and displacement > max(.035, .35 * elapsed)
                 item["moving"] = max(abs(a-b) for a,b in zip(entry[2][0][1], item["box"])) >= .10
             entry[2].append((timestamp, item["box"]))
             active[identity] = entry

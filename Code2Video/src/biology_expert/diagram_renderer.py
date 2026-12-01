@@ -394,6 +394,15 @@ Never add undeclared auxiliary boxes or empty decorative frames. A declared
 component must contain a visible working indicator or legend entries. Put its
 entire bounding box outside the primary subject's bounding box in a clear
 safe area throughout the animation. Use qualitative values only when declared.
+Filter candidate particle coordinates using a deterministic exclusion zone around
+each internal closed structure, expanding its bounding box by the marker radius
+and a visual margin. Preserve explicitly declared contents inside their safe
+interiors and staged boundary-crossing actions. Label each significant inner
+structure directly or with a short leader. For two or more distinct particle
+identities, add a compact legend in clear space outside the main container. Put
+each internal state label inside the region in clear space or point a short
+leader into it. Use a symmetric stroke style along a closed boundary unless
+the contract explicitly distinguishes one side.
 Align same-height labels to their own region centers and shorten or stagger them.
 Do not crowd multiple long labels onto one top edge. Keep labels clear of outlines,
 sliders and other foreground shapes throughout the motion.

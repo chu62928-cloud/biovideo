@@ -115,6 +115,8 @@ def _check_style_guide(value, report):
             seen.add(entity.strip().casefold())
         if not isinstance(shape, str) or not 1 <= len(shape.strip()) <= 100:
             report(f"{path}.geometry", _length(shape), "1–100 characters")
+        if "layer_order" in item and (type(item["layer_order"]) is not int or item["layer_order"] < 1):
+            report(f"{path}.layer_order", item["layer_order"], "a positive outer-to-inner layer position")
         if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
             report(f"{path}.color", color, "a #RRGGBB color")
 
@@ -157,14 +159,60 @@ def scope_entity_style_guide(scene, full_guide):
     )]
 
 
+MICRO, MACRO = "micro_cellular", "macro_organism"
+MICRO_SCALE = re.compile(r"\b(?:microscopic|microcellular|subcellular|cellular|cells?|membranes?|organelles?|molecular|molecules?)\b", re.I)
+MACRO_SCALE = re.compile(r"\b(?:macroscopic|whole (?:body|organism|organ|specimen)|posture|limb|gait|organ-scale|tissue-scale)\b", re.I)
+
+
+def infer_visual_scale(scene, scoped_style_guide):
+    explicit = scene.get("visual_scale")
+    if explicit in (MICRO, MACRO):
+        return explicit
+    contract = scene.get("observable_contract", {})
+    groups = ((scene.get("title"), scene.get("design")),
+              (contract.get("initial_state"), contract.get("end_state")),
+              (value for row in scoped_style_guide
+               for value in (row.get("entity"), row.get("geometry"))))
+    for group in groups:
+        description = " ".join(value for value in group if isinstance(value, str)).replace("_", " ")
+        if MICRO_SCALE.search(description):
+            return MICRO
+        if MACRO_SCALE.search(description):
+            return MACRO
+    return MACRO
+
+
+def locked_layer_palette(scene, guide):
+    ordered = sorted(guide, key=lambda row: row.get("layer_order", 99))
+    rows = []
+    anchors = scene.get("entity_visual_anchor", {})
+    for item in ordered:
+        anchor = anchors.get(entity_key(item["entity"]), {}).get("appearance", {})
+        colors = anchor.get("layer_palette", [])
+        geometry = anchor.get("outline_geometry", item["geometry"])
+        for index, color in enumerate(colors or [item["color"]]):
+            rows.append({"entity_name": item["entity"], "geometry": geometry if index == 0 else
+                         f"Layer {index + 1} in approved topology: {anchor['layer_order']}", "color": color.upper()})
+        if item["color"].upper() not in {row["color"] for row in rows if row["entity_name"] == item["entity"]}:
+            rows.append({"entity_name": item["entity"], "geometry": item["geometry"], "color": item["color"].upper()})
+    return rows
+
+
 def scene_context(scene, facts):
     guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
     reference = scope_entity_style_guide(scene, scene.get("visual_morphology_reference", []))
     ids = set(scene["observable_contract"]["claim_ids"])
     anchors = scene.get("entity_visual_anchor", {})
+    visual = {}
+    if scene.get("modality_route") == GENERATIVE or scene.get("visual_scale") in (MICRO, MACRO):
+        scale = infer_visual_scale(scene, guide + reference)
+        visual["visual_scale"] = scale
+        if scale == MICRO:
+            visual["locked_layer_palette"] = locked_layer_palette(scene, guide)
     return {
+        **visual,
         **({"entity_visual_anchor": anchors} if anchors else {}),
-        "scene": scene | {"entity_style_guide": guide, "visual_morphology_reference": reference},
+        "scene": scene | visual | {"entity_style_guide": guide, "visual_morphology_reference": reference},
         "visual_morphology_reference": reference,
         "entity_style_guide": guide,
         "state_time_anchors": [{k: state[k] for k in ("state_id", "start", "end", "visual_state")
@@ -454,6 +502,9 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             routes.add(route)
             if backend == "manim" and route != DIAGRAM:
                 report("modality_route", route, f"{DIAGRAM} for the Manim backend")
+        scale = scene.get("visual_scale")
+        if scale is not None and scale not in (MICRO, MACRO):
+            report("visual_scale", scale, f"{MICRO} or {MACRO}")
         duration = scene.get("duration")
         floor = MIN_SCENE_DURATION[route] if valid_route else min(MIN_SCENE_DURATION.values())
         if type(duration) is not int or not floor <= duration <= ceiling:
@@ -504,6 +555,8 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         timeline.append({
             **{key: scene[key] for key in ("title", "design", "modality_route", "duration", "observable_contract")},
             **({"diagram_labels": labels} if "diagram_labels" in scene else {}),
+            **({"visual_scale": infer_visual_scale(scene, scope_entity_style_guide(scene, styles))}
+                if route == GENERATIVE and isinstance(styles, list) and not errors else {}),
             "states": scene["states"], "captions": timed, "route_reason": scene.get("route_reason", ""),
             "entity_style_guide": styles, "continuity_from_scene_id": continuity, "scene_id": sid, "start": start, "end": start + duration,
         })
@@ -550,8 +603,8 @@ def _grade_plan_audit(response):
 
 
 def plan(task, facts, ask, event=None, *, morphology_reference=()):
-    prompt = """Build a storyboard using only frozen claims. Return JSON {entity_style_guide:[{entity,geometry,color}],scenes:[{
-title, design, duration, modality_route, route_reason, diagram_labels:[string],
+    prompt = """Build a storyboard using only frozen claims. Return JSON {entity_style_guide:[{entity,geometry,color,layer_order?}],scenes:[{
+title, design, duration, modality_route, visual_scale?, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
 Choose any allowed_scene_counts value from timing. Use integer durations within
@@ -582,8 +635,10 @@ or dominant action in that shot. Reserve captions about other actions for the
 shots that depict those actions.
 Use a dedicated generated shot for natural macro action. Show its causal
 mechanism separately using the same modality taxonomy.
-For 3D structures choose distinct clean colors that stay readable in translucent
-scientific material. Avoid muddy, low-contrast tones on thick boundaries.
+For generated shots declare visual_scale as micro_cellular for microscopic sections
+or macro_organism for natural external views. Give visible nested style entities
+a layer_order from outermost to innermost and name them in the scene contract.
+Use distinct flat HEX fills for microscopic layers and realistic external forms.
 Define one shared palette with 1–12 unique task entities, shape/geometry descriptions
 and #RRGGBB colors. Each repeated entity keeps its geometry and color across routes.
 Check these counts and ranges before returning JSON.
@@ -603,7 +658,8 @@ change of conditions within the scene, declare non-overlapping states and bind a
 state-specific captions to their state_id (omit it for all-scene captions).
 """ + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION
     prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide.
-Set continuity_from_scene_id to an earlier generated scene ID when the same physical
+Prefer the immediately preceding compatible generated shot. Set continuity_from_scene_id
+to an earlier generated scene ID when the same physical
 subject persists and the prior end pose directly matches this initial state, even
 across intervening diagram shots. Otherwise set null. Reuse the exact shared entity
 colors and boundary definitions across generated views of the same subject."""
