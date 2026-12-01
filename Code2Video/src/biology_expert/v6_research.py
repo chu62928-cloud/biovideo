@@ -53,7 +53,9 @@ Use only the routes listed in available_tiers. If TEXTBOOK is available and
 initial chapters covered part of the task, prefer a textbook gap search when
 additional introductory chapters could cover missing_mechanisms. If already on
 TEXTBOOK, use rewrite_query and provide both missing mechanism terms and broader
-chapter-level terms. Use EUROPE_PMC for scientific detail when available.
+chapter-level terms. During the first replan, when textbook_partial_gap_candidates
+are available, stay on TEXTBOOK and use rewrite_query for those missing mechanisms.
+Use EUROPE_PMC after the textbook gap search fails or has no further relevant chapters.
 Use rewrite_query to search the current tier again with new terms. Never reuse failed
 passages for a full extraction and re-review. Partial fact repair is allowed only
 if the reviewer explicitly found sufficient existing evidence, no missing mechanism
@@ -253,6 +255,26 @@ def _bind(draft, passages):
                     "learning_objectives": _normalize_objectives(draft.get("learning_objectives", []))}
 
 
+def textbook_partial_gap_candidates(retriever, history, gap, excluded):
+    if (len(history) != 1 or history[0]["source_route"] != TEXTBOOK
+        or not any(row.get("accepted") for row in history[0].get("filters", []))
+        or not (gap or {}).get("missing_mechanisms")):
+        return []
+    try:
+        pool, _ = retriever.textbook_candidates(gap["missing_mechanisms"], excluded=excluded)
+    except SOURCE_ERRORS:
+        return []
+    return [row for row in pool if row.get("canonical_url") and row["canonical_url"] not in excluded]
+
+
+def prioritize_textbook_gap(proposal, candidates, gap):
+    if not candidates:
+        return proposal
+    queries = [*gap["missing_mechanisms"], *_queries(proposal)]
+    return proposal | {"action": "rewrite_query", "source_route": TEXTBOOK,
+                       "search_queries": list(dict.fromkeys(queries))[:4]}
+
+
 def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=False):
     frozen = root / "fact_sheet.json"
     facts = load(frozen)
@@ -291,10 +313,19 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             available = [tier for tier in tier_order if tier not in unreachable]
             if not available:
                 break
+            textbook_gap = (textbook_partial_gap_candidates(retriever, history, gap, attempted_urls | rejected_urls)
+                            if route == TEXTBOOK and TEXTBOOK in available else [])
             proposal = ask("research_replan", REPLAN.replace("__AVAILABLE_TIERS__", "|".join(available)), {"task": task, "source_route": route,
                 "research_gap": gap, "history": history, "attempted_targets": sorted(attempted_urls | tried_queries),
                 "rejected_urls": sorted(rejected_urls), "unreachable_tiers": sorted(unreachable),
-                "available_tiers": available})
+                "available_tiers": available, "textbook_partial_gap_candidates": textbook_gap[:6]})
+            if textbook_gap:
+                original = proposal.get("action")
+                proposal = prioritize_textbook_gap(proposal, textbook_gap, gap)
+                event("research_replan", "TEXTBOOK_GAP_PRIORITY", {
+                    "round": index, "original_action": original,
+                    "available_candidates": len(textbook_gap), "search_queries": proposal["search_queries"],
+                })
             action = proposal.get("action")
             proposed_tier = proposal.get("source_route")
             if action == "switch_source_tier" and proposed_tier == route:

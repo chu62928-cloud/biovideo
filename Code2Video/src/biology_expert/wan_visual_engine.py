@@ -176,7 +176,10 @@ class WanVisualEngine:
 
 
 def review_keyframe(models, scene, spec, keyframe):
-    context = {"entity_morphology": spec["entity_morphology"],
+    from .scene_plan import scope_entity_style_guide
+
+    guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
+    context = {"entity_style_guide": guide, "entity_morphology": spec["entity_morphology"],
                "forbidden_errors": scene["observable_contract"]["forbidden_errors"],
                "initial_state": scene["observable_contract"]["initial_state"]}
     review = models.vision("keyframe_review", """Inspect this actual no-text biomedical image.

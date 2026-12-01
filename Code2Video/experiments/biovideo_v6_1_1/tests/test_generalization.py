@@ -55,7 +55,9 @@ def test_general_modality_routing_across_unseen_topics(topic, route):
     result = plan({"request": topic, "duration": 18, "backend": "auto"}, FACTS, ask)
     main = result["scenes"][0]
     assert main["modality_route"] == route
-    assert scene_context(main, FACTS)["entity_style_guide"] == STYLE
+    assert result["entity_style_guide"] == STYLE
+    context = scene_context(main, FACTS)
+    assert context["entity_style_guide"] == context["scene"]["entity_style_guide"]
     assert scene_context(main, FACTS)["state_time_anchors"][1]["start"] == 3
 
 

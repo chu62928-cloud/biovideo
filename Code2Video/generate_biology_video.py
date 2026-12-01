@@ -51,9 +51,9 @@ def main():
         parser.error("--request is required for a new task")
     engine = args.engine or (existing.get("engine", "v5.1") if existing else
                              ("v6" if 15 <= args.duration <= 40 and args.workflow == "agent" else "v5.1"))
-    duration_range, max_budget = ((15, 40), 40) if engine == "v6" else ((6, 120), 10)
+    duration_range, max_budget = ((15, 40), 45) if engine == "v6" else ((6, 120), 10)
     budget = (args.budget if args.budget is not None else
-              existing.get("budget", max_budget) if existing else max_budget)
+              existing.get("budget", max_budget) if existing else min(max_budget, 40))
     if not duration_range[0] <= args.duration <= duration_range[1] or not 1 <= budget <= max_budget:
         parser.error(f"{engine}: duration {duration_range[0]}–{duration_range[1]}, "
                      f"text requests 1–{max_budget}")

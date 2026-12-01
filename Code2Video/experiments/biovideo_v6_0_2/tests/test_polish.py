@@ -31,7 +31,7 @@ def test_wan_parameters_physically_separate(tmp_path):
     assert "jagged cyan" in image["parameters"]["negative_prompt"]
     image_generic = engine.image_request({}, SPEC)
     assert image_generic["input"]["messages"][0]["content"][0]["text"].count(
-        "Show only the required initial state.") == 1
+        "Show only the required initial state.") == 0
     video = engine.video_request(VESSEL, SPEC, key)
     assert "negative_prompt" not in video["input"] and "negative_prompt" not in video["parameters"]
     assert "jagged cyan" not in video["input"]["prompt"]

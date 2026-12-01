@@ -1,5 +1,6 @@
 """Provider calls with a persistent Phase 1 budget."""
 import base64
+import ast
 import json
 import re
 import os
@@ -11,7 +12,7 @@ from .state import digest
 from .transport import http_status, retry_transport
 from .v6_state import load, save
 
-CAPS = {"deepseek": 40, "wan_t2i": 6, "wan_i2v": 4, "qwen": 12}
+CAPS = {"deepseek": 45, "wan_t2i": 6, "wan_i2v": 4, "qwen": 12}
 QWEN_SCENE_CAPS = {"keyframe_review": 3, "l1_review": 2, "l2_review": 1}
 
 
@@ -189,6 +190,16 @@ def decode_diagram_response(raw):
         return {"code": can_run[0] + "\n"}
     if len(can_run) > 1:
         raise ValueError("Multiple diagram code blocks are ambiguous")
+    if not codes and not blocks:
+        source = raw.strip() + "\n"
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            tree = None
+        if tree and any(isinstance(node, ast.ClassDef)
+                        and any(isinstance(base, ast.Name) and base.id == "Scene" for base in node.bases)
+                        for node in tree.body):
+            return {"code": source}
     if objects:
         raise ValueError("Response JSON missing required string field 'code'; return a complete JSON object containing valid Manim Python code.")
     raise ValueError("No complete diagram code object in provider response")
@@ -215,7 +226,8 @@ class PhaseModels:
             os.environ["CODE2VIDEO_STAGE"] = "v6_" + purpose
             try:
                 response, usage = request_deepseek_token(
-                    prompt, log_id=call_id, max_tokens=4600, max_retries=1, json_mode=True
+                    prompt, log_id=call_id, max_tokens=6144 if purpose.startswith("diagram_") else 4600,
+                    max_retries=1, json_mode=not purpose.startswith("diagram_")
                 )
             except ValueError as error:
                 raw = load(self.root / "deepseek_raw" / f"{call_id}.response.json", {})

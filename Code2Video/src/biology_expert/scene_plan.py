@@ -122,11 +122,38 @@ def validate_style_guide(value):
     return value
 
 
+def _entity_tokens(text):
+    words = re.findall(r"[^\W_]+", text.casefold())
+    return tuple(word[:-3] + "y" if len(word) > 4 and word.endswith("ies")
+                 else word[:-2] if len(word) > 4 and word.endswith(("ches", "shes", "xes", "zes"))
+                 else word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is"))
+                 else word for word in words)
+
+
+def scope_entity_style_guide(scene, full_guide):
+    contract = scene.get("observable_contract", {})
+    fields = [scene.get("title"), scene.get("design"), *scene.get("diagram_labels", []),
+              *(contract.get(key) for key in ("initial_state", "visible_action", "end_state"))]
+    fields.extend(state.get(key) for state in scene.get("states", [])
+                  for key in ("visual_state", "condition_label"))
+    mentions = [_entity_tokens(field) for field in fields if isinstance(field, str)]
+    names = [(item, _entity_tokens(item["entity"])) for item in full_guide]
+    # A standalone head noun can refer to an entity only when it is unique.
+    # Shared heads require a full phrase match.
+    heads = [tokens[-1] for _, tokens in names if tokens]
+    return [item for item, tokens in names if tokens and (
+        any(phrase[i:i+len(tokens)] == tokens for phrase in mentions for i in range(len(phrase)))
+        or (len(tokens) > 1 and len(tokens[-1]) >= 4 and heads.count(tokens[-1]) == 1
+            and (tokens[-1],) in mentions)
+    )]
+
+
 def scene_context(scene, facts):
+    guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
     ids = set(scene["observable_contract"]["claim_ids"])
     return {
-        "scene": scene,
-        "entity_style_guide": scene.get("entity_style_guide", []),
+        "scene": scene | {"entity_style_guide": guide},
+        "entity_style_guide": guide,
         "state_time_anchors": [{k: state[k] for k in ("state_id", "start", "end", "visual_state")
                                 if k in state} for state in scene.get("states", [])],
         "fact_sheet_sha256": digest(facts),

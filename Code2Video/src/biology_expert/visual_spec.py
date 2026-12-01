@@ -5,7 +5,7 @@ from .scene_plan import scene_context
 from .state import digest
 from .v6_state import load, save
 
-CLEAN_VISUAL = "Clean 3D biomedical scientific illustration on a pure dark background."
+CLEAN_VISUAL = "Clean 3D biomedical scientific illustration."
 FIELDS = ("entity_morphology", "single_motion_action", "camera_and_lighting",
           "negative_constraints", "no_text_constraint")
 NEGATIVE_TEXT = "text, labels, arrows, numbers, watermark"
@@ -20,7 +20,12 @@ def positive_fragment(text):
 def visual_prompt(spec, moving, scene=None):
     description = positive_fragment(spec["entity_morphology"])
     camera = positive_fragment(spec["camera_and_lighting"])
-    action = positive_fragment(spec["single_motion_action"]) if moving else "Show only the required initial state."
+    action = positive_fragment(spec["single_motion_action"]) if moving else ""
+    # Canonicalize the backdrop in the camera description and declare it once.
+    backdrop = re.compile(r"(?i)(?:\s+(?:on|against|with|over)\s+(?:a |an |the )?|^|(?<=[,.])\s*)"
+                           r"[^,.]*?\b(?:background|backdrop)\b[^,.]*")
+    camera = backdrop.sub("", camera).strip(" ,.").strip()
+    camera = ". ".join(filter(None, (camera, "Pure dark scientific studio background")))
     return " ".join(part for part in (CLEAN_VISUAL, description, action, camera) if part)
 
 
@@ -46,14 +51,21 @@ PREFLIGHT_TEMPLATES = {
     "initial": """INITIAL FRAME REVIEW. Return JSON {decision:PASS|REVISE,actionable_fix}.
 Inspect only static composition, initial morphology, visible spatial containment and
 connectivity, and absence of embedded text. Ignore motion, final state and duration.
-Assess the actual positive image prompt and its separately supplied exclusions.""",
+Assess only the model-authored spec fields and exclusions. The positive excerpt
+contains only model-authored fields. The wrapper supplies a fixed dark backdrop.""",
     "motion": """MOTION SEQUENCE REVIEW. Return JSON {decision:PASS|REVISE,actionable_fix}.
 Assess the physical plausibility of one continuous action, its observable progression
 from the declared starting pose to the intended endpoint, and preservation of required
 terminal morphology and spatial relationships. Movement and the final state are
 required here. Never reject because motion or end-state language is present. Use
-the actual positive video prompt and identify a specific physical or scientific defect.""",
+the model-authored spec fields and identify a specific physical or scientific defect.""",
 }
+
+SUBJECT_SCOPE = """Depict only subjects declared in this shot's observable_contract
+or scoped entity_style_guide. For natural macro motion omit undeclared microscopic
+insets, cellular diagrams and abstract force arrows. Where discrete particles are
+required, use moderate counts, sparse readable spacing and ample clean dark negative
+space. Keep camera_and_lighting consistent with a pure dark scientific studio backdrop."""
 
 class VisualSpecCompiler:
     def __init__(self, ask):
@@ -84,7 +96,7 @@ continuous and the subject entirely inside it. Use no negatives in the descripti
 For motion describe one coherent action, the physical transition, and final state;
 preserve the declared boundary/shape relationships and relative timing across states.
 In a five or six second shot center on one directional change, not opposed actions. Repair feedback may contain guesses or conflicting
-proposals; retain the factual defect and follow the current scene contract.""", context)
+proposals; retain the factual defect and follow the current scene contract.""" + "\n" + SUBJECT_SCOPE, context)
                 action = proposal.get("single_motion_action", "")
                 valid = (all(isinstance(proposal.get(field), str) and proposal[field].strip()
                              for field in ("entity_morphology", "camera_and_lighting"))
@@ -102,9 +114,12 @@ proposals; retain the factual defect and follow the current scene contract.""", 
                 elif repeated:
                     review = {"decision": "REVISE", "actionable_fix": "Normalized specification repeated"}
                 else:
-                    rendered_prompt = visual_prompt(spec, phase == "motion", scene)
-                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase],
-                                      context | {"spec": spec, "actual_positive_prompt": rendered_prompt})
+                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase] + "\n" + SUBJECT_SCOPE,
+                                      context | {"spec": spec, "actual_positive_prompt": ". ".join(filter(None, (
+                                          positive_fragment(spec["entity_morphology"]),
+                                          positive_fragment(spec["single_motion_action"]) if phase == "motion" else "",
+                                          positive_fragment(spec["camera_and_lighting"]),
+                                      )))})
                 record = {"context_sha256": key, "spec": spec, "review": review, "valid": valid,
                           "phase": phase, "spec_sha256": candidate_hash, "duplicate": repeated,
                           "passed": review.get("decision") == "PASS"}

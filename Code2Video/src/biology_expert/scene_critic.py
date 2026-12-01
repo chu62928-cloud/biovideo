@@ -152,7 +152,9 @@ camera zoom, arrows or generic particles alone as a biological mechanism.
 When the contract specifies translocation, verify that the visible subject or
 particles actually cross the declared boundary or traverse the declared route.
 Keep the ongoing containment or attachment relationship and terminal shape accountable
-at the measured time points. Use the style guide to check persistent entity identity.
+at the measured time points. Check morphology and persistent identity only against this shot's observable_contract
+and its scoped entity_style_guide. Never require structures assigned to a different shot.
+An abstract comparison may depict compartments without drawing a complete organism or cell.
 Return one JSON object with these exact keys and no renamed or prefixed keys:
 {morphology_pass:bool,mechanism_pass:bool,VISUAL_FLAG:bool,
 verdict:PASS|REVISE|UNCERTAIN,defect_category:LAYOUT|CODE|MORPHOLOGY|MOTION|EVIDENCE|null,

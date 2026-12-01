@@ -36,13 +36,15 @@ BLOCKED_ATTRIBUTES = {"background_color", "get_area", "camera", "config"}
 METHODS = set("""play wait add remove move_to shift scale stretch rotate next_to align_to
 to_edge set_color set_fill set_stroke set_opacity set_z_index arrange copy
 get_center get_left get_right get_top get_bottom get_start get_end point_from_proportion
-set_points_as_corners set_points_smoothly c2p get_origin""".split()) | CONTAINER_METHODS | METHODS_WITH_TARGET
+set_points_as_corners set_points_smoothly c2p get_origin get_corner get_edge_center get_width get_height get_x get_y
+become set_x set_y set_z scale_to_fit_width scale_to_fit_height arrange_in_grid
+to_corner flip""".split()) | CONTAINER_METHODS | METHODS_WITH_TARGET
 NODES = (ast.Module, ast.ImportFrom, ast.Import, ast.alias, ast.ClassDef, ast.FunctionDef, ast.arguments,
          ast.arg, ast.Expr, ast.Assign, ast.Name, ast.Load, ast.Store, ast.Attribute, ast.Call,
          ast.keyword, ast.Constant, ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div,
          ast.USub, ast.UAdd, ast.Mod, ast.Pow, ast.FloorDiv, ast.AugAssign, ast.If, ast.IfExp,
          ast.Compare, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.BoolOp,
-         ast.And, ast.Or, ast.Not, ast.ListComp, ast.comprehension, ast.Pass, ast.Return, ast.Dict, ast.Set, ast.Tuple, ast.List, ast.For, ast.Starred, ast.Subscript, ast.Slice)
+         ast.And, ast.Or, ast.Not, ast.ListComp, ast.comprehension, ast.Pass, ast.Return, ast.Dict, ast.Set, ast.Tuple, ast.List, ast.For, ast.Continue, ast.Break, ast.Starred, ast.Subscript, ast.Slice)
 STANDARD_IMPORTS = "from manim import *\nimport math\nfrom math import pi, sin, cos, tan, sqrt\nimport numpy as np\n"
 
 CONSTANTS = set("""ORIGIN UP DOWN LEFT RIGHT UL UR DL DR PI TAU DEGREES BLUE BLUE_A BLUE_B
