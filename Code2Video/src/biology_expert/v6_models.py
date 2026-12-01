@@ -246,23 +246,24 @@ class PhaseModels:
         save(cached, value)
         return value
 
-    def vision(self, purpose, prompt, image, scene):
+    def vision(self, purpose, prompt, image, scene, *, references=()):
         from openai import OpenAI
 
         _require(("DASHSCOPE_API_KEY", "QWEN_BASE_URL", "QWEN_MODEL"))
-        mime = "image/png" if image.suffix == ".png" else "image/jpeg"
         identity = digest({"image_sha256": digest(image), "prompt": prompt, "purpose": purpose})
+        if references:
+            identity = digest({"request": identity, "ordered_references": [digest(path) for path in references]})
         cached = self.root / f"vision_{identity}.json"
         if cached.exists():
             return load(cached)
         def send(call_id):
             (self.root / f"{call_id}_prompt.txt").write_text(prompt, encoding="utf-8")
-            content = [
-                {"type": "text", "text": prompt},
-                {"type": "image_url", "image_url": {
-                    "url": f"data:{mime};base64," + base64.b64encode(image.read_bytes()).decode()
-                }},
-            ]
+            content = [{"type": "text", "text": prompt}]
+            for path in (image, *references):
+                mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+                content.append({"type": "image_url", "image_url": {
+                    "url": f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode()
+                }})
             client = OpenAI(api_key=os.environ["DASHSCOPE_API_KEY"], base_url=os.environ["QWEN_BASE_URL"],
                             max_retries=0, timeout=180)
             response = client.chat.completions.create(
@@ -279,7 +280,7 @@ class PhaseModels:
                 error.usage = usage
                 raise error
             return response.choices[0].message.content, usage, {"response_model": response.model}
-        raw = self.ledger.call("qwen", purpose, scene, {"request_sha256": identity}, send)
+        raw = self.ledger.call("qwen", purpose, scene, {"request_sha256": identity, "reference_sha256": [digest(path) for path in references]}, send)
         value = parse_json(raw)
         if not isinstance(value, dict):
             raise ValueError("Expected a structured image review")

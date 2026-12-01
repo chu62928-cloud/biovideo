@@ -73,7 +73,8 @@ class WanVisualEngine:
         link, meta = self._request("wan_i2v", scene["scene_id"], folder, payload, prompt, identity)
         if not path.exists():
             self._download(link, path)
-        save(folder / "video_asset.json", meta | {"sha256": digest(path), "path": path.name})
+        save(folder / "video_asset.json", meta | {"sha256": digest(path), "path": path.name,
+             "keyframe_source": approval.get("keyframe_source", "wan_t2i")})
         return path
 
     def _request(self, provider, scene_id, folder, payload, prompt, identity=None):
@@ -175,14 +176,14 @@ class WanVisualEngine:
         os.replace(working, path)
 
 
-def review_keyframe(models, scene, spec, keyframe):
+def review_keyframe(models, scene, spec, keyframe, *, references=()):
     from .scene_plan import scope_entity_style_guide
 
     guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
     context = {"entity_style_guide": guide, "entity_morphology": spec["entity_morphology"],
                "forbidden_errors": scene["observable_contract"]["forbidden_errors"],
                "initial_state": scene["observable_contract"]["initial_state"]}
-    review = models.vision("keyframe_review", """Inspect this actual no-text biomedical image.
+    prompt = """Inspect this actual no-text biomedical image.
 Return JSON {morphology_pass:bool,no_embedded_text_pass:bool,spatial_topology_pass:bool,
 actionable_fix:string}. Independently verify the visible object morphology, absence of text,
 and containment, attachment and connectivity relationships. For a stated containment or connection, the entire subject and relevant boundaries
@@ -194,7 +195,13 @@ For actionable feedback on a filled microscopic interior, describe the expected
 uniform pale translucent matrix and preserve declared objects and spatial relations.
 Use that wording instead of an empty or hollow interior when no separate particles
 are required. Preserve intentionally open lumens and actual required material.
-Context: """ + json.dumps(context, ensure_ascii=False), keyframe, scene["scene_id"])
+Context: """ + json.dumps(context, ensure_ascii=False)
+    if references:
+        from .textbook_figures import ROLE_GUIDANCE
+
+        prompt += "\n" + ROLE_GUIDANCE
+    review = models.vision("keyframe_review", prompt, keyframe, scene["scene_id"],
+                           **({"references": references} if references else {}))
     flags = ("morphology_pass", "no_embedded_text_pass", "spatial_topology_pass")
-    return review | {"keyframe_sha256": digest(keyframe),
+    return review | {"keyframe_sha256": digest(keyframe), "textbook_reference_sha256": [digest(path) for path in references],
                      "passed": all(review.get(name) is True for name in flags)}

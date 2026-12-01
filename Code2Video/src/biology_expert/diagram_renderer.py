@@ -80,7 +80,7 @@ def _label_allowed(label, labels, facts):
         term = re.escape(normalize(label.strip()))
         return any(c.isalpha() for c in label) and any(
             re.search(r"(?<![\w.])" + term + r"(?![\w.])", normalize(text)) for text in corpus)
-    if tokens in {_label_tokens(text) for text in labels}:
+    if tokens in {("high",), ("low",)} or tokens in {_label_tokens(text) for text in labels}:
         return True
     return any(any(candidate[i:i+len(tokens)] == tokens for i in range(len(candidate)))
                for candidate in map(_label_tokens, corpus))
@@ -354,6 +354,11 @@ Use the style guide colors only on shapes, outlines, particles and arrows. All
 Text/MarkupText and legend lettering must use a separate high-luminance color
 (relative luminance >= 0.45): #FFFFFF, #E2E8F0, #F5C542 or #7DD3FC. Keep a
 clear gap of at least 0.25 Manim units between label glyphs and shape outlines.
+Place all qualitative indicators in a framed external side slot with labeled High
+and Low endpoints. Treat these as qualitative labels, never numeric scales.
+Align same-height labels to their own region centers and shorten or stagger them.
+Do not crowd multiple long labels onto one top edge. Keep labels clear of outlines,
+sliders and other foreground shapes throughout the motion.
 Reserve a distinct anchor for each concurrently displayed label. A new phase or
 force label must avoid the side occupied by a persistent boundary label. Use a free
 side, the bottom, or clear interior space. Alternatively remove the old label

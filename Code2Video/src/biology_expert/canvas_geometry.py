@@ -27,6 +27,18 @@ def _segment_intersects(start, end, box):
     return high > max(0., low)
 
 
+TEXT_PADDING = (.18, .10)
+
+
+def intersection(a, b):
+    return max(0., min(a[2], b[2])-max(a[0], b[0])) * max(0., min(a[3], b[3])-max(a[1], b[1]))
+
+
+def padded(box):
+    x, y = TEXT_PADDING
+    return [box[0]-x, box[1]-y, box[2]+x, box[3]+y]
+
+
 def inspect_frame(objects, safe_box, time_s):
     """Boxes use displayed Manim axes; time refers to the scene video timeline."""
     flagged = []
@@ -45,12 +57,24 @@ def inspect_frame(objects, safe_box, time_s):
             issue("low_luminance", [item], luminance=round(light, 5), threshold=.35,
                   suggested_text_colors=["#FFFFFF", "#E2E8F0", "#F5C542", "#7DD3FC"])
     for a, b in combinations(labels, 2):
-        x0, y0, x1, y1 = a["box"]
-        a0, b0, a1, b1 = b["box"]
-        overlap = max(0., min(x1,a1)-max(x0,a0))*max(0., min(y1,b1)-max(y0,b0))
-        areas = (max(0., x1-x0)*max(0., y1-y0), max(0., a1-a0)*max(0., b1-b0))
-        if min(areas) > 0 and overlap / min(areas) > .1:
-            issue("text_overlap", [a,b], intersection_fraction=round(overlap/min(areas),5))
+        overlap = intersection(padded(a["box"]), padded(b["box"]))
+        if overlap > 0:
+            issue("text_overlap", [a,b], padded_intersection=round(overlap,5), padding=TEXT_PADDING)
+    canvas_area = intersection(safe_box, safe_box)
+    for shape in (item for item in objects if item["kind"] in {"shape", "arrow"}):
+        box = shape["box"]
+        area = intersection(box, box)
+        for label in labels:
+            label_area = intersection(label["box"], label["box"])
+            cover = intersection(box, label["box"])
+            if area >= .05*canvas_area and shape.get("border_segments") and any(_segment_intersects(start, end, label["box"])
+                                                    for start, end in shape["border_segments"]):
+                issue("text_border_overlap", [label, shape])
+            if (label_area and cover/label_area > .08 and
+                (shape.get("filled") or shape["kind"] == "arrow") and
+                (area < .30*canvas_area or shape.get("moving")) and
+                shape.get("draw_order", 0) > label.get("draw_order", -1)):
+                issue("text_shape_overlap", [label, shape], intersection_fraction=round(cover/label_area,5))
     for arrow in (item for item in objects if item["kind"] == "arrow"):
         for item in labels:
             if _segment_intersects(arrow["start"], arrow["end"], item["box"]):

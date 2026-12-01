@@ -15,6 +15,7 @@ from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_s
 from .scene_plan import GENERATIVE, plan, scene_context
 from .state import digest
 from .v6_models import BudgetExhausted, PhaseModels, decode_diagram_response
+from .textbook_figures import build_morphology_reference, scoped_references
 from .v6_research import freeze_facts, research_scene_gap
 from .v6_state import RunState, TERMINAL, advance_working, load, save
 from .visual_spec import VisualSpecCompiler
@@ -58,6 +59,7 @@ class LessonRun:
         self.wan = WanVisualEngine(self.models.ledger)
         self.overlay = OverlayComposer()
         self.compiler = VisualSpecCompiler(self.ask)
+        self.morphology_report = {}
 
     def ask(self, purpose, instruction, context):
         scene = context.get("scene", {}).get("scene_id")
@@ -73,11 +75,13 @@ class LessonRun:
         stage, failure, video, media = "research", None, None, None
         try:
             facts = freeze_facts(self.root, self.task, self.ask, self.state.event)
+            self.morphology_report = build_morphology_reference(self.root, self.task, facts, self.models, self.state.event)
+            blueprint = self.morphology_report["visual_morphology_reference"]
             stage = "planning"
             storyboard_path = self.root / "storyboard.json"
             storyboard = load(storyboard_path)
             if storyboard is None:
-                storyboard = plan(self.task, facts, self.ask, self.state.event)
+                storyboard = plan(self.task, facts, self.ask, self.state.event, morphology_reference=blueprint)
                 if self.task.get("require_mixed") and not any(
                         scene["modality_route"] == GENERATIVE for scene in storyboard["scenes"]):
                     raise ValueError("This evaluation requires a mixed storyboard")
@@ -88,7 +92,7 @@ class LessonRun:
             stage = "render_and_review"
             scenes = storyboard["scenes"]
             for scene in scenes:
-                self.run_scene(scene, facts)
+                self.run_scene(scene | {"visual_morphology_reference": blueprint}, facts)
             # Give previously deferred diagram repairs one bounded pass after
             # every scene has received its initial budget opportunity.
             for scene in scenes:
@@ -100,7 +104,7 @@ class LessonRun:
                     if decision.is_file():
                         self.state.event("diagram_repair_followup", "SELECTED",
                                          {"previous_attempt": working.get("attempt")}, sid)
-                        self.run_scene(scene, facts)
+                        self.run_scene(scene | {"visual_morphology_reference": blueprint}, facts)
             if any(self.state.data["scenes"].get(s["scene_id"], {}).get("video") for s in scenes):
                 stage = "stitch"
                 video, media = self.stitch(scenes)
@@ -381,6 +385,17 @@ class LessonRun:
                     else:
                         prompt = diagram_prompt(scene.get("diagram_labels", ()))
                         purpose = "diagram_repair" if before else "diagram_code"
+                        if before and (before.get("defect_category") == "LAYOUT" or (
+                            before.get("l1", {}).get("checks", {}).get("mechanism_pass") is True
+                            and before.get("l1", {}).get("checks", {}).get("visual_clarity_pass") is False
+                            and any(word in (before.get("actionable_fix") or "").lower()
+                                    for word in ("overlap", "occlusion", "obscured", "labels collide", "obstruct"))
+                        )):
+                            prompt += (
+                                "\nLayout-only repair: keep all verified particle distributions, trajectories, "
+                                "animation timing and mechanism objects unchanged. Adjust only local label "
+                                "coordinates, font sizes and positions to clear the obstruction."
+                            )
                         if route == "manim" and prior_code is not None:
                             code = self.generate_distinct_repair(prompt, inputs, prior_code, folder, sid)
                         else:
@@ -435,7 +450,9 @@ class LessonRun:
             return self.save_candidate(scene, folder, record | {"actionable_fix": l0_feedback(l0)})
         try:
             supplement = load(folder / "supplemental_evidence.json") if route == "research" else None
-            review = critic(self.models, current, facts, sheet, movie, supplement=supplement)
+            refs = scoped_references(current, self.morphology_report, self.root) if mode == "WAN_I2V" else []
+            kwargs = {"references": refs} if refs else {}
+            review = critic(self.models, current, facts, sheet, movie, supplement=supplement, **kwargs)
             save(folder / "l1.json", review)
             result = review
             if review["verdict"] == "UNCERTAIN" and self.models.ledger.remaining("qwen", sid, "l2_review"):
@@ -445,7 +462,7 @@ class LessonRun:
                          and 0 <= requested[0] < requested[1] <= scene["duration"]
                          else (0, scene["duration"]))
                 followup = sample_sheet(movie, scene, folder / "contact_sheet_l2.jpg", local)
-                result = critic(self.models, current, facts, followup, movie, "l2_review", supplement)
+                result = critic(self.models, current, facts, followup, movie, "l2_review", supplement, **kwargs)
                 save(folder / "l2.json", result)
             return self.save_candidate(scene, folder, record | {
                 "passed": review["verdict"] == "PASS" and result["verdict"] == "PASS", "l1": review, "final_review": result,
@@ -472,6 +489,43 @@ class LessonRun:
             inputs = inputs | {"repair_feedback": f"{inputs.get('repair_feedback') or ''} {guidance}"}
         raise ValueError("Duplicate Manim repair blocked before rendering. " + guidance)
 
+    def continuity_keyframe(self, scene, folder):
+        sid = scene["scene_id"]
+        previous_id = scene.get("continuity_from_scene_id")
+        previous = self.state.data["scenes"].get(previous_id, {})
+        if (previous.get("passed") is not True or previous.get("render_mode") != "WAN_I2V"
+            or not previous.get("raw")):
+            return None, None
+        raw = self.root / previous["raw"]
+        asset = load(raw.parent / "video_asset.json", {})
+        if raw.name != "wan_raw.mp4" or not raw.is_file() or asset.get("sha256") != digest(raw):
+            return None, None
+        target = folder / "continuity"
+        target.mkdir(parents=True, exist_ok=True)
+        key = target / "continuity_keyframe.png"
+        report = target / "keyframe_review.json"
+        if report.exists():
+            return self.approved_keyframe(folder)
+        budget = self.models.ledger
+        if not (budget.remaining("qwen", sid, "keyframe_review")
+                and budget.remaining("qwen", sid, "l1_review") >= 2):
+            return None, None
+        try:
+            ffmpeg("-y", "-sseof", "-0.30", "-i", raw, "-an", "-c:v", "png",
+                   "-threads", "1", "-update", "1", key)
+            refs = scoped_references(scene, self.morphology_report, self.root)
+            morphology = scene["observable_contract"]["initial_state"]
+            approval = review_keyframe(self.models, scene, {"entity_morphology": morphology}, key,
+                                       **({"references": refs} if refs else {}))
+            approval |= {"keyframe_source": "continuity_end_frame", "continuity_from_scene_id": previous_id,
+                         "source_video_sha256": asset["sha256"]}
+            save(report, approval)
+            self.state.event("continuity_keyframe", "PASS" if approval["passed"] else "FALLBACK", approval, sid)
+        except (ValueError, RuntimeError, OSError, APIError, requests.RequestException, TimeoutExpired) as error:
+            self.state.event("continuity_keyframe", "FALLBACK", {"reason": str(error)[:400]}, sid)
+            return None, None
+        return (key, approval) if approval["passed"] else (None, None)
+
     def generate_visual(self, scene, facts, folder, before, repair=False):
         from .scene_critic import media_metrics
 
@@ -489,6 +543,8 @@ class LessonRun:
             if key:
                 return self.fallback(sid, scene, folder, key, "I2V retries exhausted")
             raise BudgetExhausted("I2V quota exhausted and no approved image is available")
+        if key is None and not repair:
+            key, approval = self.continuity_keyframe(scene, folder)
         if key is None:
             for n in range(1, budget.scene_caps["wan_t2i"] + 1):
                 image_dir = folder / f"t2i_{n}"
@@ -507,7 +563,9 @@ class LessonRun:
                 except (WanError, requests.RequestException, OSError) as error:
                     self.state.event("wan_t2i", "FAILED", {"reason": str(error)[:500]}, sid)
                     continue
-                approval = review_keyframe(self.models, scene, spec, key)
+                refs = scoped_references(scene, self.morphology_report, self.root)
+                approval = review_keyframe(self.models, scene, spec, key, **({"references": refs} if refs else {}))
+                approval["keyframe_source"] = "wan_t2i"
                 save(image_dir / "keyframe_review.json", approval)
                 self.state.event("keyframe_review", "PASS" if approval["passed"] else "REVISE", approval, sid)
                 if approval["passed"]:
@@ -529,7 +587,7 @@ class LessonRun:
             try:
                 self.state.event("wan_i2v", "REPAIR_SUBMISSION" if repair else "SUBMISSION",
                                  {"feedback": feedback, "i2v_remaining": budget.remaining("wan_i2v", sid),
-                                  "keyframe_sha256": digest(key)}, sid)
+                                  "keyframe_sha256": digest(key), "keyframe_source": approval.get("keyframe_source", "wan_t2i")}, sid)
                 candidate = self.wan.motion(scene, active, key, approval, attempt)
                 info, metrics = probe(candidate), media_metrics(candidate)
                 if not (3.8 <= info["duration"] <= 5.2 and metrics["motion_score"] >= .00065
@@ -556,7 +614,7 @@ class LessonRun:
             raise ValueError("Static downgrade requires exhausted I2V budget")
         folder.mkdir(parents=True, exist_ok=True)
         self.state.event("visual_fallback", "DEGRADED_STATIC",
-                         {"reason": reason, "keyframe_sha256": digest(key)}, sid)
+                         {"reason": reason, "keyframe_sha256": digest(key), "keyframe_source": approval.get("keyframe_source", "wan_t2i")}, sid)
         movie = folder / "fallback_raw.mp4"
         ffmpeg("-y", "-loop", 1, "-framerate", 30, "-i", key, "-t", scene["duration"],
                *encode_args(), movie)
@@ -564,9 +622,11 @@ class LessonRun:
 
     @staticmethod
     def approved_keyframe(folder):
-        for item in sorted(folder.glob("t2i_*/keyframe_review.json")):
+        for item in [folder / "continuity/keyframe_review.json", *sorted(folder.glob("t2i_*/keyframe_review.json"))]:
+            if not item.is_file():
+                continue
             review = load(item)
-            keyframe = item.with_name("keyframe.png")
+            keyframe = item.with_name("continuity_keyframe.png" if item.parent.name == "continuity" else "keyframe.png")
             if (review.get("passed") is True and review.get("spatial_topology_pass") is True
                 and keyframe.is_file() and review["keyframe_sha256"] == digest(keyframe)):
                 return keyframe, review

@@ -5,7 +5,7 @@ import weakref
 from pathlib import Path
 
 import numpy as np
-from manim import Arrow, MarkupText, Text, VMobject, config
+from manim import Rectangle, Arrow, MarkupText, Text, VMobject, config
 
 if __package__:
     from .canvas_geometry import frame_sample_times, geometry_motion, implausible_duration, inspect_frame, needs_timeline_padding
@@ -47,7 +47,7 @@ def drawing_objects(scene):
             if glyphs:
                 colors = [m.get_fill_color().to_rgb().tolist() for m in glyphs]
                 objects.append({"name": getattr(obj, "text", str(type(obj).__name__)),
-                                "kind": "text", "box": shape_box(obj), "colors": colors})
+                                "kind": "text", "label_object": obj, "box": shape_box(obj), "colors": colors})
             return
         if isinstance(obj, Arrow):
             if visible_paint(obj):
@@ -62,6 +62,15 @@ def drawing_objects(scene):
             visit(sub)
     for obj in scene.mobjects:
         visit(obj)
+    for index, item in enumerate(objects):
+        obj = item.pop("label_object", None) or item.get("object")
+        item["draw_order"] = (float(obj.z_index), index)
+        if item["kind"] == "shape":
+            item["filled"] = max(np.asarray(obj.get_fill_opacity(), dtype=float).flat, default=0) >= .35
+            if isinstance(obj, Rectangle) and obj.get_stroke_width() > 0 and obj.get_stroke_opacity() >= .22:
+                points = [obj.point_from_proportion(fraction/64)[:2].tolist() for fraction in range(65)]
+                item["border_segments"] = list(zip(points, points[1:]))
+
     return objects
 
 
@@ -122,6 +131,8 @@ class CanvasAuditMixin:
                 if entry:
                     self._audit_finished_tracks.append((entry[1], entry[2]))
                 entry = (weakref.ref(obj), item["name"], [])
+            if entry[2]:
+                item["moving"] = max(abs(a-b) for a,b in zip(entry[2][0][1], item["box"])) >= .10
             entry[2].append((timestamp, item["box"]))
             active[identity] = entry
         self._audit_finished_tracks.extend((name, samples) for _, name, samples in self._audit_tracks.values())
@@ -177,5 +188,5 @@ class CanvasAuditMixin:
             "sampling_times": sorted({round(t, 4) for t in self._audit_frames}),
             "critical_times": [round(t, 4) for t in critical], "issues": issues,
             "object_motion": geometry_motion(tracks),
-            "checks": {"overlap_fraction": .1, "min_text_luminance": .35, "frame_margin": .12},
+            "checks": {"text_padding": [.18, .10], "shape_overlap_fraction": .08, "min_text_luminance": .35, "frame_margin": .12},
         }, ensure_ascii=False, indent=2), encoding="utf-8")

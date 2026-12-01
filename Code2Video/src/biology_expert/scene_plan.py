@@ -150,9 +150,11 @@ def scope_entity_style_guide(scene, full_guide):
 
 def scene_context(scene, facts):
     guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
+    reference = scope_entity_style_guide(scene, scene.get("visual_morphology_reference", []))
     ids = set(scene["observable_contract"]["claim_ids"])
     return {
-        "scene": scene | {"entity_style_guide": guide},
+        "scene": scene | {"entity_style_guide": guide, "visual_morphology_reference": reference},
+        "visual_morphology_reference": reference,
         "entity_style_guide": guide,
         "state_time_anchors": [{k: state[k] for k in ("state_id", "start", "end", "visual_state")
                                 if k in state} for state in scene.get("states", [])],
@@ -451,13 +453,18 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             for label_index, label in enumerate(labels):
                 if not _text(label) or len(label.strip()) > 35:
                     report(f"diagram_labels[{label_index}]", _length(label), "1–35 characters")
+        continuity = scene.get("continuity_from_scene_id")
+        if continuity is not None and (route != GENERATIVE or not timeline
+            or timeline[-1]["modality_route"] != GENERATIVE or continuity != f"scene_{index-1:02}"
+            or timeline[-1]["scene_id"] != continuity):
+            report("continuity_from_scene_id", continuity, "immediately preceding generated scene ID or null")
         if len(errors) != previous_errors:
             continue
         timeline.append({
             **{key: scene[key] for key in ("title", "design", "modality_route", "duration", "observable_contract")},
             **({"diagram_labels": labels} if "diagram_labels" in scene else {}),
             "states": scene["states"], "captions": timed, "route_reason": scene.get("route_reason", ""),
-            "entity_style_guide": styles, "scene_id": sid, "start": start, "end": start + duration,
+            "entity_style_guide": styles, "continuity_from_scene_id": continuity, "scene_id": sid, "start": start, "end": start + duration,
         })
         start += duration
     if covered != known:
@@ -492,7 +499,7 @@ def _grade_plan_audit(response):
             "minor_notes": notes}
 
 
-def plan(task, facts, ask, event=None):
+def plan(task, facts, ask, event=None, *, morphology_reference=()):
     prompt = """Build a storyboard using only frozen claims. Return JSON {entity_style_guide:[{entity,geometry,color}],scenes:[{
 title, design, duration, modality_route, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
@@ -545,6 +552,10 @@ axis values. An explanatory caption supplements a visible mechanism. For a genui
 change of conditions within the scene, declare non-overlapping states and bind any
 state-specific captions to their state_id (omit it for all-scene captions).
 """ + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION
+    prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide.
+Optionally set continuity_from_scene_id to the preceding scene ID only when both
+scenes are generated, the same physical subject persists unchanged in identity,
+and the prior end pose directly matches this initial state. Otherwise set null."""
     ceiling = task.get("scene_max_duration", 10)
     require_mixed = task.get("require_mixed", False)
     diagram_min = MIN_SCENE_DURATION[DIAGRAM]
@@ -560,6 +571,8 @@ state-specific captions to their state_id (omit it for all-scene captions).
     while True:
         attempt += 1
         context = {"task": task, "facts": facts, "timing": timing, "feedback": feedback}
+        if morphology_reference:
+            context["visual_morphology_reference"] = morphology_reference
         if previous_proposal is not None:
             context["previous_proposal"] = previous_proposal
         proposal = ask("scene_plan", prompt, context)

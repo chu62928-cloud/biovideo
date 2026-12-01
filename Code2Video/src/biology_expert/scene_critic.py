@@ -123,7 +123,7 @@ def sample_sheet(video, scene, target, window=None):
                           for time in times], target)
 
 
-def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=None):
+def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=None, *, references=()):
     diagram = scene.get("modality_route") == DIAGRAM
     clarity_rules = (
         "Central Manim entity labels and a small legend are allowed and required where appropriate. "
@@ -165,7 +165,12 @@ For a quantitative diagram, also check that
 visual encodings do not imply invented measurements. For uncertainty use a local time range.
 """.replace("VISUAL_FLAG", final_visual_flag) + clarity_rules + "\nContext: " + json.dumps(scene_context(scene, facts) | {"supplemental_evidence": supplement},
                            ensure_ascii=False)
-    result = models.vision(purpose, prompt, sheet, scene["scene_id"])
+    if references:
+        from .textbook_figures import ROLE_GUIDANCE
+
+        prompt += "\n" + ROLE_GUIDANCE
+    result = models.vision(purpose, prompt, sheet, scene["scene_id"],
+                           **({"references": references} if references else {}))
     required_fields = ("morphology_pass", "mechanism_pass", final_visual_flag)
     normalized, conflicts = {}, []
     for key in required_fields:
@@ -191,7 +196,7 @@ visual encodings do not imply invented measurements. For uncertainty use a local
         category = "MORPHOLOGY" if flags["morphology_pass"] is False else "LAYOUT"
     flags["evidence"] = True if verdict == "PASS" else False if category == "EVIDENCE" else None
     flags["visual_layout"] = True if verdict == "PASS" else False if category == "LAYOUT" else None
-    return result | {"verdict": verdict, "defect_category": category,
+    return result | {"textbook_reference_sha256": [digest(path) for path in references], "verdict": verdict, "defect_category": category,
                      "review_key_normalization": {"aliases": normalized, "conflicts": conflicts},
                      "checks": flags, "video_sha256": digest(video),
                      "fact_sheet_sha256": digest(facts), "contact_sheet": Path(sheet).name}
