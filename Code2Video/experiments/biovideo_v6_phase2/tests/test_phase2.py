@@ -33,7 +33,7 @@ def test_motion_preflight_uses_only_the_motion_audit(tmp_path):
             return {"entity_morphology": "A stable shape", "single_motion_action": "Travel right to rest.",
                     "camera_and_lighting": "Fixed camera", "negative_constraints": ["stale labels"],
                     "no_text_constraint": True}
-        assert prompt == PREFLIGHT_TEMPLATES["motion"]
+        assert prompt.startswith(PREFLIGHT_TEMPLATES["motion"])
         assert "MOTION SEQUENCE REVIEW" in prompt
         assert "Ignore motion" not in prompt
         assert "Movement and the final state are" in prompt

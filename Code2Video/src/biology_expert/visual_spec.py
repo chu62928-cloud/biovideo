@@ -17,14 +17,30 @@ def positive_fragment(text):
     return ". ".join(f.strip() for f in fragments if f.strip() and not NEGATED.search(f))
 
 
+def camera_without_backdrop(camera):
+    parts = []
+    for sentence in re.split(r"[.\n]+", camera):
+        if not re.search(r"\b(?:background|backdrop)\b", sentence, re.I):
+            parts.append(sentence.strip())
+            continue
+        before, _, after = re.split(r"(\b(?:background|backdrop)\b)", sentence, maxsplit=1, flags=re.I)
+        view = re.split(r"\s+(?:on|against|with|over)\s+", before, maxsplit=1, flags=re.I)
+        if len(view) > 1:
+            parts.append(view[0].strip(" ,"))
+        elif "," in before:
+            prefix = before.rsplit(",", 1)[0].strip()
+            if re.search(r"\b(?:camera|view|lighting|light|angle|focus|lens|framing|shot)\b", prefix, re.I):
+                parts.append(prefix)
+        if "," in after:
+            parts.append(after.split(",", 1)[1].strip())
+    return ". ".join(filter(None, parts))
+
+
 def visual_prompt(spec, moving, scene=None):
     description = positive_fragment(spec["entity_morphology"])
     camera = positive_fragment(spec["camera_and_lighting"])
     action = positive_fragment(spec["single_motion_action"]) if moving else ""
-    # Canonicalize the backdrop in the camera description and declare it once.
-    backdrop = re.compile(r"(?i)(?:\s+(?:on|against|with|over)\s+(?:a |an |the )?|^|(?<=[,.])\s*)"
-                           r"[^,.]*?\b(?:background|backdrop)\b[^,.]*")
-    camera = backdrop.sub("", camera).strip(" ,.").strip()
+    camera = camera_without_backdrop(camera)
     camera = ". ".join(filter(None, (camera, "Pure dark scientific studio background")))
     return " ".join(part for part in (CLEAN_VISUAL, description, action, camera) if part)
 

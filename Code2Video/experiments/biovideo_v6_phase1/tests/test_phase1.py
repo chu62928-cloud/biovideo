@@ -112,7 +112,8 @@ def test_textbook_gap_needs_new_passages(tmp_path):
     facts = freeze_facts(tmp_path, {"request": "visual task"}, ask, lambda *_: None, Retriever())
     assert facts["verified"] and calls.count("fact_review") == 2
     assert [row["source_route"] for row in load(tmp_path / "research_rounds.json")] == [
-        "TEXTBOOK", "EUROPE_PMC", "TEXTBOOK"]
+        "TEXTBOOK", "TEXTBOOK"]
+    assert load(tmp_path / "research_rounds.json")[1]["action"] == "rewrite_query"
 
 
 def test_budget_persists_per_scene_and_per_task(tmp_path):

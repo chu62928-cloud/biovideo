@@ -39,6 +39,9 @@ def test_wan_prompt_wrapper_no_meta_instruction_and_consistent_background():
         assert "neutral" not in actual.lower()
         assert actual.lower().count("background") == 1
         assert "Moves left" not in actual
+        assert "Fixed view" in actual
+        if backdrop.startswith("Locked"):
+            assert "Locked camera" in actual
 
 
 CODE = """from manim import *
