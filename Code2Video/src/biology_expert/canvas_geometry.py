@@ -8,9 +8,9 @@ def luminance(rgb):
                for value, weight in zip(rgb, (.2126, .7152, .0722)))
 
 
-def _segment_intersects(start, end, box):
+def _segment_intersects(start, end, box, inset=.02):
     left, bottom, right, top = box
-    left, bottom, right, top = left+.02, bottom+.02, right-.02, top-.02
+    left, bottom, right, top = left+inset, bottom+inset, right-inset, top-inset
     if left >= right or bottom >= top:
         return False
     low, high = 0.0, 1.0
@@ -63,6 +63,17 @@ def inspect_frame(objects, safe_box, time_s):
         if overlap > 0:
             issue("text_overlap", [a,b], padded_intersection=round(overlap,5), padding=TEXT_PADDING)
     canvas_area = intersection(safe_box, safe_box)
+    boxes = sorted((item for item in objects if item.get("closed_box")),
+                   key=lambda item: intersection(item["box"], item["box"]), reverse=True)
+    for primary, auxiliary in combinations(boxes, 2):
+        primary_area = intersection(primary["box"], primary["box"])
+        auxiliary_area = intersection(auxiliary["box"], auxiliary["box"])
+        if primary_area < .05 * canvas_area or auxiliary_area > .5 * primary_area:
+            continue
+        if any(_segment_intersects(start, end, auxiliary["box"], inset=-.015)
+               for start, end in primary.get("outline_segments", [])):
+            issue("auxiliary_box_border_overlap", [primary, auxiliary],
+                  actionable_fix="Move the auxiliary box outside the main container bounds into clear space.")
     for shape in (item for item in objects if item["kind"] in {"shape", "arrow"}):
         box = shape["box"]
         area = intersection(box, box)

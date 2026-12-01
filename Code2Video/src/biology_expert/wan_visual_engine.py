@@ -178,14 +178,23 @@ class WanVisualEngine:
 
 def review_keyframe(models, scene, spec, keyframe, *, references=()):
     from .scene_plan import scope_entity_style_guide
+    from .visual_spec import MORPHOLOGY_FIDELITY
 
     guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
-    context = {"entity_style_guide": guide, "entity_morphology": spec["entity_morphology"],
+    context = {"entity_style_guide": guide,
+               "visual_morphology_reference": scope_entity_style_guide(
+                   scene, scene.get("visual_morphology_reference", [])),
+               "entity_visual_anchor": scene.get("entity_visual_anchor", {}), "entity_morphology": spec["entity_morphology"],
                "forbidden_errors": scene["observable_contract"]["forbidden_errors"],
                "initial_state": scene["observable_contract"]["initial_state"]}
     prompt = """Inspect this actual no-text biomedical image.
 Return JSON {morphology_pass:bool,no_embedded_text_pass:bool,spatial_topology_pass:bool,
-actionable_fix:string}. Independently verify the visible object morphology, absence of text,
+actionable_fix:string,entity_appearances:[{entity,outline_geometry,layer_order,material,layer_palette:[HEX]}]}.
+For approved core subjects visible in the scoped style guide, describe their observed
+invariant appearance in entity_appearances. List exact declared HEX colors by layer,
+outermost first. Describe the outer contour, layer order and material without current
+size, pose, motion, orientation or direction. Omit entities you cannot characterize.
+Independently verify the visible object morphology, absence of text,
 and containment, attachment and connectivity relationships. For a stated containment or connection, the entire subject and relevant boundaries
 must visibly demonstrate the specified spatial relationship. Reject separated boundaries,
 missing contacts, or subjects in front of or outside their required enclosing space. Ambiguous or uninspectable containment must fail.
@@ -196,6 +205,9 @@ uniform pale translucent matrix and preserve declared objects and spatial relati
 Use that wording instead of an empty or hollow interior when no separate particles
 are required. Preserve intentionally open lumens and actual required material.
 Context: """ + json.dumps(context, ensure_ascii=False)
+    prompt += "\n" + MORPHOLOGY_FIDELITY + (
+        " Set morphology_pass = false if the actual image violates that geometry, topology or appearance."
+    )
     prompt += "\n" + FULL_SUBJECT_FRAMING + (
         " If an external subject is clipped at the tip, apex, base or a key moving end, "
         "set spatial_topology_pass = false and ask for wider framing."
@@ -207,5 +219,7 @@ Context: """ + json.dumps(context, ensure_ascii=False)
     review = models.vision("keyframe_review", prompt, keyframe, scene["scene_id"],
                            **({"references": references} if references else {}))
     flags = ("morphology_pass", "no_embedded_text_pass", "spatial_topology_pass")
+    if context["entity_visual_anchor"]:
+        review["entity_visual_anchor"] = context["entity_visual_anchor"]
     return review | {"keyframe_sha256": digest(keyframe), "textbook_reference_sha256": [digest(path) for path in references],
                      "passed": all(review.get(name) is True for name in flags)}

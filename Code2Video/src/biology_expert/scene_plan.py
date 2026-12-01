@@ -3,6 +3,7 @@ from math import isfinite
 import re
 
 from .state import digest
+from .v6_models import CAPS
 
 GENERATIVE = "GENERATIVE_VISUAL"
 DIAGRAM = "PROGRAMMATIC_DIAGRAM"
@@ -134,6 +135,10 @@ def _entity_tokens(text):
                  else word for word in words)
 
 
+def entity_key(name):
+    return "_".join(_entity_tokens(name))
+
+
 def scope_entity_style_guide(scene, full_guide):
     contract = scene.get("observable_contract", {})
     fields = [scene.get("title"), scene.get("design"), *scene.get("diagram_labels", []),
@@ -156,7 +161,9 @@ def scene_context(scene, facts):
     guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
     reference = scope_entity_style_guide(scene, scene.get("visual_morphology_reference", []))
     ids = set(scene["observable_contract"]["claim_ids"])
+    anchors = scene.get("entity_visual_anchor", {})
     return {
+        **({"entity_visual_anchor": anchors} if anchors else {}),
         "scene": scene | {"entity_style_guide": guide, "visual_morphology_reference": reference},
         "visual_morphology_reference": reference,
         "entity_style_guide": guide,
@@ -383,12 +390,30 @@ def _check_captions(cues, ranges, states, duration, report):
     return timed
 
 
-def validate_plan(value, facts, total_duration, backend="auto", scene_max_duration=10):
+MODALITY_BUDGET_GUIDANCE = """Honor max_generative_scenes for the selected scene count.
+Reserve generated slots for organic 3D deformation or natural changes in posture.
+Use programmatic diagrams for abstract gradients, particle flux, boundary
+constraints and force vectors. Reallocate an over-budget plan before approval."""
+
+
+def _wan_limits(budget_config):
+    return {key + "_limit": (budget_config or {}).get(key + "_limit", CAPS[key])
+            for key in ("wan_t2i", "wan_i2v")}
+
+
+def compute_max_generative_scenes(budget_config, total_scenes):
+    limits = _wan_limits(budget_config)
+    return max(0, min(3, total_scenes - 1, limits["wan_t2i_limit"] // 2,
+                      limits["wan_i2v_limit"] - 1))
+
+
+def validate_plan(value, facts, total_duration, backend="auto", scene_max_duration=10, *, budget_config=None):
     normalized, normalizations = _normalize_plan(value)
-    return _validate_normalized_plan(normalized, normalizations, facts, total_duration, backend, scene_max_duration)
+    return _validate_normalized_plan(normalized, normalizations, facts, total_duration, backend, scene_max_duration,
+                                     budget_config=budget_config)
 
 
-def _validate_normalized_plan(value, normalizations, facts, total_duration, backend, ceiling, require_mixed=False):
+def _validate_normalized_plan(value, normalizations, facts, total_duration, backend, ceiling, require_mixed=False, *, budget_config=None):
     errors = []
     report_board = _reporter(errors, "storyboard")
     if not isinstance(value, dict):
@@ -401,6 +426,14 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
     _check_style_guide(styles, report_board)
     if not isinstance(scenes, list):
         raise PlanStructureError(errors)
+    limits = _wan_limits(budget_config)
+    cap = 0 if backend == "manim" else compute_max_generative_scenes(limits, len(scenes))
+    generated_count = sum(isinstance(scene, dict) and scene.get("modality_route") == GENERATIVE
+                          for scene in scenes)
+    if generated_count > cap:
+        basis = ", ".join(f"{name}={value}" for name, value in limits.items())
+        report_board("max_generative_scenes", generated_count,
+                     f"<= {cap} for {len(scenes)} scenes ({basis}, backend={backend}); move excess shots to {DIAGRAM}")
     known = {claim["id"] for claim in facts["claims"]}
     backfilled = {item["scene_id"] for item in normalizations if item["field"] == "states[0].visual_state"}
     covered, routes, timeline = set(), set(), []
@@ -495,7 +528,7 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
     if errors:
         raise PlanStructureError(errors)
     return {"fact_sheet_sha256": digest(facts), "entity_style_guide": styles, "scenes": timeline,
-            "normalizations": normalizations}
+            "normalizations": normalizations, "max_generative_scenes": cap}
 
 
 def _grade_plan_audit(response):
@@ -561,7 +594,7 @@ Declare short diagram_labels for visible entities and legends. Chemical notation
 in generated Wan visuals. For comparison diagrams show both subjects from frame zero,
 use one color and the declared geometry per entity class, and include only structures
 supported by the frozen facts. Include at least one diagram.
-If require_mixed is true, include at least one and at most two generated scenes. For the manim backend use
+If require_mixed is true, include at least one generated scene within the configured cap. For the manim backend use
 only diagrams. Make labels and numbers separate timed captions; keep them brief.
 Use the requested language for titles and captions. Do not invent numeric data.
 For a qualitative comparison use clearly stated relative conditions and no invented
@@ -574,6 +607,8 @@ Set continuity_from_scene_id to an earlier generated scene ID when the same phys
 subject persists and the prior end pose directly matches this initial state, even
 across intervening diagram shots. Otherwise set null. Reuse the exact shared entity
 colors and boundary definitions across generated views of the same subject."""
+    prompt += "\n" + MODALITY_BUDGET_GUIDANCE
+    limits = _wan_limits(task.get("budget_overrides"))
     ceiling = task.get("scene_max_duration", 10)
     require_mixed = task.get("require_mixed", False)
     diagram_min = MIN_SCENE_DURATION[DIAGRAM]
@@ -582,7 +617,11 @@ colors and boundary definitions across generated views of the same subject."""
                       if diagram_min * count + extra <= task["duration"] <= ceiling * count]
     if not allowed_counts:
         raise ValueError("Duration cannot be split into three to five eligible scenes")
-    timing = {"allowed_scene_counts": allowed_counts, "min_scene_duration_by_modality": MIN_SCENE_DURATION,
+    caps = {count: 0 if task["backend"] == "manim" else compute_max_generative_scenes(limits, count)
+            for count in allowed_counts}
+    if require_mixed and not any(caps.values()):
+        raise ValueError("Mixed storyboard requires budget for one generated scene and one retry")
+    timing = {"max_generative_scenes": caps, "wan_budget": limits, "allowed_scene_counts": allowed_counts, "min_scene_duration_by_modality": MIN_SCENE_DURATION,
               "max_scene_duration": ceiling, "total_duration": task["duration"]}
     feedback, previous_proposal, previous_hash = None, None, None
     structure_retries = semantic_revisions = attempt = 0
@@ -600,7 +639,7 @@ colors and boundary definitions across generated views of the same subject."""
             event("scene_plan", "NORMALIZED", {"attempt": attempt, "normalizations": normalizations})
         try:
             storyboard = _validate_normalized_plan(normalized, normalizations, facts, task["duration"],
-                                                  task["backend"], ceiling, require_mixed=require_mixed)
+                                                  task["backend"], ceiling, require_mixed=require_mixed, budget_config=limits)
         except PlanStructureError as error:
             feedback = {"kind": "structure", "scene_id": error.scene_id, "field": error.field,
                         "message": str(error), "errors": error.errors}
@@ -623,7 +662,7 @@ colors and boundary definitions across generated views of the same subject."""
                                                 "backend", "require_mixed") if key in task}
         audit_task["scene_max_duration"] = ceiling
         audit_context = {"task": audit_task, "fact_sheet": facts, "current_proposal": storyboard}
-        raw_audit = ask("scene_plan_review", PLAN_AUDIT, audit_context)
+        raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
         audit = _grade_plan_audit(raw_audit)
         if event:
             event("scene_plan_review", audit["decision"], {"attempt": attempt, **audit})

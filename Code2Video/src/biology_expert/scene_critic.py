@@ -95,7 +95,7 @@ def l0_feedback(report):
                 "arrow_through_text": "Move the arrow path clear of the label.",
                 "timeline_drift": "Match the authored motion timeline to the planned duration.",
                 "missing_samples": "Keep the required states visible at their sample times.",
-            }.get(issue["type"], "Correct the reported canvas issue and render again.")
+            }.get(issue["type"], issue.get("actionable_fix", "Correct the reported canvas issue and render again."))
             boxes = issue.get("boxes")
             if boxes and len(boxes) == 2 and len(issue.get("objects", [])) == 2:
                 a, b = boxes
@@ -107,7 +107,7 @@ def l0_feedback(report):
                                "otherwise reverse those directions. Keep at least 0.12 horizontal or 0.08 vertical clearance.")
                 elif issue["type"] == "text_border_overlap":
                     advice += " Move the label inward or outward perpendicular to the intersecting edge."
-                else:
+                elif issue["type"] != "auxiliary_box_border_overlap":
                     advice += " Move the label above or below the swept path, clear of both bounding boxes."
             notes.append(f"Canvas {issue['type']}{where}{' (' + objects + ')' if objects else ''}. {advice}")
     return " ".join(notes + ([report["error"]] if report.get("error") else []))

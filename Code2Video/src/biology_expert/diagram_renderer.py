@@ -389,8 +389,11 @@ Text/MarkupText and legend lettering must use a separate high-luminance color
 clear gap of at least 0.25 Manim units between label glyphs and shape outlines.
 Label each separate comparison container, reference outline or auxiliary group
 with a short declared or fact-grounded identity or condition.
-Place all qualitative indicators in a framed external side slot with labeled High
-and Low endpoints. Treat these as qualitative labels, never numeric scales.
+Draw a gauge, slider, scale or legend panel only when the observable_contract or design explicitly requires it.
+Never add undeclared auxiliary boxes or empty decorative frames. A declared
+component must contain a visible working indicator or legend entries. Put its
+entire bounding box outside the primary subject's bounding box in a clear
+safe area throughout the animation. Use qualitative values only when declared.
 Align same-height labels to their own region centers and shorten or stagger them.
 Do not crowd multiple long labels onto one top edge. Keep labels clear of outlines,
 sliders and other foreground shapes throughout the motion.

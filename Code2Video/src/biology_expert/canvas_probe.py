@@ -5,7 +5,7 @@ import weakref
 from pathlib import Path
 
 import numpy as np
-from manim import Rectangle, Arrow, MarkupText, Text, VMobject, config
+from manim import Polygon, Rectangle, Arrow, MarkupText, Text, VMobject, config
 
 if __package__:
     from .canvas_geometry import TEXT_PADDING, frame_sample_times, geometry_motion, implausible_duration, inspect_frame, needs_timeline_padding
@@ -67,9 +67,16 @@ def drawing_objects(scene):
         item["draw_order"] = (float(obj.z_index), index)
         if item["kind"] == "shape":
             item["filled"] = max(np.asarray(obj.get_fill_opacity(), dtype=float).flat, default=0) >= .35
+            item["closed_box"] = isinstance(obj, (Rectangle, Polygon))
             if isinstance(obj, Rectangle) and obj.get_stroke_width() > 0 and obj.get_stroke_opacity() >= .22:
                 points = [obj.point_from_proportion(fraction/64)[:2].tolist() for fraction in range(65)]
                 item["border_segments"] = list(zip(points, points[1:]))
+            if item.get("border_segments"):
+                item["outline_segments"] = item["border_segments"]
+            elif item["closed_box"] and obj.get_stroke_width() > 0 and obj.get_stroke_opacity() >= .22:
+                vertices = [point[:2].tolist() for point in obj.get_start_anchors()]
+                if len(vertices) >= 3:
+                    item["outline_segments"] = list(zip(vertices, vertices[1:] + vertices[:1]))
 
     return objects
 

@@ -1,5 +1,6 @@
 """Phase 1 orchestration on independently persisted scene attempts."""
 import json
+import re
 import traceback
 from subprocess import TimeoutExpired
 from pathlib import Path
@@ -12,7 +13,7 @@ from .diagram_renderer import (diagram_prompt, normalized_code_sha256, render_di
                                unwrap_code_fence, validate_manim)
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg
 from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet
-from .scene_plan import GENERATIVE, plan, scene_context
+from .scene_plan import GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
 from .state import digest
 from .v6_models import BudgetExhausted, PhaseModels, decode_diagram_response
 from .textbook_figures import build_morphology_reference, scoped_references
@@ -60,6 +61,59 @@ class LessonRun:
         self.overlay = OverlayComposer()
         self.compiler = VisualSpecCompiler(self.ask)
         self.morphology_report = {}
+        self.future_generated_scenes = 0
+
+    @property
+    def approved_entity_anchors(self):
+        return load(self.root / "approved_entity_anchors.json", {})
+
+    def with_entity_anchors(self, scene):
+        if scene["modality_route"] != GENERATIVE:
+            return scene
+        guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
+        registry = self.approved_entity_anchors
+        anchors = {}
+        for item in guide:
+            key = entity_key(item["entity"])
+            anchor = registry.get(key)
+            if anchor and anchor["source_scene_id"] < scene["scene_id"]:
+                anchors[key] = anchor
+        if anchors:
+            self.state.event("entity_visual_anchor", "APPLIED", anchors, scene["scene_id"])
+            return scene | {"entity_visual_anchor": anchors}
+        return scene
+
+    def register_entity_anchors(self, scene, spec, keyframe, approval):
+        if (scene["modality_route"] != GENERATIVE or approval.get("passed") is not True
+            or approval.get("spatial_topology_pass") is not True
+            or approval.get("keyframe_sha256") != digest(keyframe)):
+            return
+        guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
+        eligible = {entity_key(item["entity"]): item for item in guide}
+        registry = self.approved_entity_anchors
+        added = {}
+        rows = approval.get("entity_appearances")
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or not isinstance(row.get("entity"), str):
+                continue
+            key = entity_key(row["entity"])
+            if key not in eligible or key in registry or key in added:
+                continue
+            fields = ("outline_geometry", "layer_order", "material")
+            appearance = {field: row.get(field) for field in fields}
+            palette = row.get("layer_palette")
+            if (not all(isinstance(value, str) and value.strip() for value in appearance.values())
+                or not isinstance(palette, list) or not palette or any(
+                    not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color) for color in palette)
+                or eligible[key]["color"].upper() not in {color.upper() for color in palette}):
+                continue
+            appearance["layer_palette"] = [color.upper() for color in palette]
+            added[key] = {"entity": eligible[key]["entity"], "appearance": appearance,
+                          "source_scene_id": scene["scene_id"],
+                          "keyframe_sha256": approval["keyframe_sha256"], "approved_spec_sha256": digest(spec)}
+        if added:
+            save(self.root / "approved_entity_anchors.json", registry | added)
+            self.state.event("entity_visual_anchor", "REGISTERED", added, scene["scene_id"])
 
     def ask(self, purpose, instruction, context):
         scene = context.get("scene", {}).get("scene_id")
@@ -91,8 +145,14 @@ class LessonRun:
                 raise ValueError("Storyboard does not match the frozen facts")
             stage = "render_and_review"
             scenes = storyboard["scenes"]
-            for scene in scenes:
-                self.run_scene(scene | {"visual_morphology_reference": blueprint}, facts)
+            for index, scene in enumerate(scenes):
+                self.future_generated_scenes = sum(
+                    later["modality_route"] == GENERATIVE
+                    and not self.state.data["scenes"].get(later["scene_id"], {}).get("passed")
+                    for later in scenes[index + 1:]
+                )
+                self.run_scene(self.with_entity_anchors(scene | {"visual_morphology_reference": blueprint}), facts)
+            self.future_generated_scenes = 0
             # Give previously deferred diagram repairs one bounded pass after
             # every scene has received its initial budget opportunity.
             for scene in scenes:
@@ -275,7 +335,7 @@ class LessonRun:
         if advance:
             self.state.commit(sid, after)
         if (scene["modality_route"] == GENERATIVE and not after["passed"]
-            and not self.models.ledger.remaining("wan_i2v", sid) and after.get("render_mode") != "DEGRADED_STATIC"):
+            and not self.wan_slots("wan_i2v", sid) and after.get("render_mode") != "DEGRADED_STATIC"):
             self.evaluate(scene, facts, scene_dir / "degraded_static", after, "degraded_static")
         save(folder / "decision.json", decision)
         self.state.event("repair_route", decision["status"], decision, sid)
@@ -353,10 +413,10 @@ class LessonRun:
                 elif route == "degraded_static":
                     choices = [self.approved_keyframe(path) for path in (folder.parent / "repair_1",
                                                                          folder.parent / "initial")]
-                    key = next((key for key, _ in choices if key), None)
+                    key, approval = next(((key, review) for key, review in choices if key), (None, None))
                     if not key:
                         raise ValueError("No topology-approved fallback image")
-                    mode, raw = self.fallback(sid, scene, folder, key, "I2V retries exhausted")
+                    mode, raw = self.fallback(sid, scene, folder, key, "I2V retries exhausted", approval=approval)
                 elif scene["modality_route"] == GENERATIVE:
                     mode, raw = self.generate_visual(scene, facts, folder, before, repair=route == "visual_spec")
                 else:
@@ -393,8 +453,9 @@ class LessonRun:
                         )):
                             prompt += (
                                 "\nLayout-only repair: keep all verified particle distributions, trajectories, "
-                                "animation timing and mechanism objects unchanged. Adjust only local label "
-                                "coordinates, font sizes and positions to clear the obstruction."
+                                "animation timing and mechanism objects unchanged. Adjust local label coordinates, font "
+                                "sizes, and auxiliary panel placement to clear the obstruction. Remove undeclared "
+                                "auxiliary panels while preserving the mechanism."
                             )
                         if route == "manim" and prior_code is not None:
                             code = self.generate_distinct_repair(prompt, inputs, prior_code, folder, sid)
@@ -440,7 +501,8 @@ class LessonRun:
         l0 = l0_check(movie, raw, scene["duration"], geometry, canvas)
         save(folder / "l0.json", l0)
         sheet = sample_sheet(movie, scene, folder / "contact_sheet.jpg")
-        record = {"passed": False, "video": self.relative(movie), "video_sha256": digest(movie),
+        record = {**({"entity_visual_anchor": scene["entity_visual_anchor"]} if scene.get("entity_visual_anchor") else {}),
+                  "passed": False, "video": self.relative(movie), "video_sha256": digest(movie),
                   "contact_sheet": self.relative(sheet), "raw": self.relative(raw), "render_mode": mode,
                   "l0": l0, "checks": l0["checks"], "defect_category": l0["category"]}
         if mode == "DEGRADED_STATIC":
@@ -520,11 +582,20 @@ class LessonRun:
             approval |= {"keyframe_source": "continuity_end_frame", "continuity_from_scene_id": previous_id,
                          "source_video_sha256": asset["sha256"]}
             save(report, approval)
+            if approval["passed"]:
+                spec = {"entity_morphology": morphology}
+                save(target / "approved_spec.json", spec)
+                self.register_entity_anchors(scene, spec, key, approval)
             self.state.event("continuity_keyframe", "PASS" if approval["passed"] else "FALLBACK", approval, sid)
         except (ValueError, RuntimeError, OSError, APIError, requests.RequestException, TimeoutExpired) as error:
             self.state.event("continuity_keyframe", "FALLBACK", {"reason": str(error)[:400]}, sid)
             return None, None
         return (key, approval) if approval["passed"] else (None, None)
+
+    def wan_slots(self, provider, sid):
+        ledger = self.models.ledger
+        return min(ledger.remaining(provider, sid),
+                   max(0, ledger.remaining(provider) - self.future_generated_scenes))
 
     def generate_visual(self, scene, facts, folder, before, repair=False):
         from .scene_critic import media_metrics
@@ -533,15 +604,19 @@ class LessonRun:
         feedback = before.get("actionable_fix") if before else None
         budget = self.models.ledger
         key, approval = self.approved_keyframe(folder)
+        if key:
+            approved_spec = load(key.parent / "approved_spec.json")
+            if approved_spec:
+                self.register_entity_anchors(scene, approved_spec, key, approval)
         if key is None and repair and before:
             prior_folder = self.root / before["attempt"]
             prior_key, prior_review = self.approved_keyframe(prior_folder)
             if prior_key and not self.needs_topology_revision(before):
                 key, approval = prior_key, prior_review
         pending = any(folder.glob("i2v_*/wan_i2v_submission.json"))
-        if not budget.remaining("wan_i2v", sid) and not pending:
+        if not self.wan_slots("wan_i2v", sid) and not pending:
             if key:
-                return self.fallback(sid, scene, folder, key, "I2V retries exhausted")
+                return self.fallback(sid, scene, folder, key, "I2V retries exhausted", approval=approval)
             raise BudgetExhausted("I2V quota exhausted and no approved image is available")
         if key is None and not repair:
             key, approval = self.continuity_keyframe(scene, folder)
@@ -555,7 +630,7 @@ class LessonRun:
                 if (not budget.remaining("qwen", sid, "keyframe_review")
                     or not budget.remaining("qwen", sid, "l1_review")):
                     raise BudgetExhausted("Keyframe and video review slots are required")
-                if not budget.remaining("wan_t2i", sid) and not (image_dir / "wan_t2i_submission.json").exists():
+                if not self.wan_slots("wan_t2i", sid) and not (image_dir / "wan_t2i_submission.json").exists():
                     break
                 spec = self.compiler.compile(image_dir, scene, facts, feedback, phase="initial")
                 try:
@@ -570,6 +645,7 @@ class LessonRun:
                 self.state.event("keyframe_review", "PASS" if approval["passed"] else "REVISE", approval, sid)
                 if approval["passed"]:
                     save(image_dir / "approved_spec.json", spec)
+                    self.register_entity_anchors(scene, spec, key, approval)
                     break
                 feedback = approval.get("actionable_fix")
             if not approval or not approval.get("passed"):
@@ -581,12 +657,12 @@ class LessonRun:
             if rejected:
                 feedback = rejected["reason"]
                 continue
-            if not budget.remaining("wan_i2v", sid) and not (attempt / "wan_i2v_submission.json").exists():
+            if not self.wan_slots("wan_i2v", sid) and not (attempt / "wan_i2v_submission.json").exists():
                 break
             active = self.compiler.compile(attempt, scene, facts, feedback) if n > 1 and feedback else spec
             try:
                 self.state.event("wan_i2v", "REPAIR_SUBMISSION" if repair else "SUBMISSION",
-                                 {"feedback": feedback, "i2v_remaining": budget.remaining("wan_i2v", sid),
+                                 {"feedback": feedback, "i2v_remaining": self.wan_slots("wan_i2v", sid),
                                   "keyframe_sha256": digest(key), "keyframe_source": approval.get("keyframe_source", "wan_t2i")}, sid)
                 candidate = self.wan.motion(scene, active, key, approval, attempt)
                 info, metrics = probe(candidate), media_metrics(candidate)
@@ -599,8 +675,8 @@ class LessonRun:
                 feedback = str(error)[:800]
                 save(attempt / "rejected.json", {"reason": feedback})
                 self.state.event("wan_i2v", "REJECTED", {"attempt": n, "reason": feedback}, sid)
-        if not budget.remaining("wan_i2v", sid):
-            return self.fallback(sid, scene, folder, key, feedback or "I2V retries exhausted")
+        if not self.wan_slots("wan_i2v", sid):
+            return self.fallback(sid, scene, folder, key, feedback or "I2V retries exhausted", approval=approval)
         raise ValueError("I2V did not produce usable footage; eligible retry was not completed")
 
     @staticmethod
@@ -609,12 +685,12 @@ class LessonRun:
         return any(term in feedback for term in ("topology", "outside", "disconnected", "floating",
                                                  "severed", "separated vessel", "not inside"))
 
-    def fallback(self, sid, scene, folder, key, reason):
-        if self.models.ledger.remaining("wan_i2v", sid):
-            raise ValueError("Static downgrade requires exhausted I2V budget")
+    def fallback(self, sid, scene, folder, key, reason, *, approval=None):
+        if self.wan_slots("wan_i2v", sid):
+            raise ValueError("Static downgrade requires exhausted I2V budget for this scene")
         folder.mkdir(parents=True, exist_ok=True)
         self.state.event("visual_fallback", "DEGRADED_STATIC",
-                         {"reason": reason, "keyframe_sha256": digest(key), "keyframe_source": approval.get("keyframe_source", "wan_t2i")}, sid)
+                         {"reason": reason, "keyframe_sha256": digest(key), "keyframe_source": (approval or {}).get("keyframe_source", "wan_t2i")}, sid)
         movie = folder / "fallback_raw.mp4"
         ffmpeg("-y", "-loop", 1, "-framerate", 30, "-i", key, "-t", scene["duration"],
                *encode_args(), movie)

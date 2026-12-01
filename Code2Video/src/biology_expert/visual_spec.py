@@ -82,10 +82,16 @@ def visual_prompt(spec, moving, scene=None):
     microscopic = microscopic_render(spec, scene)
     description = positive_morphology(material_description(spec["entity_morphology"], microscopic))
     camera = positive_fragment(material_description(spec["camera_and_lighting"], microscopic))
+    anchors = (scene or {}).get("entity_visual_anchor", {})
+    established = " ".join(
+        f"Retain {record['entity']}: {look['outline_geometry']}; layers from outside inward: "
+        f"{look['layer_order']}; material: {look['material']}; layer colors: {', '.join(look['layer_palette'])}."
+        for record in anchors.values() for look in (record["appearance"],)
+    )
     action = positive_fragment(material_description(spec["single_motion_action"], microscopic)) if moving else ""
     camera = camera_without_backdrop(camera)
     camera = ". ".join(filter(None, (camera, "Pure dark scientific studio background")))
-    return " ".join(part for part in (CLEAN_VISUAL, description, MICRO_MATERIAL if microscopic else "", action, camera) if part)
+    return " ".join(part for part in (CLEAN_VISUAL, description, established, MICRO_MATERIAL if microscopic else "", action, camera) if part)
 
 
 def negative_prompt(spec, scene):
@@ -140,6 +146,14 @@ When shared_appearance_lock is present, keep its exact HEX colors and boundary g
 Preserve all visible containment and topology required by the scene contract."""
 
 
+MORPHOLOGY_FIDELITY = """Preserve the characteristic outer contour and visible layer
+topology specified by visual_morphology_reference and the scoped entity_style_guide.
+A defined non-spherical or rigid contour must retain its distinctive geometry and
+visible layers. Reject a generic sphere, bubble or featureless block in its place.
+When entity_visual_anchor is present, match its approved outer contour, layer order,
+layer HEX palette and material. Vary pose and dimensions only as the shot requires."""
+
+
 class VisualSpecCompiler:
     def __init__(self, ask):
         self.ask = ask
@@ -171,7 +185,7 @@ continuous and describe any subject features that the camera can actually see.
 For motion describe one coherent action, the physical transition, and final state;
 preserve the declared boundary/shape relationships and relative timing across states.
 In a five or six second shot center on one directional change, not opposed actions. Repair feedback may contain guesses or conflicting
-proposals; retain the factual defect and follow the current scene contract.""" + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE + "\n" + VISIBLE_SURFACES + "\n" + FULL_SUBJECT_FRAMING, context)
+proposals; retain the factual defect and follow the current scene contract.""" + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE + "\n" + VISIBLE_SURFACES + "\n" + FULL_SUBJECT_FRAMING + "\n" + MORPHOLOGY_FIDELITY, context)
                 action = proposal.get("single_motion_action", "")
                 valid = (all(isinstance(proposal.get(field), str) and proposal[field].strip()
                              for field in ("entity_morphology", "camera_and_lighting"))
@@ -189,7 +203,7 @@ proposals; retain the factual defect and follow the current scene contract.""" +
                 elif repeated:
                     review = {"decision": "REVISE", "actionable_fix": "Normalized specification repeated"}
                 else:
-                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase] + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE + "\n" + VISIBLE_SURFACES + "\n" + FULL_SUBJECT_FRAMING,
+                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase] + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE + "\n" + VISIBLE_SURFACES + "\n" + FULL_SUBJECT_FRAMING + "\n" + MORPHOLOGY_FIDELITY,
                                       context | {"spec": spec, "actual_positive_prompt": ". ".join(filter(None, (
                                           positive_morphology(spec["entity_morphology"]),
                                           positive_fragment(spec["single_motion_action"]) if phase == "motion" else "",
