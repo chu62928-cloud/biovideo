@@ -72,7 +72,7 @@ Put wording tweaks, optional transitions, and acceptable simplifications in
 minor_notes. Never list an observation that requires no change as a blocker.
 Return PASS when blocker_issues is empty, including when minor_notes is nonempty.
 Independently
-verify the scene contracts before generation. Check that each opening state contains
+verify the scene contracts before generation. Reject a continuity link if it names a different physical subject or an incompatible opening pose. Check that each opening state contains
 only features already present before the described action. If both opening fields
 are provided, compare their biology and visible pose, accepting paraphrases but
 rejecting conflicting states or premature action. Check that transitions end
@@ -458,10 +458,14 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
                 if not _text(label) or len(label.strip()) > 35:
                     report(f"diagram_labels[{label_index}]", _length(label), "1–35 characters")
         continuity = scene.get("continuity_from_scene_id")
-        if continuity is not None and (route != GENERATIVE or not timeline
-            or timeline[-1]["modality_route"] != GENERATIVE or continuity != f"scene_{index-1:02}"
-            or timeline[-1]["scene_id"] != continuity):
-            report("continuity_from_scene_id", continuity, "immediately preceding generated scene ID or null")
+        if continuity is not None:
+            prior = next((entry for entry in timeline if entry["scene_id"] == continuity), None)
+            shared = []
+            if route == GENERATIVE and prior and prior["modality_route"] == GENERATIVE and isinstance(styles, list) and not errors:
+                prior_entities = scope_entity_style_guide(prior, styles)
+                shared = [entry for entry in scope_entity_style_guide(scene, styles) if entry in prior_entities]
+            if not shared:
+                report("continuity_from_scene_id", continuity, "earlier generated scene ID sharing the subject's style entities, or null")
         if len(errors) != previous_errors:
             continue
         timeline.append({
@@ -471,6 +475,15 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             "entity_style_guide": styles, "continuity_from_scene_id": continuity, "scene_id": sid, "start": start, "end": start + duration,
         })
         start += duration
+    generated = [entry for entry in timeline if entry["modality_route"] == GENERATIVE]
+    scoped = {entry["scene_id"]: scope_entity_style_guide(entry, styles) for entry in generated} if not errors else {}
+    for entry in generated:
+        scene_id = entry["scene_id"]
+        if scene_id in scoped:
+            shared = [item for item in scoped[scene_id]
+                      if any(item in guide for key, guide in scoped.items() if key != scene_id)]
+            if shared:
+                entry["shared_appearance_lock"] = shared
     if covered != known:
         report_board("scenes[*].observable_contract.claim_ids", sorted(covered), f"coverage of all frozen IDs {sorted(known)}")
     if len(durations) == len(scenes) and sum(durations) != total_duration:
@@ -544,7 +557,7 @@ Check these counts and ranges before returning JSON.
 Every frozen claim ID MUST be covered; group compatible claims in a diagram if necessary.
 Before replying, verify that no supplied claim ID was omitted. Each scene
 must visibly change over time.
-Declare short non-numeric diagram_labels for visible entities and legends. No labels
+Declare short diagram_labels for visible entities and legends. Chemical notation is allowed. Omit measurements. No labels
 in generated Wan visuals. For comparison diagrams show both subjects from frame zero,
 use one color and the declared geometry per entity class, and include only structures
 supported by the frozen facts. Include at least one diagram.
@@ -557,9 +570,10 @@ change of conditions within the scene, declare non-overlapping states and bind a
 state-specific captions to their state_id (omit it for all-scene captions).
 """ + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION
     prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide.
-Set continuity_from_scene_id to the preceding scene ID when both
-scenes are generated, the same physical subject persists unchanged in identity,
-and the prior end pose directly matches this initial state. Otherwise set null."""
+Set continuity_from_scene_id to an earlier generated scene ID when the same physical
+subject persists and the prior end pose directly matches this initial state, even
+across intervening diagram shots. Otherwise set null. Reuse the exact shared entity
+colors and boundary definitions across generated views of the same subject."""
     ceiling = task.get("scene_max_duration", 10)
     require_mixed = task.get("require_mixed", False)
     diagram_min = MIN_SCENE_DURATION[DIAGRAM]

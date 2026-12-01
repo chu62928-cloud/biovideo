@@ -68,19 +68,36 @@ def fact_label_vocabulary(facts):
     return [text for text in phrases if isinstance(text, str) and text.strip()]
 
 
+ELEMENTS = frozenset("""
+H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn
+Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce
+Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At
+Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn
+Nh Fl Mc Lv Ts Og
+""".split())
+BIOCHEMICAL_ABBREVIATIONS = frozenset({"ATP", "ADP", "AMP", "NAD", "NADH", "NADP", "NADPH", "FAD", "FADH2"})
+FORMULA = re.compile(r"(?:[A-Z][a-z]?(?:[1-9][0-9]*)?)+(?:[+-])?")
+
+
 def _label_allowed(label, labels, facts):
-    if not isinstance(label, str) or len(label.strip()) > 60 or any(c in label for c in "<>\n\r"):
+    if not isinstance(label, str) or len(label.strip()) > 60 or any(c in label for c in "<>\\n\\r"):
+        return False
+    text = unicodedata.normalize("NFKC", label.strip()).replace("−", "-")
+    if text in BIOCHEMICAL_ABBREVIATIONS:
+        return True
+    if len(text) <= 16 and FORMULA.fullmatch(text) and set(re.findall(r"[A-Z][a-z]?", text)) <= ELEMENTS:
+        return True
+    if any(c in text for c in "%°=") or re.search(r"[+-]?\d+(?:[.,]\d+)?\s+[^\W\d_]", text):
         return False
     tokens = _label_tokens(label)
     if not 1 <= len(tokens) <= 6:
         return False
-    normalize = lambda text: unicodedata.normalize("NFKC", text).casefold()
+    if any(text.casefold() == unicodedata.normalize("NFKC", declared.strip()).casefold() for declared in labels):
+        return not text[0].isdigit()
+    if any(c.isdigit() for c in text):
+        return False
     corpus = fact_label_vocabulary(facts)
-    if any(c.isdigit() for c in normalize(label)) or any(c in label for c in "%°="):
-        term = re.escape(normalize(label.strip()))
-        return any(c.isalpha() for c in label) and any(
-            re.search(r"(?<![\w.])" + term + r"(?![\w.])", normalize(text)) for text in corpus)
-    if tokens in {("high",), ("low",)} or tokens in {_label_tokens(text) for text in labels}:
+    if tokens in {("high",), ("low",)} or tokens in {_label_tokens(item) for item in labels}:
         return True
     return any(any(candidate[i:i+len(tokens)] == tokens for i in range(len(candidate)))
                for candidate in map(_label_tokens, corpus))
@@ -370,6 +387,8 @@ Use the style guide colors only on shapes, outlines, particles and arrows. All
 Text/MarkupText and legend lettering must use a separate high-luminance color
 (relative luminance >= 0.45): #FFFFFF, #E2E8F0, #F5C542 or #7DD3FC. Keep a
 clear gap of at least 0.25 Manim units between label glyphs and shape outlines.
+Label each separate comparison container, reference outline or auxiliary group
+with a short declared or fact-grounded identity or condition.
 Place all qualitative indicators in a framed external side slot with labeled High
 and Low endpoints. Treat these as qualitative labels, never numeric scales.
 Align same-height labels to their own region centers and shorten or stagger them.

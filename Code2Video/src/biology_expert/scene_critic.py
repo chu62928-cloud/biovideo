@@ -148,7 +148,7 @@ def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=N
         "interiors must deform coherently. Floating detached parts or implausible collapse fail both "
         "checks and require a REVISE verdict. Preserve scientifically intended separation when the "
         "frozen facts and scene contract require it. "
-        "Check clear spatial reference: each label sits beside, inside or is linked by a short leader "
+        "Require a short identity or condition label for each distinct comparison container, reference outline, or auxiliary comparison group. Fail visual_clarity_pass for an unlabeled comparison. Check clear spatial reference: each label sits beside, inside or is linked by a short leader "
         "to its exact target. Fail readability or visual_clarity_pass if lettering is obscured, "
         "arrows or other graphics cross it, color/shape identity changes erroneously, anatomy is "
         "ambiguous, or any numeric axis or rate is invented. The main entities must appear in the "
@@ -156,7 +156,12 @@ def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=N
         "in-canvas state labels and outer condition/subtitle tracks to the state time anchors. "
         "A stale or early label fails visual_clarity_pass and state/mechanism mismatch fails "
         "mechanism_pass. Name the timestamp and exact timeline correction."
-        if diagram else "The central Wan visual must have no embedded text."
+        if diagram else (
+            "The central Wan visual must have no embedded text. When the contract requires boundary "
+            "separation, detachment or outward contact, track the actual boundary relative to the enclosing "
+            "frame over time. If only an internal feature changes size and the required boundary stays fixed, "
+            "set mechanism_pass = false and specify the required relative boundary motion."
+        )
     )
     final_visual_flag = "visual_clarity_pass" if diagram else "no_embedded_text_pass"
     prompt = """Inspect four chronological timestamps from this actual composed scene.

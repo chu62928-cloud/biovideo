@@ -48,10 +48,26 @@ APPARATUS_TERMS = {"apparatus", "beaker", "tube", "flask", "instrument"}
 ANATOMY_TERMS = {"anatomy", "structure", "cross", "contour", "section", "shape", "outline"}
 
 
-def rank_figures(figures, request, facts):
-    def terms(text):
-        return {t.rstrip("s") if t not in APPARATUS_TERMS else t for t in re.findall(r"[a-z]{3,}", text.casefold()) if t not in STOP_WORDS}
+def terms(text):
+    return {word.rstrip("s") if word not in APPARATUS_TERMS else word
+            for word in re.findall(r"[a-z]{3,}", text.casefold()) if word not in STOP_WORDS}
 
+
+def caption_tokens(figure):
+    return terms(figure["caption"] + " " + figure["alt_text"])
+
+
+def difference_hash(image):
+    pixels = list(image.convert("L").resize((9, 8), Image.Resampling.LANCZOS).getdata())
+    result = 0
+    for row in range(8):
+        for column in range(8):
+            offset = row * 9 + column
+            result = (result << 1) | (pixels[offset] > pixels[offset + 1])
+    return result
+
+
+def rank_figures(figures, request, facts):
     targets = terms(request)
     claims = [terms(c["statement"]) for c in facts["claims"]]
     scope = targets.union(*claims)
@@ -71,7 +87,7 @@ def rank_figures(figures, request, facts):
     ordered = [item[1] for item in ranked]
     if scope & MICRO_TERMS and scope & MACRO_TERMS:
         micro = next((row[1] for row in ranked if not row[3] and row[2] & MICRO_TERMS), None)
-        macro = next((row[1] for row in ranked if not row[3] and row[2] & MACRO_TERMS and row[1] != micro), None)
+        macro = next((row[1] for row in ranked if not row[3] and row[2] & MACRO_TERMS and not row[2] & MICRO_TERMS), None)
         if micro and macro:
             ordered = [micro, macro, *(figure for figure in ordered if figure not in (micro, macro))]
     return ordered
@@ -117,7 +133,15 @@ def build_morphology_reference(root, task, facts, models, event, retriever=None)
     folder = root/"evidence"/"figures"
     folder.mkdir(parents=True, exist_ok=True)
     downloaded, paths = [], []
-    for figure in rank_figures(figures, task["request"], facts)[:2]:
+    duplicates = []
+    for figure in rank_figures(figures, task["request"], facts):
+        if len(paths) == 2:
+            break
+        tokens = caption_tokens(figure)
+        if any(len(tokens & caption_tokens(item)) >= .60 * len(tokens | caption_tokens(item))
+               for item in downloaded):
+            duplicates.append({"figure_id": figure["figure_id"], "reason": "caption_similarity"})
+            continue
         try:
             response = retry_openstax(lambda: retriever.get(figure["image_url"], kind="visual", timeout=12))
             with Image.open(io.BytesIO(response.content)) as image:
@@ -128,13 +152,19 @@ def build_morphology_reference(root, task, facts, models, event, retriever=None)
                     rgb.paste(rgba, mask=rgba.getchannel("A"))
                 else:
                     rgb = image.convert("RGB")
+                fingerprint = difference_hash(rgb)
+                source_hash = sha256(response.content).hexdigest()
+                if any(source_hash == item["source_image_sha256"]
+                       or (fingerprint ^ int(item["dhash"], 16)).bit_count() <= 6 for item in downloaded):
+                    duplicates.append({"figure_id": figure["figure_id"], "reason": "image_similarity"})
+                    continue
                 rgb.thumbnail((1280, 1280))
                 file = folder / (figure["figure_id"]+".jpg")
                 rgb.save(file, "JPEG", quality=88)
             downloaded.append(figure | {"path": file.relative_to(root).as_posix(),
                                         "alpha_composited_on_white": alpha,
                                         "sha256": digest(file),
-                                        "source_image_sha256": sha256(response.content).hexdigest()})
+                                        "source_image_sha256": source_hash, "dhash": f"{fingerprint:016x}"})
             paths.append(file)
         except Exception as exc:
             event("textbook_figures", "DOWNLOAD_FAILED", {"figure_id": figure["figure_id"], "error": str(exc)[:400]})
@@ -162,7 +192,10 @@ Frozen claim statements: """ + json.dumps([row["statement"] for row in facts["cl
             except Exception as exc:
                 event("visual_morphology_reference", "TEXT_ONLY", {"attempt": attempt, "error": str(exc)[:400]})
                 break
+    if duplicates:
+        event("textbook_figures", "DEDUPLICATED", {"duplicates": duplicates})
     report = {"textbook_figures": figures, "downloaded_figures": downloaded,
+              "duplicates": duplicates,
               "visual_morphology_reference": blueprint}
     save(manifest, report)
     event("textbook_figures", "READY" if blueprint else "TEXT_ONLY",

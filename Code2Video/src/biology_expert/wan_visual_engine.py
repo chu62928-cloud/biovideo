@@ -14,7 +14,7 @@ from .state import digest
 from .transport import http_status, is_transient
 from .v6_models import _require
 from .v6_state import load, save
-from .visual_spec import negative_prompt, visual_prompt
+from .visual_spec import FULL_SUBJECT_FRAMING, negative_prompt, visual_prompt
 
 IMAGE_MODEL = "wan2.6-t2i"
 VIDEO_MODEL = "wan3.0-video"
@@ -196,6 +196,10 @@ uniform pale translucent matrix and preserve declared objects and spatial relati
 Use that wording instead of an empty or hollow interior when no separate particles
 are required. Preserve intentionally open lumens and actual required material.
 Context: """ + json.dumps(context, ensure_ascii=False)
+    prompt += "\n" + FULL_SUBJECT_FRAMING + (
+        " If an external subject is clipped at the tip, apex, base or a key moving end, "
+        "set spatial_topology_pass = false and ask for wider framing."
+    )
     if references:
         from .textbook_figures import ROLE_GUIDANCE
 

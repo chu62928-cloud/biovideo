@@ -47,6 +47,18 @@ def positive_fragment(text):
     return ". ".join(f.strip() for f in fragments if f.strip() and not NEGATED.search(f))
 
 
+def positive_morphology(text):
+    """Preserve approved anatomy, including relational clauses with negation."""
+    return re.sub(r"(?im)(^|(?<=[.!?])\s+)(?:show|depict|render) only\s+", r"\1", text).strip()
+
+
+FULL_SUBJECT_FRAMING = """For an external view of a whole organism or organ, frame the full subject
+in the central safe area, including every visible tip, apex, moving end and base.
+Leave clean dark margins on all four sides. Use a wider view when necessary to
+keep the subject and its range of motion clear of the image edges. Apply this
+rule to complete external views and preserve explicitly required cutaways."""
+
+
 def camera_without_backdrop(camera):
     parts = []
     for sentence in re.split(r"[.\n]+", camera):
@@ -68,7 +80,7 @@ def camera_without_backdrop(camera):
 
 def visual_prompt(spec, moving, scene=None):
     microscopic = microscopic_render(spec, scene)
-    description = positive_fragment(material_description(spec["entity_morphology"], microscopic))
+    description = positive_morphology(material_description(spec["entity_morphology"], microscopic))
     camera = positive_fragment(material_description(spec["camera_and_lighting"], microscopic))
     action = positive_fragment(material_description(spec["single_motion_action"], microscopic)) if moving else ""
     camera = camera_without_backdrop(camera)
@@ -124,6 +136,7 @@ interface instead. Keep unintended exposure and stray objects in negative_constr
 For repair, delete every mention of the exposed hidden structure from the previous
 positive description; keep its unintended exposure only in negative_constraints.
 In preflight, request REVISE if the positive excerpt names such an unseen structure.
+When shared_appearance_lock is present, keep its exact HEX colors and boundary geometry for visible shared entities in both initial and motion specs. Preflight checks those fixed identities.
 Preserve all visible containment and topology required by the scene contract."""
 
 
@@ -136,6 +149,8 @@ class VisualSpecCompiler:
             raise ValueError("Unknown visual preflight phase")
         folder.mkdir(parents=True, exist_ok=True)
         context = scene_context(scene, facts) | {"repair_feedback": defect, "phase": phase}
+        if scene.get("shared_appearance_lock"):
+            context["shared_appearance_lock"] = scene["shared_appearance_lock"]
         key = digest(context)
         seen = set()
         best = None
@@ -156,7 +171,7 @@ continuous and describe any subject features that the camera can actually see.
 For motion describe one coherent action, the physical transition, and final state;
 preserve the declared boundary/shape relationships and relative timing across states.
 In a five or six second shot center on one directional change, not opposed actions. Repair feedback may contain guesses or conflicting
-proposals; retain the factual defect and follow the current scene contract.""" + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE + "\n" + VISIBLE_SURFACES, context)
+proposals; retain the factual defect and follow the current scene contract.""" + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE + "\n" + VISIBLE_SURFACES + "\n" + FULL_SUBJECT_FRAMING, context)
                 action = proposal.get("single_motion_action", "")
                 valid = (all(isinstance(proposal.get(field), str) and proposal[field].strip()
                              for field in ("entity_morphology", "camera_and_lighting"))
@@ -174,9 +189,9 @@ proposals; retain the factual defect and follow the current scene contract.""" +
                 elif repeated:
                     review = {"decision": "REVISE", "actionable_fix": "Normalized specification repeated"}
                 else:
-                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase] + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE + "\n" + VISIBLE_SURFACES,
+                    review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase] + "\n" + SUBJECT_SCOPE + "\n" + INTERIOR_GUIDANCE + "\n" + VISIBLE_SURFACES + "\n" + FULL_SUBJECT_FRAMING,
                                       context | {"spec": spec, "actual_positive_prompt": ". ".join(filter(None, (
-                                          positive_fragment(spec["entity_morphology"]),
+                                          positive_morphology(spec["entity_morphology"]),
                                           positive_fragment(spec["single_motion_action"]) if phase == "motion" else "",
                                           positive_fragment(spec["camera_and_lighting"]),
                                       )))})
