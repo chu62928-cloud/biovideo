@@ -22,8 +22,11 @@ FACT_DRAFT = """Return JSON {claims:[{id,statement,passage_id}],learning_objecti
 forbidden_outcomes:[],allowed_simplifications:[]}. Draft 3–5 compact claims from
 the supplied passages, covering the requested mechanism and relevant conditions.
 Use exact passage IDs and distinct claim IDs; exclude unsupported measurements.
-For partial repair change only statements or bindings that independently failed;
-preserve supported statements and IDs. Group related steps if supported.""" + "\n" + REQUEST_SCOPE
+Keep every claim within its cited passage. Never append an unstated reversal or
+recovery outcome, or a downstream extension outside task.request.
+For partial repair follow research_gap.suggested_action, revising failed claims or
+dropping a failed claim if redundant. Preserve all passed claims and their evidence.
+Group related steps if supported.""" + "\n" + REQUEST_SCOPE
 FACT_REVIEW = """Independently verify the actual evidence and the requested high-school coverage.
 Return JSON {decision:PASS|REVISE|BLOCKED,passed_ids:[string],blocking_reason:string,
 research_gap:{missing_mechanisms:[string],source_mismatch_reason:string,
@@ -58,8 +61,9 @@ are available, stay on TEXTBOOK and use rewrite_query for those missing mechanis
 Use EUROPE_PMC after the textbook gap search fails or has no further relevant chapters.
 Use rewrite_query to search the current tier again with new terms. Never reuse failed
 passages for a full extraction and re-review. Partial fact repair is allowed only
-if the reviewer explicitly found sufficient existing evidence, no missing mechanism
-and no source mismatch. Consider prior errors, rejected sources and attempted targets.
+if the reviewer explicitly found sufficient accepted evidence and no missing mechanism.
+Use source_mismatch_reason to identify the wording or binding to fix.
+Escalate only after viable repair and retrieval options are exhausted.
 Choose only a tier absent from unreachable_tiers."""
 
 
@@ -260,8 +264,12 @@ def textbook_partial_gap_candidates(retriever, history, gap, excluded):
         or not any(row.get("accepted") for row in history[0].get("filters", []))
         or not (gap or {}).get("missing_mechanisms")):
         return []
+    return _untried_textbook_candidates(retriever, gap["missing_mechanisms"], excluded)
+
+
+def _untried_textbook_candidates(retriever, queries, excluded):
     try:
-        pool, _ = retriever.textbook_candidates(gap["missing_mechanisms"], excluded=excluded)
+        pool, _ = retriever.textbook_candidates(queries, excluded=excluded)
     except SOURCE_ERRORS:
         return []
     return [row for row in pool if row.get("canonical_url") and row["canonical_url"] not in excluded]
@@ -299,6 +307,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
     seen = {row["passages_sha256"] for row in history if row.get("passages_sha256")}
     reviewed = load(root / f"fact_sheet_round_{len(history) - 1}.json", {}) if history else {}
     prior_draft = reviewed.get("facts", {})
+    prior_passages = reviewed.get("passages", {})
     gap = history[-1].get("research_gap") if history else None
     route = history[-1]["source_route"] if history else TEXTBOOK
     if route not in tier_order:
@@ -306,6 +315,9 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
     scope = {"topic_id": "lesson", "user_request": task["request"]}
 
     for index in range(len(history), 3):
+        can_repair = bool((gap or {}).get("evidence_sufficient_for_repair") is True
+                          and not (gap or {}).get("missing_mechanisms")
+                          and accepted_ids and prior_draft.get("claims"))
         if index == 0:
             proposal = ask("research_plan", DISCOVERY, {"task": task, "source_route": TEXTBOOK})
             action = "initial_textbook"
@@ -319,7 +331,23 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 "research_gap": gap, "history": history, "attempted_targets": sorted(attempted_urls | tried_queries),
                 "rejected_urls": sorted(rejected_urls), "unreachable_tiers": sorted(unreachable),
                 "available_tiers": available, "textbook_partial_gap_candidates": textbook_gap[:6]})
-            if textbook_gap:
+            if proposal.get("action") == "escalate_human" and can_repair:
+                proposal = proposal | {"action": "partial_fact_repair", "source_route": route}
+                event("research_replan", "NORMALIZED", {"round": index, "source_route": route,
+                      "original_action": "escalate_human", "action": "partial_fact_repair"})
+            elif proposal.get("action") == "escalate_human" and accepted_ids and TEXTBOOK in available:
+                queries = list(dict.fromkeys([*(gap or {}).get("missing_mechanisms", []),
+                                              *_queries(proposal)]))[:4]
+                candidates = textbook_gap or _untried_textbook_candidates(
+                    retriever, [task["request"], *queries], attempted_urls | rejected_urls)
+                if candidates:
+                    route = TEXTBOOK
+                    proposal = proposal | {"action": "rewrite_query", "source_route": route,
+                                           "search_queries": queries}
+                    event("research_replan", "NORMALIZED", {"round": index, "source_route": route,
+                          "original_action": "escalate_human", "action": "rewrite_query",
+                          "available_candidates": len(candidates), "search_queries": queries})
+            elif textbook_gap:
                 original = proposal.get("action")
                 proposal = prioritize_textbook_gap(proposal, textbook_gap, gap)
                 event("research_replan", "TEXTBOOK_GAP_PRIORITY", {
@@ -389,6 +417,12 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
 
         passages = _select_passages([src for src in all_sources if src["evidence_id"] in accepted_ids],
                                     task["request"], gap)
+        if action == "partial_fact_repair" and prior_passages:
+            # Keep passage IDs stable across repairs even when the gap changes ranking.
+            sources_by_id = {src["evidence_id"]: src for src in all_sources
+                             if src["evidence_id"] in accepted_ids}
+            passages = {key: (sources_by_id[row["evidence_id"]], row["passage"])
+                        for key, row in prior_passages.items() if row["evidence_id"] in sources_by_id}
         identity = digest(sorted({p["text"] for _, p in passages.values()}))
         record = {"round": index, "source_route": route, "action": action, "plan": proposal,
                   "attempts": attempts, "attempted_urls": attempts, "literature_queries": queries,
@@ -396,9 +430,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                   "unreachable_tiers": sorted(unreachable),
                   "input_research_gap": gap, "reviewed": False}
         partial = action == "partial_fact_repair"
-        permit_partial = partial and gap and gap["evidence_sufficient_for_repair"] and not (
-            gap["missing_mechanisms"] or gap["source_mismatch_reason"]
-        ) and prior_draft.get("claims")
+        permit_partial = partial and can_repair and bool(passages)
         if partial and not permit_partial:
             review = {"decision": "BLOCKED", "blocking_reason": "Partial repair requested without adequate supporting evidence",
                       "research_gap": gap}
@@ -418,16 +450,18 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
         else:
             record["passages_sha256"] = identity
             seen.add(identity)
+            passed_ids = reviewed.get("review", {}).get("passed_ids", [])
             proposal_facts = ask("fact_repair" if partial else "fact_sheet", FACT_DRAFT,
                 {"task": task, "research_gap": gap, "previous_facts": prior_draft if partial else None,
+                 **({"passed_ids": passed_ids} if partial else {}),
                  "passages": {k: p | {"source_url": src["url"]} for k, (src, p) in passages.items()}})
             try:
                 draft = _bind(proposal_facts, passages)
                 if partial:
                     old = {row["id"]: row for row in prior_draft["claims"]}
                     newer = {row["id"]: row for row in draft["claims"]}
-                    if old.keys() != newer.keys() or newer == old or any(
-                        old.get(key) != newer.get(key) for key in reviewed.get("review", {}).get("passed_ids", [])
+                    if not newer.keys() <= old.keys() or newer == old or any(
+                        old.get(key) != newer.get(key) for key in passed_ids
                     ):
                         raise ValueError("Partial repair must change rejected claims and preserve supported claims")
             except (ValueError, KeyError, AttributeError, TypeError) as error:
@@ -437,7 +471,10 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 review = _normalize_fact_review(raw_review, draft["claims"], event, index)
                 record["reviewed"] = True
                 prior_draft = draft
-                reviewed = {"facts": draft, "review": review, "raw_review": raw_review}
+                prior_passages = {key: {"evidence_id": src["evidence_id"], "passage": passage}
+                                  for key, (src, passage) in passages.items()}
+                reviewed = {"facts": draft, "review": review, "raw_review": raw_review,
+                            "passages": prior_passages}
                 save(root / f"fact_sheet_round_{index}.json", reviewed)
                 if review.get("decision") == "PASS":
                     result = draft | {"verified": True, "review": review}
