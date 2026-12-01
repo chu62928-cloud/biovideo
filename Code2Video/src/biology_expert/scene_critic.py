@@ -8,7 +8,8 @@ from PIL import Image, ImageDraw, ImageOps
 
 from .code2video_adapter import probe
 from .overlay_composer import ffmpeg, font, layout_report
-from .scene_plan import DIAGRAM, MICRO, scene_context\nfrom .visual_spec import MICRO_GUIDANCE
+from .scene_plan import DIAGRAM, MICRO, scene_context
+from .visual_spec import MICRO_GUIDANCE
 from .state import digest
 
 MIN_PIXEL_MOTION = .00065
