@@ -1,5 +1,5 @@
 """Validated, claim-bound plans for independently rendered short scenes."""
-from colorsys import rgb_to_hls
+from colorsys import hls_to_rgb, rgb_to_hls
 from math import isfinite
 import re
 
@@ -126,10 +126,10 @@ def _check_style_guide(value, report):
         entity, shape, color = (item.get(k) for k in ("entity", "geometry", "color"))
         if not isinstance(entity, str) or not 1 <= len(entity.strip()) <= 60:
             report(f"{path}.entity", _length(entity), "a unique name of 1–60 characters")
-        elif entity.strip().casefold() in seen:
+        elif entity_key(entity) in seen:
             report(f"{path}.entity", entity, "a unique entity name")
         else:
-            seen.add(entity.strip().casefold())
+            seen.add(entity_key(entity))
         if not isinstance(shape, str) or not 1 <= len(shape.strip()) <= 100:
             report(f"{path}.geometry", _length(shape), "1–100 characters")
         if "layer_order" in item and (type(item["layer_order"]) is not int or item["layer_order"] < 1):
@@ -177,7 +177,9 @@ def scope_entity_style_guide(scene, full_guide):
     return [item for item, tokens in names if tokens and (scene.get("modality_route") != DIAGRAM or not _macro_style_entry(item)) and (
         any(phrase[i:i+len(tokens)] == tokens for phrase in mentions for i in range(len(phrase)))
         or (len(tokens) > 1 and len(tokens[-1]) >= 4 and heads.count(tokens[-1]) == 1
-            and (tokens[-1],) in mentions)
+            and ((tokens[-1],) in mentions or
+                 (scene.get("modality_route") == GENERATIVE and
+                  any(tokens[-1] in phrase for phrase in mentions))))
     )]
 
 
@@ -320,6 +322,12 @@ def _normalize_scene(scene, scene_id):
             if _text(opening) and _text(action):
                 scene["design"] = f"Opening: {opening.strip()}\nVisible action: {action.strip()}"
                 record("design", "filled_from_observable_contract")
+    scale = scene.get("visual_scale")
+    if isinstance(scale, str):
+        canonical = re.sub(r"[-\s]+", "_", scale.strip().casefold())
+        if canonical in (MICRO, MACRO) and scale != canonical:
+            scene["visual_scale"] = canonical
+            record("visual_scale", "canonicalized")
     if scene.get("modality_route") == GENERATIVE:
         labels = scene.get("diagram_labels", [])
         if isinstance(labels, list) and labels:
@@ -391,11 +399,16 @@ def _balance_durations(scenes, bounds, ceiling):
     return changes
 
 
-CONTRAST_PALETTE = ("#F9CC63", "#5DBCE5", "#E985A8", "#80D6A7", "#FAF0E1", "#A39BE9")
+MIN_DARK_CANVAS_LUMINANCE = .06
+LIFTED_DARK_COLOR_LUMINANCE = .14
+
+
+def _hex_rgb(color):
+    return tuple(int(color[index:index+2], 16) / 255 for index in (1, 3, 5))
 
 
 def _color_metrics(color):
-    rgb = tuple(int(color[index:index+2], 16) / 255 for index in (1, 3, 5))
+    rgb = _hex_rgb(color)
     hue, _, saturation = rgb_to_hls(*rgb)
     return luminance(rgb), hue, saturation
 
@@ -406,6 +419,17 @@ def _layer_contrast(first, second):
     hue_gap = abs(hue - other_hue)
     return (abs(brightness - other_brightness) >= .12 or
             (min(saturation, other_saturation) >= .20 and min(hue_gap, 1 - hue_gap) >= .13))
+
+
+def _adjust_layer_lightness(color, neighbors, minimum):
+    hue, lightness, saturation = rgb_to_hls(*_hex_rgb(color))
+    for step in sorted(range(256), key=lambda step: (abs(step / 255 - lightness), -step)):
+        rgb = hls_to_rgb(hue, step / 255, saturation)
+        candidate = "#" + "".join(f"{round(value * 255):02X}" for value in rgb)
+        if luminance(_hex_rgb(candidate)) >= minimum and all(
+                _layer_contrast(candidate, other) for other in neighbors):
+            return candidate
+    return None
 
 
 def _normalize_palette(guide, scenes):
@@ -429,11 +453,13 @@ def _normalize_palette(guide, scenes):
                      type(order) is int and type(items[j].get("layer_order")) is int and
                      abs(order - items[j]["layer_order"]) == 1 and
                      any(row in group and items[j] in group for group in groups)]
-        dark = _color_metrics(old)[0] < .14
+        dark = _color_metrics(old)[0] < MIN_DARK_CANVAS_LUMINANCE
         if not dark and all(_layer_contrast(old, other) for other in neighbors):
             continue
-        color = next((candidate for candidate in CONTRAST_PALETTE
-                      if all(_layer_contrast(candidate, other) for other in neighbors)), None)
+        minimum = LIFTED_DARK_COLOR_LUMINANCE if dark else MIN_DARK_CANVAS_LUMINANCE
+        color = _adjust_layer_lightness(old, neighbors, minimum)
+        if dark and color is None:
+            color = _adjust_layer_lightness(old, (), minimum)
         if color is None:
             continue
         row["color"] = color
@@ -581,7 +607,18 @@ def _check_captions(cues, ranges, states, duration, report):
 MODALITY_BUDGET_GUIDANCE = """Honor max_generative_scenes for the selected scene count.
 Reserve generated slots for organic contour changes or natural changes in posture.
 Use programmatic diagrams for abstract gradients, particle flux, boundary
-constraints and force vectors. Reallocate an over-budget plan before approval."""
+constraints and force vectors. Reallocate an over-budget plan before approval.
+Use the supplied current_generative_scenes, max_generative_scenes and
+remaining_generative_slots as authoritative when reviewing or revising a candidate.
+If remaining_generative_slots is 0, do not block an abstract diagram merely to
+request an additional standalone generated shot. Accept scientifically faithful
+abstract constraints or vectors. If a required organic change still needs generated
+footage, name the two same-subject, same-phase coupled generated scenes to merge,
+or include it as part of one existing generated scene's continuous action.
+When potential organic changes outnumber slots, combine linked causes, responses,
+and limits of one process for the same physical subject and physiological phase.
+Keep one dominant continuous action, retain all required mechanisms, and keep
+competing motions and different visual scales in separate shots."""
 
 
 def _wan_limits(budget_config):
@@ -611,7 +648,9 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
     if not isinstance(scenes, list) or len(scenes) not in SCENE_COUNTS:
         report_board("scenes", _count(scenes), "three to five independent scenes")
     styles = value.get("entity_style_guide")
+    style_error_start = len(errors)
     _check_style_guide(styles, report_board)
+    style_valid = len(errors) == style_error_start
     if not isinstance(scenes, list):
         raise PlanStructureError(errors)
     limits = _wan_limits(budget_config)
@@ -693,24 +732,27 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             for label_index, label in enumerate(labels):
                 if not _text(label) or len(label.strip()) > 35:
                     report(f"diagram_labels[{label_index}]", _length(label), "1–35 characters")
+        scoped_guide = (scope_entity_style_guide(scene, styles)
+                        if style_valid and len(errors) == previous_errors else [])
+        visual_scale = infer_visual_scale(scene, scoped_guide) if route == GENERATIVE and len(errors) == previous_errors else None
         continuity = scene.get("continuity_from_scene_id")
-        if continuity is not None:
+        if continuity is not None and style_valid and len(errors) == previous_errors:
             prior = next((entry for entry in timeline if entry["scene_id"] == continuity), None)
-            shared = []
-            if route == GENERATIVE and prior and prior["modality_route"] == GENERATIVE and isinstance(styles, list) and not errors:
-                prior_entities = scope_entity_style_guide(prior, styles)
-                shared = [entry for entry in scope_entity_style_guide(scene, styles) if entry in prior_entities]
-            if not shared:
-                report("continuity_from_scene_id", continuity, "earlier generated scene ID sharing the subject's style entities, or null")
+            current_keys = {entity_key(item["entity"]) for item in scoped_guide}
+            if (route != GENERATIVE or not prior or prior["modality_route"] != GENERATIVE
+                or prior["visual_scale"] != visual_scale
+                or not current_keys.intersection(entity_key(item["entity"]) for item in prior["entity_style_guide"])):
+                report("continuity_from_scene_id", continuity,
+                       "earlier generated scene ID sharing the subject's style entities at the same visual scale, or null")
         if len(errors) != previous_errors:
             continue
         timeline.append({
             **{key: scene[key] for key in ("title", "design", "modality_route", "duration", "observable_contract")},
             **({"diagram_labels": labels} if "diagram_labels" in scene else {}),
-            **({"visual_scale": infer_visual_scale(scene, scope_entity_style_guide(scene, styles))}
-                if route == GENERATIVE and isinstance(styles, list) and not errors else {}),
+            **({"visual_scale": visual_scale} if visual_scale else {}),
             "states": scene["states"], "captions": timed, "route_reason": scene.get("route_reason", ""),
-            "entity_style_guide": scope_entity_style_guide(scene, styles), "continuity_from_scene_id": continuity, "scene_id": sid, "start": start, "end": start + duration,
+            "entity_style_guide": scoped_guide, "continuity_from_scene_id": continuity,
+            "scene_id": sid, "start": start, "end": start + duration,
         })
         start += duration
     generated = [entry for entry in timeline if entry["modality_route"] == GENERATIVE]
@@ -794,7 +836,8 @@ or macro_organism for natural external views. Give visible nested style entities
 a layer_order from outermost to innermost and name them in the scene contract.
 Use distinct flat HEX fills for microscopic layers and realistic external forms.
 On a dark canvas, every visible entity, including the outermost boundary, needs
-relative luminance of at least 0.14. Give consecutive nested layers clearly
+relative luminance of at least 0.06. Keep hue consistent with scene descriptions
+and increase lightness for very dark colors. Give consecutive nested layers clearly
 different hue or brightness, avoiding neighboring shades that read as one layer.
 Define one shared palette with 1–12 unique task entities, shape/geometry descriptions
 and #RRGGBB colors. Each repeated entity keeps its geometry and color across routes.
@@ -861,9 +904,18 @@ colors and boundary definitions across generated views of the same subject."""
         except PlanStructureError as error:
             feedback = {"kind": "structure", "scene_id": error.scene_id, "field": error.field,
                         "message": str(error), "errors": error.errors}
+            quota_error = next((row for row in error.errors if row["field"] == "max_generative_scenes"), None)
+            if quota_error:
+                limit = 0 if task["backend"] == "manim" else compute_max_generative_scenes(
+                    limits, len(normalized["scenes"]))
+                feedback["instruction"] = (
+                    f"Use at most {limit} generated shots. Merge closely coupled same-phase mechanisms "
+                    "for the same subject and keep scientifically faithful abstract mechanisms in diagrams."
+                )
             if proposal_hash == previous_hash:
                 feedback["instruction"] = (
-                    "Previous retry produced an identical proposal without changing the invalid fields; "
+                    (feedback.get("instruction", "") + " ").lstrip()
+                    + "Previous retry produced an identical proposal without changing the invalid fields; "
                     "you MUST directly modify each listed field to satisfy the exact expected range."
                 )
                 if event:
@@ -881,15 +933,27 @@ colors and boundary definitions across generated views of the same subject."""
         audit_task["scene_max_duration"] = ceiling
         if duration_range is not None:
             audit_task["duration_range"] = duration_range
-        audit_context = {"task": audit_task, "fact_sheet": facts, "current_proposal": storyboard}
+        current = sum(scene["modality_route"] == GENERATIVE for scene in storyboard["scenes"])
+        maximum = storyboard["max_generative_scenes"]
+        quota = {"current_generative_scenes": current, "max_generative_scenes": maximum,
+                 "remaining_generative_slots": max(0, maximum - current)}
+        audit_context = {"task": audit_task, "fact_sheet": facts, "current_proposal": storyboard, **quota}
         raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
         audit = _grade_plan_audit(raw_audit)
         if event:
-            event("scene_plan_review", audit["decision"], {"attempt": attempt, **audit})
+            event("scene_plan_review", audit["decision"], {"attempt": attempt, **quota, **audit})
         if audit["decision"] == "PASS":
             return storyboard | {"review": audit}
         issues = audit["blocker_issues"]
-        feedback = {"kind": "semantic", "issues": issues, "decision": audit["decision"]}
+        feedback = {"kind": "semantic", "issues": issues, "decision": audit["decision"], **quota}
+        if quota["remaining_generative_slots"] == 0:
+            feedback["instruction"] = (
+                f"Current generative quota is FULL ({current}/{maximum}). If the review calls for more "
+                "generated coverage, you MUST merge closely coupled same-phase mechanisms for the same "
+                "subject into one existing GENERATIVE_VISUAL scene. Preserve all core mechanisms and "
+                "keep total GENERATIVE_VISUAL <= max_generative_scenes. Keep scientifically faithful "
+                "abstract mechanisms in PROGRAMMATIC_DIAGRAM when appropriate."
+            )
         if event:
             event("scene_plan", "REJECTED", {"attempt": attempt, **feedback})
         if semantic_revisions >= 2:

@@ -62,7 +62,10 @@ def test_scene_plan_review_blocker_vs_minor_grading():
             feedback.append(context["feedback"])
             assert "Optional transition" not in str(context)
             return proposal()
-        assert set(context) == {"task", "fact_sheet", "current_proposal"}
+        assert set(context) == {"task", "fact_sheet", "current_proposal", "current_generative_scenes",
+                                "max_generative_scenes", "remaining_generative_slots"}
+        assert context["remaining_generative_slots"] == (
+            context["max_generative_scenes"] - context["current_generative_scenes"])
         return next(audits)
 
     result = plan(TASK, FACTS, ask, lambda *row: events.append(row))

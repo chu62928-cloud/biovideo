@@ -49,7 +49,7 @@ ANATOMY_TERMS = {"anatomy", "structure", "cross", "contour", "section", "shape",
 
 
 FIGURE_STOP_WORDS = STOP_WORDS | set("""
-    out in into from over under called shown show using based which where when while
+    it its is are be to of by and for the as an at or if on we our you your\n    out in into from over under called shown show using based which where when while
     such also only other more less than onto through about after before above below
     across between within without during would could should these those there their
     that this then them been being have having were does make makes made depicts depicted

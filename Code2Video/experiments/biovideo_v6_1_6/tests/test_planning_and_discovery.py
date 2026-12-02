@@ -35,7 +35,10 @@ def test_scene_plan_review_is_stateless_across_revisions():
             if index == 2:
                 assert "Draft A" not in json.dumps(context)
             return proposal(markers[index])
-        assert set(context) == {"current_proposal", "fact_sheet", "task"}
+        assert set(context) == {"task", "fact_sheet", "current_proposal", "current_generative_scenes",
+                                "max_generative_scenes", "remaining_generative_slots"}
+        assert context["remaining_generative_slots"] == (
+            context["max_generative_scenes"] - context["current_generative_scenes"])
         assert context["current_proposal"]["scenes"][0]["title"] == markers[index]
         assert all(marker not in json.dumps(context) for marker in markers[:index])
         reviews.append(len(prompt) + len(json.dumps(context)))
