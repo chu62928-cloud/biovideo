@@ -136,6 +136,160 @@ def _pure_helpers(helpers, *, methods=False):
                 raise ValueError("Pure helper cannot mutate argument containers")
 
 
+UNKNOWN_LABEL_VALUE = object()
+LABEL_REPAIR_GUIDANCE = "Pass literal strings or iterate over a constant list/tuple of declared short labels"
+
+
+def _constant_label_value(node, values):
+    if isinstance(node, ast.Constant) and type(node.value) in (str, int, float):
+        return node.value
+    if isinstance(node, ast.Name):
+        return values.get(node.id, UNKNOWN_LABEL_VALUE)
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return tuple(UNKNOWN_LABEL_VALUE if isinstance(item, ast.List)
+                     else _constant_label_value(item, values) for item in node.elts)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        number = _constant_label_value(node.operand, values)
+        if type(number) in (int, float):
+            return -number if isinstance(node.op, ast.USub) else number
+    if isinstance(node, ast.Subscript):
+        sequence = _constant_label_value(node.value, values)
+        index = _constant_label_value(node.slice, values)
+        if isinstance(sequence, tuple) and type(index) is int and -len(sequence) <= index < len(sequence):
+            return sequence[index]
+    return UNKNOWN_LABEL_VALUE
+
+
+def _label_loop_values(node, values, shadowed):
+    result = _constant_label_value(node, values)
+    if isinstance(result, tuple):
+        return result
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        and node.func.id in {"range", "enumerate"} - shadowed and not node.keywords):
+        args = [_constant_label_value(arg, values) for arg in node.args]
+        if node.func.id == "enumerate" and len(args) == 1 and isinstance(args[0], tuple):
+            return tuple(enumerate(args[0]))
+        if node.func.id == "range" and 1 <= len(args) <= 3 and all(type(arg) is int for arg in args):
+            try:
+                indices = range(*args)
+                if len(indices) <= 128:
+                    return indices
+            except (ValueError, OverflowError):
+                pass
+    return (UNKNOWN_LABEL_VALUE,)
+
+
+def _bound_names(node):
+    return {part.id for part in ast.walk(node)
+            if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)}
+
+
+def _bind_label_value(target, value, values, unsafe_sequences):
+    if isinstance(target, ast.Name):
+        values[target.id] = (UNKNOWN_LABEL_VALUE if isinstance(value, tuple) and target.id in unsafe_sequences
+                             else value)
+    elif isinstance(target, (ast.List, ast.Tuple)):
+        items = value if isinstance(value, tuple) and len(value) == len(target.elts) else (
+            UNKNOWN_LABEL_VALUE,) * len(target.elts)
+        for child, item in zip(target.elts, items):
+            _bind_label_value(child, item, values, unsafe_sequences)
+
+
+def _validate_labels(entry, labels, facts):
+    parents = {child: parent for parent in ast.walk(entry) for child in ast.iter_child_nodes(parent)}
+    builtins = {"Text", "MarkupText"}
+    unsafe_sequences = set()
+    for node, parent in parents.items():
+        if not isinstance(node, ast.Name):
+            continue
+        if node.id in builtins and not (isinstance(parent, ast.Call) and parent.func is node):
+            raise ValueError(f"Unsupported Manim label constructor reference {node.id} at line {node.lineno}")
+        if not isinstance(node.ctx, ast.Load):
+            continue
+        if isinstance(parent, ast.Subscript) and parent.value is node:
+            enclosing = parent
+            while isinstance(parents.get(enclosing), ast.Subscript):
+                enclosing = parents[enclosing]
+            if not isinstance(enclosing.ctx, ast.Store):
+                user = parents.get(enclosing)
+                if isinstance(user, ast.Call) and isinstance(user.func, ast.Name) and user.func.id in builtins:
+                    continue
+                if isinstance(user, ast.keyword) and isinstance(parents.get(user), ast.Call):
+                    call = parents[user]
+                    if isinstance(call.func, ast.Name) and call.func.id in builtins:
+                        continue
+        if isinstance(parent, ast.For) and parent.iter is node:
+            continue
+        if (isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name)
+            and parent.func.id == "enumerate" and isinstance(parents.get(parent), ast.For)
+            and parents[parent].iter is parent):
+            continue
+        unsafe_sequences.add(node.id)
+
+    shadowed = _bound_names(entry)
+    budget = 4096
+    def inspect_expression(node, values):
+        if isinstance(node, ast.ListComp):
+            values = values.copy()
+            for generator in node.generators:
+                inspect_expression(generator.iter, values)
+                for name in _bound_names(generator.target):
+                    values[name] = UNKNOWN_LABEL_VALUE
+                for condition in generator.ifs:
+                    inspect_expression(condition, values)
+            inspect_expression(node.elt, values)
+            return
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in builtins:
+            arg = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "text"), None)
+            value = _constant_label_value(arg, values)
+            if not _label_allowed(value, labels, facts):
+                expr = ast.unparse(arg) if arg is not None else "(missing text)"
+                detail = expr if value is UNKNOWN_LABEL_VALUE else f"{value!r} from {expr}"
+                raise ValueError(f"Unsupported Manim label at line {node.lineno}: {detail}. "
+                                 f"{LABEL_REPAIR_GUIDANCE}. Allowed labels: {list(labels)!r}")
+        for child in ast.iter_child_nodes(node):
+            inspect_expression(child, values)
+
+    def inspect_block(body, values):
+        nonlocal budget
+        for stmt in body:
+            budget -= 1
+            if budget < 0:
+                raise ValueError("Static label analysis exceeded its bounded work limit. " + LABEL_REPAIR_GUIDANCE)
+            if isinstance(stmt, ast.Assign):
+                inspect_expression(stmt.value, values)
+                value = _constant_label_value(stmt.value, values)
+                # Do not propagate mutable aliases or rows taken out of another list.
+                if isinstance(value, tuple) and not isinstance(stmt.value, (ast.List, ast.Tuple)):
+                    value = UNKNOWN_LABEL_VALUE
+                for target in stmt.targets:
+                    inspect_expression(target, values)
+                    _bind_label_value(target, value, values, unsafe_sequences)
+            elif isinstance(stmt, ast.For):
+                inspect_expression(stmt.iter, values)
+                writes = _bound_names(stmt)
+                if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                       and node.func.id in builtins for node in ast.walk(stmt)):
+                    for item in _label_loop_values(stmt.iter, values, shadowed) or (UNKNOWN_LABEL_VALUE,):
+                        local = values | {name: UNKNOWN_LABEL_VALUE for name in writes}
+                        _bind_label_value(stmt.target, item, local, unsafe_sequences)
+                        inspect_block(stmt.body, local)
+                values.update(dict.fromkeys(writes, UNKNOWN_LABEL_VALUE))
+                inspect_block(stmt.orelse, values.copy())
+            elif isinstance(stmt, ast.If):
+                inspect_expression(stmt.test, values)
+                inspect_block(stmt.body, values.copy())
+                inspect_block(stmt.orelse, values.copy())
+                values.update(dict.fromkeys(_bound_names(stmt), UNKNOWN_LABEL_VALUE))
+            else:
+                inspect_expression(stmt, values)
+                values.update(dict.fromkeys(_bound_names(stmt), UNKNOWN_LABEL_VALUE))
+
+    if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+           and node.func.id in builtins for node in ast.walk(entry)):
+        inspect_block(entry.body, {})
+
+
 def validate_manim(code, labels=(), facts=None):
     tree = ast.parse(code)
     for node in ast.walk(tree):
@@ -220,10 +374,6 @@ def validate_manim(code, labels=(), facts=None):
         if isinstance(node, ast.FunctionDef) and node is not entry and node not in helpers and node not in scene_helpers:
             raise ValueError("Nested functions are not supported")
         if isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Name) and node.func.id in {"Text", "MarkupText"}:
-                value = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
-                if not _label_allowed(value, labels, facts):
-                    raise ValueError(f"Unsupported Manim label {value!r}; use a declared or fact-grounded short label: {list(labels)!r}")
             if isinstance(node.func, ast.Name) and node.func.id not in FUNCTIONS | helper_names:
                 raise ValueError("Unsupported Manim call: " + node.func.id)
             if not isinstance(node.func, (ast.Name, ast.Attribute)):
@@ -239,6 +389,7 @@ def validate_manim(code, labels=(), facts=None):
                 if isinstance(k, ast.Constant) and k.value in numeric:
                     if not isinstance(v, ast.Constant) or v.value is not False:
                         raise ValueError("Unsupported numerical axis labels")
+    _validate_labels(entry, labels, facts)
     return scene.name
 
 
@@ -405,8 +556,9 @@ def diagram_prompt(labels=None):
 Put raw Python in the string, with no Markdown fences or explanations. Aim for 45–85
 lines; prefer simple shapes, bounded loops, and a small number of animations.
 TEXT ALLOWLIST for this scene: {literals}
-Each Text uses a short declared or directly fact-grounded literal. Matching is
-case-insensitive and permits ordinary singular/plural variations. Do not invent
+Each Text uses a short declared or directly fact-grounded string. Use a string
+literal, a local constant, or a bounded loop over a constant list/tuple or its
+constant indices. Use literal labels before placing them. Matching is case-insensitive and permits ordinary singular/plural variations. Do not invent
 labels, numbers, units, ratios, rates or numbered axis ticks.
 If the planned condition label is needed, it is already a timed overlay; no Text call.
 If repairing a reported nonallowlisted Text, replace it with an exact allowed label,
@@ -444,22 +596,22 @@ may touch or cover any character, including the first and last letters.
 Filter candidate particle coordinates using a deterministic exclusion zone around
 each internal closed structure, expanding its bounding box by the marker radius
 and a visual margin. Preserve explicitly declared contents inside their safe
-interiors and staged boundary-crossing actions. Label each significant inner
-structure directly or with a short leader. For two or more distinct particle
-identities, add a compact legend in clear space outside the main container. Put
-each internal state label inside the region in clear space or point a short
-leader into it. Use a symmetric stroke style along a closed boundary unless
-the contract explicitly distinguishes one side.
-Align same-height labels to their own region centers and shorten or stagger them.
-Do not crowd multiple long labels onto one top edge. Keep labels clear of outlines,
-sliders and other foreground shapes throughout the motion.
-Reserve a distinct anchor for each concurrently displayed label. A new phase or
-force label must avoid the side occupied by a persistent boundary label. Use a free
-side, the bottom, or clear interior space. Alternatively remove the old label
-before reusing its anchor. Keep arrows out of text boxes; label each exact target nearby, inside, or with a
-short leader. Every external structural label must have a short unobstructed
-leader to the exact layer it names. Keep both endpoints of internal force
-arrows inside or on the inner face of the outer boundary throughout. Do not
+interiors and staged boundary-crossing actions.
+External label rail: center the main structure, typically within x=[-3.2,3.2]
+and y=[-1.9,1.9]. Put every structural label on the dark exterior left or right
+rail, typically x <= -4.2 or x >= 4.2 with vertical spacing >= 0.55. Keep the
+entire glyph box inside the safe frame and outside the subject and its stroke.
+Use short thin straight Line leaders to the exact structure. Start leaders beyond
+the glyph box and keep them clear of other text. Never put structural labels inside
+a filled shape or on a boundary, or move text with the mechanism. Keep comparison
+identifiers stationary in a dark margin outside their own panels, and put a
+compact legend in exterior space. Route particle paths and endpoints clear of
+both rails and their padded label boxes.
+Boundary flux or force arrows are short, equal-length and orthogonal to the local
+boundary: horizontal or vertical, length 0.7–1.4, stroke_width=3–4 and
+max_tip_length_to_length_ratio=0.22. Keep them near the boundary and away from text
+and its leaders. Never draw long diagonal arrows across the frame. Internal force
+arrows remain inside or on the inner face of the outer boundary. Do not
 draw whole-organism or whole-organ silhouettes or icons in a mechanism diagram.
 Preserve the specified outline even in summaries and comparisons; a straight-sided
 subject must retain straight sides rather than being redrawn as concentric circles.
@@ -473,6 +625,15 @@ condition and caption timing exactly. Use event-aligned calls to self.play and
 self.wait. For time-varying conditions, the renderer handles the declared timed outer condition label. Never bake that
 same label permanently into the drawing. Complete shape changes at the anchor
 before the corresponding outer state text switches. Honor the shared entity palette.
+Causal order: stage self.play calls so the driving particle or boundary flux
+starts before the downstream contour response, or starts together and visibly
+drives it while both progress. Never finish the deformation before showing the
+driver. Start sustained physical motion within the first 0.4–0.8 seconds. A short
+opening hold is enough; never wait through the first half of the scene.
+Write an explicit time budget before coding. The sum of top-level self.play
+run_time and self.wait durations must equal expected_duration (the scene duration)
+to within ±0.1 seconds. Concurrent animations count once using the enclosing play
+duration. Calculate the final hold from the remaining time and omit zero waits.
 Show the actual mechanism in geometry. Make boundary crossings, expansions,
 contractions and force changes visibly large enough to follow at normal playback.
 Use clear displacement, measurable-on-screen shape changes or visibly moving
@@ -487,6 +648,15 @@ VMobject().set_points_smoothly(points), or use Polygon(...).round_corners(radius
 Transform the same outline into a closed target contour with corresponding visual
 landmarks and deform enclosed fills coherently. Do not animate a scaled rigid
 straight-sided box or a spiky star as a flexible biological boundary.
+Pure geometry pattern (repeat the first control point to close the path):
+    start_pts = [[-2,0,0],[-1.4,1,0],[0,1.2,0],[1.4,1,0],[2,0,0],[1.4,-1,0],[0,-1.2,0],[-1.4,-1,0],[-2,0,0]]
+    end_pts = [[-1.2,0,0],[-1,0.8,0],[0,0.62,0],[1,0.8,0],[1.2,0,0],[1,-0.8,0],[0,-0.62,0],[-1,-0.8,0],[-1.2,0,0]]
+    outline = VMobject().set_points_smoothly(start_pts).set_stroke(WHITE, 3)
+    target = VMobject().set_points_smoothly(end_pts).set_stroke(WHITE, 3)
+    self.add(outline)
+    self.play(Transform(outline, target), run_time=1.2)
+Match corresponding points in the same order and adapt the example timing to the
+actual states. The installed set_points_smoothly API takes only the points array.
 Bind each deformable nested outline to its matching filled region with VGroup or
 transform both together to matching dimensions. For movement across a boundary,
 move the same persistent particles with move_to or shift along aligned crossings.

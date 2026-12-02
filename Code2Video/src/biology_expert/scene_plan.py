@@ -50,6 +50,18 @@ A motion 'reserved for a separate shot' must appear in an actual shot. Keep oppo
 macro motions separate if the schedule permits. Preserve all required teaching goals."""
 
 
+CAUSAL_SEQUENCE = """Keep the full chain of connected microscopic mechanism shots
+contiguous and before the dependent macro outcome. Never insert the macro result
+between microscopic causes it depends on. An optional comparison recap may follow
+the macro outcome or appear before it.
+For any shot that combines a driver and a structural response, use explicit causal
+phase windows in states and observable_contract.visible_action. Phase 1 starts the
+driver, such as sustained directional boundary flux. Phase 2 visibly shows the
+resulting contour change. Simultaneous progression is valid if the driver begins
+with the response and is visible before the response finishes. Establish the driver
+early enough for continuous motion within the first 0.4–0.8 seconds. Fit the ordered
+windows exactly to the scene duration and align captions to what is visible.
+"""
 PLAN_AUDIT = """Review only the current_proposal. Give concrete issues keyed to a
 current scene ID or a missing required shot, grounded in the supplied current text.
 Return JSON {decision:PASS|REVISE, blocker_issues:[string], minor_notes:[string]}.
@@ -71,7 +83,10 @@ in the right visual state, with no premature result or contradictory condition t
 Review route choices using the provided taxonomy and shared entity style. Catch
 mistimed captions and opposed physical actions in one short generated scene. Do not
 demand optional material mentioned in the frozen evidence."""
-PLAN_AUDIT += "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
+PLAN_AUDIT += "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + CAUSAL_SEQUENCE + """
+Reject a dependent macro outcome placed before its causal microscopic chain is
+complete. Reject reversed cause and response or missing causal phase windows
+when one shot must show both.
 This is a mandatory rejection criterion. If any PROGRAMMATIC_DIAGRAM depicts
 natural macro posture change or mixes it with a microscopic mechanism, return
 REVISE and direct a split. Also return REVISE if a required macro change has no dedicated
@@ -822,7 +837,7 @@ For a qualitative comparison use clearly stated relative conditions and no inven
 axis values. An explanatory caption supplements a visible mechanism. For a genuine
 change of conditions within the scene, declare non-overlapping states and bind any
 state-specific captions to their state_id (omit it for all-scene captions).
-""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION
+""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION + "\n" + CAUSAL_SEQUENCE
     prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide.
 Prefer the immediately preceding compatible generated shot. Set continuity_from_scene_id
 to an earlier generated scene ID when the same physical

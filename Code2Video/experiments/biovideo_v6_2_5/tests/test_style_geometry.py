@@ -83,7 +83,7 @@ def test_l0_particle_substructure_check_allows_clean_spacing_and_active_transit(
 
 def test_prompts_include_exclusion_legend_and_zero_topic_hardcoding():
     prompt = diagram_prompt(["Proteasome complex"])
-    for requirement in ("exclusion zone", "compact legend", "inside the region", "symmetric stroke"):
+    for requirement in ("exclusion zone", "compact legend", "External label rail", "short thin straight Line leaders"):
         assert requirement in prompt
     source = Path(__file__).resolve().parents[3] / "src/biology_expert"
     banned = re.compile(r"\b(?:plant cells?|plasmolysis|turgor|wilting|vacuoles?|proteasome|forelimb flexion)\b", re.I)
