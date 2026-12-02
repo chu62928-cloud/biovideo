@@ -49,7 +49,7 @@ def test_europe_pmc_xml_stdlib_parsing_without_lxml(tmp_path, monkeypatch):
     calls, pauses = [], []
     def get(url, **kwargs):
         calls.append(url)
-        assert kwargs["timeout"] == (10, 25)
+        assert kwargs["timeout"] == ((5, 7) if url.endswith("/fullTextXML") else (10, 25))
         if len(calls) == 1:
             raise requests.ReadTimeout("temporary timeout")
         response = requests.Response()

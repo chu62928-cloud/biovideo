@@ -192,7 +192,7 @@ def rank_chapters(rows, queries, *, excluded=(), limit=TEXTBOOK_CANDIDATE_LIMIT)
         documents.append((title, parent - title, unit - parent - title))
     count = Counter(word for fields in documents for word in set.union(*fields))
     targets = [tokens(query) for query in queries]
-    weights = {word: log(1 + (len(rows) - freq + .5) / (freq + .5)) for word, freq in count.items()}
+    weights = {word: log((len(rows) + 1) / (freq + 1)) + 1 for word, freq in count.items()}
     bigram_weight = 2.5
     weights = {term: weight * (bigram_weight if "_" in term else 1)
                for term, weight in weights.items()}
@@ -205,6 +205,31 @@ def rank_chapters(rows, queries, *, excluded=(), limit=TEXTBOOK_CANDIDATE_LIMIT)
         ranked.append((score, row))
     ranked.sort(key=lambda item: (-item[0], item[1]["canonical_url"]))
     return [row for _, row in ranked[:limit]]
+
+
+def chapter_groups(rows):
+    groups = {}
+    for row in rows:
+        book, parent = row["book_title"], row.get("parent_chapter_title")
+        if parent:
+            key = sha256((book + "\n" + parent).encode()).hexdigest()[:12]
+            groups.setdefault(key, {})[row["canonical_url"]] = row
+    return {key: list(group.values()) for key, group in groups.items()}
+
+
+def expand_textbook_gap(groups, attempted, selected_parents):
+    siblings, children = {}, {}
+    for key, group in groups.items():
+        for position, row in enumerate(group):
+            if row["canonical_url"] in attempted:
+                for neighbor in group[max(0, position-2):position+3]:
+                    if neighbor["canonical_url"] not in attempted:
+                        siblings[neighbor["canonical_url"]] = neighbor
+        if key in selected_parents:
+            for row in group:
+                if row["canonical_url"] not in attempted:
+                    children[row["canonical_url"]] = row
+    return list(siblings.values()), list(children.values())
 
 
 def wikipedia_search(get, queries):

@@ -11,9 +11,15 @@ from .textbook_discovery import OpenStaxCatalog, rank_chapters, retry_openstax, 
 class ScientificEvidenceRetriever:
  def __init__(self,root,limit=60,visual_limit=12):
   self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True);self.path=self.root/'network.json';self.rows=json.loads(self.path.read_text()) if self.path.exists() else [];self.limit=limit;self.visual_limit=visual_limit
+ def textbook_catalog(self):
+  if not hasattr(self, "_textbook_catalog"):
+   catalog = OpenStaxCatalog(self.root, lambda url: self.get(url, refresh=True))
+   self._textbook_catalog = catalog.discover()
+  chapters, errors = self._textbook_catalog
+  return chapters, list(errors)
+
  def textbook_candidates(self, queries, *, excluded=()):
-  catalog = OpenStaxCatalog(self.root, lambda url: self.get(url, refresh=True))
-  chapters, errors = catalog.discover()
+  chapters, errors = self.textbook_catalog()
   return rank_chapters(chapters, queries, excluded=excluded), errors
 
  def encyclopedia_candidates(self, queries):
@@ -22,19 +28,28 @@ class ScientificEvidenceRetriever:
  def fetch_encyclopedia(self, candidate):
   return wikipedia_extract(self.get, candidate)
 
- def _europe_get(self, url, deadline):
-  for attempt in range(3):
+ @staticmethod
+ def _fulltext_transient(error):
+  response = getattr(error, "response", None)
+  return isinstance(error, (requests.Timeout, TimeoutError)) or (
+   response is not None and response.status_code >= 500)
+
+ def _europe_get(self, url, deadline, *, fulltext=False, retries=2):
+  for attempt in range(retries + 1):
    remaining = deadline - time.monotonic()
    if remaining < 1:
     raise TimeoutError("Europe PMC retrieval time budget exhausted")
    try:
-    return self.get(url, timeout=(min(10, remaining / 2), min(25, remaining / 2)))
-   except (requests.ReadTimeout, requests.ConnectionError, requests.HTTPError) as error:
+    return self.get(url, timeout=(min(5 if fulltext else 10, remaining / 2),
+                                  min(7 if fulltext else 25, remaining / 2)))
+   except (requests.Timeout, TimeoutError, requests.ConnectionError, requests.HTTPError) as error:
     response = getattr(error, "response", None)
     retryable = not isinstance(error, requests.HTTPError) or (
      response is not None and 500 <= response.status_code < 600)
+    if fulltext:
+     retryable = self._fulltext_transient(error)
     delay = .4 * 2**attempt
-    if not retryable or attempt == 2 or time.monotonic() + delay >= deadline:
+    if not retryable or attempt == retries or time.monotonic() + delay >= deadline:
      raise
     time.sleep(delay)
 
@@ -85,6 +100,8 @@ class ScientificEvidenceRetriever:
   queries=validate_queries(plan,scope);urls=list(dict.fromkeys(plan.get('candidate_urls',[])));evidence=[];failures=[];search_records=[]
   deadline = time.monotonic() + 75
   attempted = set(excluded)
+  consecutive_fulltext_failures = 0
+  circuit = None
   for query in queries[:2]:
    endpoint='https://www.ebi.ac.uk/europepmc/webservices/rest/search?'+urlencode({'query':query,'format':'json','pageSize':3,'resultType':'core'})
    try:
@@ -96,7 +113,7 @@ class ScientificEvidenceRetriever:
       attempted.add(article_url)
       text=BeautifulSoup(abstract,'html.parser').get_text(' ',strip=True);eid='E_'+hashlib.sha256(article_url.encode()).hexdigest()[:12]
       evidence.append({'evidence_id':eid,'url':article_url,'title':item.get('title',''),'author_or_institution':item.get('authorString','Europe PMC'),'source_type':'bibliographic_abstract','evidence_level':'ABSTRACT','biological_scope':'Requires claim-specific scope review','status':'RETRIEVED_ABSTRACT','content_sha256':hashlib.sha256(text.encode()).hexdigest(),'passages':[{'location':'abstract','text':text,'evidence_level':'ABSTRACT'}],'figures':[],'limitations':['FULL_TEXT_UNAVAILABLE unless separately retrieved; no inference beyond abstract']})
-     if not pmcid or not re.fullmatch(r'PMC[0-9]+', pmcid):
+     if circuit or not pmcid or not re.fullmatch(r'PMC[0-9]+', pmcid):
       continue
      url = 'https://europepmc.org/articles/' + pmcid
      full = 'https://www.ebi.ac.uk/europepmc/webservices/rest/' + pmcid + '/fullTextXML'
@@ -104,7 +121,9 @@ class ScientificEvidenceRetriever:
       continue
      attempted.update((url, full))
      try:
-      xml = self._europe_get(full, deadline)
+      xml = self._europe_get(full, deadline, fulltext=True,
+                             retries=1 if consecutive_fulltext_failures == 0 else 0)
+      consecutive_fulltext_failures = 0
       title, paragraphs, parser = parse_full_text(xml.content)
       if not any(p["evidence_level"] == "FULL_TEXT" for p in paragraphs):
        failures.append({"url": full, "status": "FULL_TEXT_UNAVAILABLE",
@@ -120,8 +139,15 @@ class ScientificEvidenceRetriever:
       dest.mkdir(exist_ok=True)
       (dest / (eid + '.xml')).write_bytes(xml.content)
      except Exception as error:
+      response = getattr(error, "response", None)
       failures.append({'url': full, 'error': type(error).__name__,
+                       'http_status': response.status_code if response is not None else None,
                        'reason': str(error), 'status': 'FULL_TEXT_UNAVAILABLE'})
+      consecutive_fulltext_failures = consecutive_fulltext_failures + 1 if self._fulltext_transient(error) else 0
+      if consecutive_fulltext_failures >= 2:
+       circuit = {"status": "EPMC_FULLTEXT_CIRCUIT_OPEN",
+                  "consecutive_fulltext_failures": consecutive_fulltext_failures, "last_url": full}
+       failures.append(circuit)
    except Exception as error:
     failures.append({'url': endpoint, 'error': type(error).__name__,
                      'reason': str(error), 'status': 'SEARCH_FAILED'})

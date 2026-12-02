@@ -4,7 +4,8 @@ import re
 from .contract_builder import ScientificEvidenceRetriever
 from .retrieval_quality import source_quality
 from .state import digest
-from .textbook_discovery import SOURCE_ERRORS, STOP_WORDS, TEXTBOOK_CANDIDATE_LIMIT
+from .textbook_discovery import (SOURCE_ERRORS, STOP_WORDS, TEXTBOOK_CANDIDATE_LIMIT,
+                                 chapter_groups, expand_textbook_gap)
 from .v6_state import load, save
 
 TEXTBOOK = "TEXTBOOK"
@@ -56,7 +57,11 @@ sections of the same chapter can complement one another. Do not invent sources.
 Titles and URLs are discovery metadata, not evidence."""
 REPLAN = """Choose the next authorized action with the structured evidence gap and history.
 Return JSON {action:switch_source_tier|rewrite_query|partial_fact_repair|escalate_human,
-source_route:__AVAILABLE_TIERS__,search_queries:[string],reason:string}.
+source_route:__AVAILABLE_TIERS__,search_queries:[string],parent_chapter_ids:[string],reason:string}.
+Use 2–5 words per query. When textbook_parent_chapters is supplied for a missing
+mechanism, select 2 or 3 parent IDs likely to cover the gap from that directory.
+Consider adjacent_textbook_candidates and the parent chapter subject even when the
+exact missing term is absent from section titles. Return no invented IDs.
 Use only the routes listed in available_tiers. If TEXTBOOK is available and
 initial chapters covered part of the task, prefer a textbook gap search when
 additional introductory chapters could cover missing_mechanisms. If already on
@@ -144,7 +149,47 @@ def _query_key(query):
     return " ".join(query.casefold().split())
 
 
-def _retrieve(retriever, scope, route, proposal, excluded, tried_queries, ask, gap=None):
+GAP_STOP_WORDS = STOP_WORDS | set("""
+    the an and are but can did for had has here how its may might must not often
+    only rather shall should some such than then there they via was were whose
+    why each role directly explicitly example include including related
+    establish describe explain under within outside versus after remains
+""".split())
+
+
+def textbook_gap_queries(proposal, gap):
+    supplied = [query for query in _queries(proposal) if 2 <= len(re.findall(r"[^\W_]+", query)) <= 5]
+    fallback = []
+    for sentence in (gap or {}).get("missing_mechanisms", []):
+        words = re.findall(r"[^\W\d_]+", sentence.casefold())
+        terms = list(dict.fromkeys(word for word in words if len(word) >= 3 and word not in GAP_STOP_WORDS))[:4]
+        # Preserve a short authored phrase when stripping leaves only one term.
+        if terms:
+            fallback.append(" ".join(terms) if len(words) > 5 or len(terms) >= 2 else " ".join(words))
+    by_key = {}
+    for query in supplied + fallback:
+        by_key.setdefault(_query_key(query), query)
+    return list(by_key.values())[:4]
+
+
+def _textbook_gap_groups(retriever, excluded):
+    catalog = getattr(retriever, "textbook_catalog", None)
+    if catalog is None:
+        return {}, []
+    try:
+        rows, _ = catalog()
+    except SOURCE_ERRORS:
+        return {}, []
+    groups = {key: rows for key, rows in chapter_groups(rows).items()
+              if any(row["canonical_url"] not in excluded for row in rows)}
+    directory = [{"parent_id": key, "book_title": rows[0]["book_title"],
+                  "parent_chapter_title": rows[0]["parent_chapter_title"]}
+                 for key, rows in groups.items()]
+    return groups, directory[:100]
+
+
+def _retrieve(retriever, scope, route, proposal, excluded, tried_queries, ask, gap=None,
+              *, preferred=()):
     queries = _queries(proposal)
     if route == LITERATURE:
         prepared = [_literature_query(query, scope["user_request"]) for query in queries]
@@ -163,17 +208,28 @@ def _retrieve(retriever, scope, route, proposal, excluded, tried_queries, ask, g
 
     queries = [scope["user_request"], *queries[:4]]
     if route == TEXTBOOK:
-        missing = (gap or {}).get("missing_mechanisms", [])
-        pool, errors = retriever.textbook_candidates([*queries, *missing], excluded=excluded)
+        if gap:
+            queries = textbook_gap_queries(proposal, gap) or queries[:1]
+        pool, errors = retriever.textbook_candidates(queries, excluded=excluded)
+        prioritized = {row["canonical_url"]: row for row in preferred}
+        pool = [*prioritized.values(), *(row for row in pool if row["canonical_url"] not in prioritized)]
     else:
         pool, errors = retriever.encyclopedia_candidates(queries[1:4] or queries[:1])
     candidates = list({row["canonical_url"]: row for row in pool
-                       if row["canonical_url"] not in excluded}.values())[:TEXTBOOK_CANDIDATE_LIMIT]
+                       if row["canonical_url"] not in excluded}.values())
+    # Preserve every selected-parent child. The ordinary keyword search remains bounded.
+    preferred_urls = {row["canonical_url"] for row in preferred} if route == TEXTBOOK else set()
+    if preferred_urls:
+        candidates = [row for row in candidates if row["canonical_url"] in preferred_urls] + [
+            row for row in candidates if row["canonical_url"] not in preferred_urls][:TEXTBOOK_CANDIDATE_LIMIT]
+    else:
+        candidates = candidates[:TEXTBOOK_CANDIDATE_LIMIT]
     if not candidates:
         return [], errors or [{"reason": "No untried candidates returned by the source index"}], [], [], []
     if route == TEXTBOOK:
         selection = ask("textbook_select", TEXTBOOK_SELECT, {"task": scope["user_request"],
-                        "queries": queries[1:], "candidates": candidates, "research_gap": gap})
+                        "queries": queries if gap else queries[1:], "candidates": candidates,
+                        "research_gap": gap})
         ids = selection.get("candidate_ids", [])
         by_id = {row["id"]: row for row in candidates}
         selected = list(dict.fromkeys(value for value in ids if isinstance(value, str)
@@ -341,7 +397,7 @@ def textbook_partial_gap_candidates(retriever, history, gap, excluded):
         or not any(row.get("accepted") for row in history[0].get("filters", []))
         or not (gap or {}).get("missing_mechanisms")):
         return []
-    return _untried_textbook_candidates(retriever, gap["missing_mechanisms"], excluded)
+    return _untried_textbook_candidates(retriever, textbook_gap_queries({}, gap), excluded)
 
 
 def _untried_textbook_candidates(retriever, queries, excluded):
@@ -355,9 +411,9 @@ def _untried_textbook_candidates(retriever, queries, excluded):
 def prioritize_textbook_gap(proposal, candidates, gap):
     if not candidates:
         return proposal
-    queries = [*gap["missing_mechanisms"], *_queries(proposal)]
+    queries = textbook_gap_queries(proposal, gap)
     return proposal | {"action": "rewrite_query", "source_route": TEXTBOOK,
-                       "search_queries": list(dict.fromkeys(queries))[:4]}
+                       "search_queries": queries}
 
 
 def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=False):
@@ -392,6 +448,12 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
     scope = {"topic_id": "lesson", "user_request": task["request"]}
 
     for index in range(len(history), 3):
+        groups, directory, siblings = {}, [], []
+        preferred = []
+        selected_parents = []
+        if index and route == TEXTBOOK and TEXTBOOK not in unreachable and (gap or {}).get("missing_mechanisms"):
+            groups, directory = _textbook_gap_groups(retriever, attempted_urls | rejected_urls)
+            siblings, _ = expand_textbook_gap(groups, attempted_urls | rejected_urls, ())
         can_repair = bool((gap or {}).get("evidence_sufficient_for_repair") is True
                           and not (gap or {}).get("missing_mechanisms")
                           and accepted_ids and prior_draft.get("claims"))
@@ -407,16 +469,23 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             proposal = ask("research_replan", REPLAN.replace("__AVAILABLE_TIERS__", "|".join(available)), {"task": task, "source_route": route,
                 "research_gap": gap, "history": history, "attempted_targets": sorted(attempted_urls | tried_queries),
                 "rejected_urls": sorted(rejected_urls), "unreachable_tiers": sorted(unreachable),
-                "available_tiers": available, "textbook_partial_gap_candidates": textbook_gap[:6]})
+                "available_tiers": available, "textbook_partial_gap_candidates": (siblings + textbook_gap)[:6],
+                "textbook_parent_chapters": directory, "adjacent_textbook_candidates": siblings[:8]})
+            ids = proposal.get("parent_chapter_ids")
+            usable = {entry["parent_id"] for entry in directory}
+            if isinstance(ids, list):
+                selected_parents = list(dict.fromkeys(key for key in ids if isinstance(key, str)
+                                                      and key in usable))[:3]
+            _, children = expand_textbook_gap(groups, attempted_urls | rejected_urls, selected_parents)
             if proposal.get("action") == "escalate_human" and can_repair:
                 proposal = proposal | {"action": "partial_fact_repair", "source_route": route}
                 event("research_replan", "NORMALIZED", {"round": index, "source_route": route,
                       "original_action": "escalate_human", "action": "partial_fact_repair"})
-            elif proposal.get("action") == "escalate_human" and accepted_ids and TEXTBOOK in available:
-                queries = list(dict.fromkeys([*(gap or {}).get("missing_mechanisms", []),
-                                              *_queries(proposal)]))[:4]
-                candidates = textbook_gap or _untried_textbook_candidates(
-                    retriever, [task["request"], *queries], attempted_urls | rejected_urls)
+            elif (proposal.get("action") == "escalate_human" and TEXTBOOK in available
+                  and (accepted_ids or siblings or children)):
+                queries = textbook_gap_queries(proposal, gap)
+                candidates = textbook_gap or siblings or children or _untried_textbook_candidates(
+                    retriever, queries, attempted_urls | rejected_urls)
                 if candidates:
                     route = TEXTBOOK
                     proposal = proposal | {"action": "rewrite_query", "source_route": route,
@@ -424,12 +493,13 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                     event("research_replan", "NORMALIZED", {"round": index, "source_route": route,
                           "original_action": "escalate_human", "action": "rewrite_query",
                           "available_candidates": len(candidates), "search_queries": queries})
-            elif textbook_gap:
+            elif textbook_gap or (index == 1 and (siblings or children) and not can_repair):
                 original = proposal.get("action")
-                proposal = prioritize_textbook_gap(proposal, textbook_gap, gap)
+                candidates = textbook_gap or siblings or children
+                proposal = prioritize_textbook_gap(proposal, candidates, gap)
                 event("research_replan", "TEXTBOOK_GAP_PRIORITY", {
                     "round": index, "original_action": original,
-                    "available_candidates": len(textbook_gap), "search_queries": proposal["search_queries"],
+                    "available_candidates": len(candidates), "search_queries": proposal["search_queries"],
                 })
             action = proposal.get("action")
             proposed_tier = proposal.get("source_route")
@@ -453,6 +523,20 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 break
             if action == "switch_source_tier":
                 route = proposed_tier
+            if route == TEXTBOOK and action != "partial_fact_repair":
+                proposal = proposal | {"search_queries": textbook_gap_queries(proposal, gap)}
+                sibling_urls = {row["canonical_url"] for row in siblings}
+                preferred = [row | {"gap_recall": "adjacent_sibling"} for row in siblings] + [
+                    row | {"gap_recall": "selected_parent"} for row in children
+                    if row["canonical_url"] not in sibling_urls]
+                if groups:
+                    event("research_evidence", "TEXTBOOK_GAP_EXPANDED", {
+                        "round": index, "parent_chapter_ids": selected_parents,
+                        "parent_chapters": [row for row in directory if row["parent_id"] in selected_parents],
+                        "adjacent_urls": [row["canonical_url"] for row in siblings],
+                        "parent_child_urls": [row["canonical_url"] for row in children],
+                        "search_queries": proposal["search_queries"],
+                    })
             event("research_replan", "SELECTED", {"round": index, "action": action,
                 "source_route": route, "proposal": proposal, "research_gap": gap})
 
@@ -464,7 +548,11 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 if tier in unreachable:
                     continue
                 new, failures, urls, searches, candidates_found = _retrieve(
-                    retriever, scope, tier, proposal, attempted_urls | rejected_urls, tried_queries, ask, gap)
+                    retriever, scope, tier, proposal, attempted_urls | rejected_urls, tried_queries,
+                    ask, gap, preferred=preferred if tier == TEXTBOOK else ())
+                for failure in failures:
+                    if failure.get("status") == "EPMC_FULLTEXT_CIRCUIT_OPEN":
+                        event("research_evidence", "EPMC_FULLTEXT_CIRCUIT_OPEN", {"round": index, **failure})
                 attempts.extend(urls)
                 queries.extend(searches)
                 errors.extend(failure | {"tier": tier} for failure in failures)
