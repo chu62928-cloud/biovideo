@@ -14,10 +14,94 @@ from .state import digest
 from .transport import http_status, is_transient
 from .v6_models import _require
 from .v6_state import load, save
-from .visual_spec import FULL_SUBJECT_FRAMING, negative_prompt, visual_prompt
+from .visual_spec import FULL_SUBJECT_FRAMING, negative_prompt, visual_prompt_parts
 
 IMAGE_MODEL = "wan2.6-t2i"
 VIDEO_MODEL = "wan3.0-video"
+
+
+def _clause_key(clause):
+    key = " ".join(clause.casefold().split())
+    if re.fullmatch(r"(?:(?:pure|dark|clean|scientific|studio) +)*dark"
+                    r"(?: (?:clean|scientific|studio))* (?:background|backdrop)", key):
+        return "dark background"
+    style = key.removeprefix("clean ").removesuffix(" scientific textbook illustration")
+    if style in {"2d flat vector", "orthographic 2d flat vector"}:
+        return "2d flat vector"
+    return key
+
+
+def _compact(text, max_chars, separator):
+    clauses = []
+    seen = set()
+    length = 0
+    for item in re.split(r"[,;!?\n]+|\.(?!\d)", text):
+        clause = " ".join(item.split()).strip(" :")
+        key = _clause_key(clause)
+        available = max_chars - length - (len(separator) if clauses else 0)
+        if not key or key in seen or available <= 0:
+            continue
+        if len(clause) > available:
+            if clauses:
+                continue
+            clause = clause[:available+1].rsplit(" ", 1)[0] if " " in clause[:available+1] else ""
+            if not clause:
+                continue
+        seen.add(key)
+        length += len(clause) + (len(separator) if clauses else 0)
+        clauses.append(clause)
+    return separator.join(clauses)
+
+
+def compact_wan_prompt(prompt, max_chars=750):
+    return _compact(prompt, max_chars, ". ")
+
+
+def compact_wan_negative_prompt(negative_prompt, max_chars=450):
+    return _compact(negative_prompt, max_chars, ", ")
+
+
+def _compile_prompt(scene, spec, moving, limit):
+    style, morphology, anchors, action, camera, framing = visual_prompt_parts(spec, moving, scene)
+    if not moving:
+        return compact_wan_prompt(". ".join(filter(None, (style, framing, morphology, anchors, camera))), limit)
+    # Assign motion and framing their own space before secondary palette and camera details.
+    core_style = style.split(",", 1)[0]
+    frame = compact_wan_prompt(framing, 150)
+    move = compact_wan_prompt(action, min(limit - len(core_style) - len(frame) - 70, 400))
+    remaining = limit - len(core_style) - len(frame) - len(move) - 12
+    subject = compact_wan_prompt(morphology, min(remaining, 165))
+    return compact_wan_prompt(". ".join(filter(None, (
+        core_style, move, frame, subject, anchors, style.split(",", 1)[-1], camera,
+    ))), limit)
+
+
+def wan_error_details(error):
+    return {name: getattr(error, name) for name in
+            ("http_status", "provider_code", "provider_message", "provider_request_id")
+            if getattr(error, name, None) is not None}
+
+
+def _check_response(response):
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as error:
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        body = body if isinstance(body, dict) else {}
+        error.http_status = response.status_code
+        error.provider_code = body.get("code") or f"HTTP_{response.status_code}"
+        error.provider_message = body.get("message") or response.text[:400]
+        error.provider_request_id = body.get("request_id") or response.headers.get("x-request-id")
+        raise
+
+
+def compact_retry_needed(rejected):
+    text = f"{rejected.get('provider_code', '')} {rejected.get('provider_message', '')}"
+    return rejected.get("http_status") == 400 and bool(re.search(
+        r"parameter|invalid.?input|length|too long|prompt|参数|长度|过长", text, re.I))
 
 
 class WanError(RuntimeError):
@@ -32,16 +116,16 @@ class WanVisualEngine:
         self.session = session or requests.Session()
 
     def image_request(self, scene, spec):
-        prompt = visual_prompt(spec, moving=False, scene=scene)
+        prompt = _compile_prompt(scene, spec, False, 750)
         return {"model": IMAGE_MODEL,
                 "input": {"messages": [{"role": "user", "content": [{"text": prompt}]}]},
                 "parameters": {"size": "1600*900", "n": 1, "watermark": False,
-                               "prompt_extend": False, "negative_prompt": negative_prompt(spec, scene)}}
+                               "prompt_extend": False, "negative_prompt": compact_wan_negative_prompt(negative_prompt(spec, scene))}}
 
-    def video_request(self, scene, spec, keyframe):
+    def video_request(self, scene, spec, keyframe, *, strict=False):
         # Wan3.0 does not document a negative_prompt parameter.
         return {"model": VIDEO_MODEL,
-                "input": {"prompt": visual_prompt(spec, moving=True, scene=scene),
+                "input": {"prompt": _compile_prompt(scene, spec, True, 550 if strict else 750),
                           "media": [{"type": "first_frame", "url":
                                      "data:image/png;base64," + base64.b64encode(keyframe.read_bytes()).decode()}]},
                 "parameters": {"resolution": "480P", "duration": 5, "ratio": "adaptive",
@@ -62,11 +146,11 @@ class WanVisualEngine:
         save(folder / "keyframe_asset.json", meta | {"sha256": digest(path), "path": path.name})
         return path
 
-    def motion(self, scene, spec, keyframe, approval, folder):
+    def motion(self, scene, spec, keyframe, approval, folder, *, strict=False):
         if (approval.get("passed") is not True or approval.get("spatial_topology_pass") is not True
             or approval.get("keyframe_sha256") != digest(keyframe)):
             raise ValueError("Image-to-video requires this exact approved keyframe")
-        payload = self.video_request(scene, spec, keyframe)
+        payload = self.video_request(scene, spec, keyframe, strict=strict)
         prompt = payload["input"]["prompt"]
         path = folder / "wan_raw.mp4"
         identity = digest({"prompt": prompt, "keyframe_sha256": digest(keyframe)})
@@ -96,8 +180,11 @@ class WanVisualEngine:
         else:
             if existing:
                 raise WanError("AMBIGUOUS_SUBMISSION")
+            metrics = {"prompt_chars": len(prompt),
+                       "negative_prompt_chars": len(payload["parameters"].get("negative_prompt", ""))}
             def send(call_id):
-                save(submission, {"sha256": identity, "call_id": call_id, "prompt": prompt})
+                record = {"sha256": identity, "call_id": call_id, "prompt": prompt, **metrics}
+                save(submission, record)
                 video = provider == "wan_i2v"
                 endpoint = ("video-generation/video-synthesis" if video else
                             "multimodal-generation/generation")
@@ -107,15 +194,14 @@ class WanVisualEngine:
                     timeout=120, allow_redirects=False,
                 )
                 try:
-                    reply = response.json()
-                except ValueError:
-                    response.raise_for_status()
+                    _check_response(response)
+                except requests.HTTPError as error:
+                    save(folder / "rejected.json", {"reason": str(error), **metrics, **wan_error_details(error)})
                     raise
-                response.raise_for_status()
+                reply = response.json()
                 if reply.get("code") or not isinstance(reply.get("output"), dict):
                     raise WanError(reply.get("code") or "MISSING_OUTPUT")
-                save(submission, {"sha256": identity, "call_id": call_id, "prompt": prompt,
-                                  "response": reply})
+                save(submission, record | {"response": reply})
                 return reply, reply.get("usage"), {"request_id": reply.get("request_id"),
                        "task_id": reply["output"].get("task_id"), "model": payload["model"]}
             def retry_submit(error):
@@ -123,7 +209,7 @@ class WanVisualEngine:
                 # or connection failures that occurred before sending the POST.
                 return is_transient(error) and (http_status(error) is not None or
                                                 isinstance(error, requests.ConnectTimeout))
-            value = self.ledger.call(provider, "submit", scene_id, {"input_sha256": identity},
+            value = self.ledger.call(provider, "submit", scene_id, {"input_sha256": identity, **metrics},
                                      send, retryable=retry_submit)
             existing = load(submission)
         if provider == "wan_t2i":
@@ -144,7 +230,7 @@ class WanVisualEngine:
             def poll():
                 response = self.session.get(base + "/tasks/" + task_id, headers=headers, timeout=30,
                                             allow_redirects=False)
-                response.raise_for_status()
+                _check_response(response)
                 return response.json()
 
             status = self.ledger.poll((existing or {}).get("call_id"), poll)
@@ -210,7 +296,14 @@ Context: """ + json.dumps(context, ensure_ascii=False)
         " If an external subject is clipped at the tip, apex, base or a key moving end, "
         "set spatial_topology_pass = false and ask for wider framing."
     )
-    prompt += "\n" + (MICRO_GUIDANCE if scale == MICRO else MACRO_GUIDANCE)
+    if scale == MICRO:
+        prompt += "\n" + MICRO_GUIDANCE + (
+            " Verify characteristic non-spherical contours and the correct nested layer topology. "
+            "Missing or visually merged layers fail. Minor hue or brightness shifts around a declared HEX "
+            "alone must not fail morphology when layer boundaries and color identities are clear."
+        )
+    else:
+        prompt += "\n" + MACRO_GUIDANCE
     if references:
         from .textbook_figures import ROLE_GUIDANCE
 

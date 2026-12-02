@@ -20,7 +20,10 @@ from .textbook_figures import build_morphology_reference, scoped_references
 from .v6_research import freeze_facts, research_scene_gap
 from .v6_state import RunState, TERMINAL, advance_working, load, save
 from .visual_spec import VisualSpecCompiler
-from .wan_visual_engine import WanError, WanVisualEngine, review_keyframe
+from .wan_visual_engine import (WanError, WanVisualEngine, compact_retry_needed,
+                                review_keyframe, wan_error_details)
+
+NO_APPROVED_KEYFRAME = "No morphology and topology approved Wan keyframe:"
 
 ROUTING = {"LAYOUT": "overlay", "CODE": "manim", "MORPHOLOGY": "visual_spec",
            "MOTION": "visual_spec", "EVIDENCE": "research"}
@@ -446,6 +449,33 @@ class LessonRun:
             break
         return None
 
+    def prior_repair_errors(self, folder):
+        errors = []
+        for path in sorted(folder.parent.glob("*/evaluation.json"),
+                           key=lambda path: (path.stat().st_mtime_ns, path.parent.name)):
+            if path.parent == folder:
+                continue
+            candidate = load(path, {})
+            if candidate.get("defect_category") != "CODE":
+                continue
+            record = {"attempt": path.parent.name, "message": candidate.get("actionable_fix", "")[:500]}
+            for name in ("render.log", "probe.log"):
+                log = path.with_name(name)
+                if not log.is_file():
+                    continue
+                clean = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", log.read_text(errors="replace"))
+                lines = [line.strip(" │") for line in clean.splitlines()]
+                hits = [line for line in lines if re.match(r"^\w*(?:Error|Exception):", line)]
+                if hits:
+                    record["exception"] = hits[-1][:500]
+                    source = [match[1].strip(" │") for line in lines
+                              if (match := re.match(r"^[>❱]\s*\d+\s+│(.*)$", line))]
+                    if source:
+                        record["source_line"] = source[0][:300]
+                    break
+            errors.append(record)
+        return errors[-6:]
+
     def evaluate(self, scene, facts, folder, before=None, route=None):
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / "evaluation.json"
@@ -508,6 +538,12 @@ class LessonRun:
                                 "sizes, and auxiliary panel placement to clear the obstruction. Remove undeclared "
                                 "auxiliary panels while preserving the mechanism."
                             )
+                        if before:
+                            inputs["prior_repair_errors"] = self.prior_repair_errors(folder)
+                            if inputs["prior_repair_errors"]:
+                                save(folder / "prior_repair_errors.json", inputs["prior_repair_errors"])
+                                self.state.event("diagram_repair", "PRIOR_CODE_ERRORS",
+                                                 {"errors": inputs["prior_repair_errors"]}, sid)
                         if route == "manim" and prior_code is not None:
                             code = self.generate_distinct_repair(prompt, inputs, prior_code, folder, sid)
                         else:
@@ -679,16 +715,21 @@ class LessonRun:
                 if old:
                     feedback = old.get("actionable_fix")
                     continue
+                if load(image_dir / "rejected.json"):
+                    continue
+                if not self.wan_slots("wan_t2i", sid) and not (image_dir / "wan_t2i_submission.json").exists():
+                    break
                 if (not budget.remaining("qwen", sid, "keyframe_review")
                     or not budget.remaining("qwen", sid, "l1_review")):
                     raise BudgetExhausted("Keyframe and video review slots are required")
-                if not self.wan_slots("wan_t2i", sid) and not (image_dir / "wan_t2i_submission.json").exists():
-                    break
                 spec = self.compiler.compile(image_dir, scene, facts, feedback, phase="initial")
                 try:
                     key = self.wan.keyframe(scene, spec, image_dir)
                 except (WanError, requests.RequestException, OSError) as error:
-                    self.state.event("wan_t2i", "FAILED", {"reason": str(error)[:500]}, sid)
+                    rejected = load(image_dir / "rejected.json", {}) | {
+                        "reason": str(error)[:500], **wan_error_details(error)}
+                    save(image_dir / "rejected.json", rejected)
+                    self.state.event("wan_t2i", "FAILED", rejected, sid)
                     continue
                 refs = scoped_references(scene, self.morphology_report, self.root)
                 approval = review_keyframe(self.models, scene, spec, key, **({"references": refs} if refs else {}))
@@ -701,13 +742,19 @@ class LessonRun:
                     break
                 feedback = approval.get("actionable_fix")
             if not approval or not approval.get("passed"):
-                raise ValueError("No morphology and topology approved Wan keyframe: " + str(feedback or ""))
+                detail = str(feedback or "").removeprefix(NO_APPROVED_KEYFRAME).strip()
+                if not self.wan_slots("wan_t2i", sid):
+                    self.state.event("wan_t2i", "BUDGET_SKIPPED", {"last_feedback": detail}, sid)
+                raise ValueError(f"{NO_APPROVED_KEYFRAME} {detail}".rstrip())
         spec = self.compiler.compile(folder, scene, facts, before.get("actionable_fix") if before else None)
+        strict = bool(before and compact_retry_needed(
+            load(self.root / before["attempt"] / "i2v_1/rejected.json", {})))
         for n in range(1, (2 if repair else budget.scene_caps["wan_i2v"] + 1)):
             attempt = folder / f"i2v_{n}"
             rejected = load(attempt / "rejected.json")
             if rejected:
-                feedback = rejected["reason"]
+                strict |= compact_retry_needed(rejected)
+                feedback = rejected.get("provider_message") or rejected["reason"]
                 continue
             if not self.wan_slots("wan_i2v", sid) and not (attempt / "wan_i2v_submission.json").exists():
                 break
@@ -716,7 +763,8 @@ class LessonRun:
                 self.state.event("wan_i2v", "REPAIR_SUBMISSION" if repair else "SUBMISSION",
                                  {"feedback": feedback, "i2v_remaining": self.wan_slots("wan_i2v", sid),
                                   "keyframe_sha256": digest(key), "keyframe_source": approval.get("keyframe_source", "wan_t2i")}, sid)
-                candidate = self.wan.motion(scene, active, key, approval, attempt)
+                candidate = self.wan.motion(scene, active, key, approval, attempt,
+                                            **({"strict": True} if strict else {}))
                 info, metrics = probe(candidate), media_metrics(candidate)
                 if not (3.8 <= info["duration"] <= 5.2 and metrics["motion_score"] >= .00065
                         and not metrics["jump_times"]):
@@ -725,8 +773,12 @@ class LessonRun:
                 return "WAN_I2V", candidate
             except (ValueError, WanError, RuntimeError, OSError, requests.RequestException) as error:
                 feedback = str(error)[:800]
-                save(attempt / "rejected.json", {"reason": feedback})
-                self.state.event("wan_i2v", "REJECTED", {"attempt": n, "reason": feedback}, sid)
+                rejected = load(attempt / "rejected.json", {}) | {
+                    "reason": feedback, **wan_error_details(error)}
+                save(attempt / "rejected.json", rejected)
+                strict |= compact_retry_needed(rejected)
+                feedback = rejected.get("provider_message") or feedback
+                self.state.event("wan_i2v", "REJECTED", {"attempt": n, **rejected}, sid)
         if not self.wan_slots("wan_i2v", sid):
             return self.fallback(sid, scene, folder, key, feedback or "I2V retries exhausted", approval=approval)
         raise ValueError("I2V did not produce usable footage; eligible retry was not completed")
@@ -770,6 +822,12 @@ class LessonRun:
         return record
 
     def stitch(self, scenes):
+        storyboard = load(self.root / "storyboard.json")
+        expected_duration = self.task["duration"]
+        if storyboard is not None:
+            expected_duration = sum(scene["duration"] for scene in storyboard["scenes"])
+            if storyboard.get("total_duration", expected_duration) != expected_duration:
+                raise ValueError("Frozen storyboard total_duration differs from its scene durations")
         working = self.state.data["scenes"]
         candidates = [working.get(scene["scene_id"], {}) for scene in scenes]
         clips, missing = [], []
@@ -788,7 +846,7 @@ class LessonRun:
                "-map", "[out]", *encode_args(), target)
         info = probe(target)
         if (info["width"], info["height"], info["fps"]) != (1280, 720, "30/1") or (
-            abs(info["duration"] - self.task["duration"]) > .12
+            abs(info["duration"] - expected_duration) > .12
         ):
             raise ValueError("Final video dimensions, frame rate or duration differ from the plan")
         frames = []
@@ -797,7 +855,9 @@ class LessonRun:
                 at = scene["start"] + scene["duration"]*part
                 frames.append((target, at, f"{scene['scene_id']} | {at:.2f} s"))
         contact_sheet(frames, self.root / "final_video_overview.jpg", columns=len(scenes))
-        self.state.event("stitch", "DECODED", info | {"sha256": digest(target), "placeholder_scenes": missing})
+        self.state.event("stitch", "DECODED", info | {"sha256": digest(target),
+                                                     "expected_duration": expected_duration,
+                                                     "placeholder_scenes": missing})
         if missing:
             save(self.root / "draft_assembly.json", {"placeholder_scenes": missing})
         return target, info

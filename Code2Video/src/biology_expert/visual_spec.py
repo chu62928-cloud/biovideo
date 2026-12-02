@@ -1,7 +1,7 @@
 """Compile independent initial-frame and motion specifications."""
 import re
 
-from .scene_plan import MICRO, infer_visual_scale, locked_layer_palette, scene_context, scope_entity_style_guide
+from .scene_plan import MACRO, MICRO, infer_visual_scale, locked_layer_palette, scene_context, scope_entity_style_guide
 from .state import digest
 from .v6_state import load, save
 
@@ -29,7 +29,26 @@ and other declared openings. Apply each locked_layer_palette color to its named
 visible layer in outside-to-inside order. In review, a generic circle replacing a
 declared noncircular outline, a missing declared layer, flattened color distinctions,
 or reflective depth obscuring structure must fail morphology_pass."""
-MACRO_GUIDANCE = "Use realistic studio rendering of the complete external subject with clean dark margins."
+MACRO_FRAMING = ("Full-subject medium-wide eye-level studio view, entire top apex and bottom base "
+                 "visible and centered with generous dark margins on all four sides")
+MACRO_EXCLUSIONS = ("camera", "tripod", "photography equipment", "cropped base",
+                    "cut off bottom", "tight close-up")
+MACRO_TRIGGERS = re.compile(
+    r"\b(?:studio\s+(?:camera|rig)|cameras?|dslrs?|tripods?|lens(?:es)?|"
+    r"macro|close[- ]?ups?|zoom(?:ed)?[ -]+in)\b", re.I)
+MACRO_GUIDANCE = """Use realistic studio rendering of the complete external subject with clean dark margins.
+In positive morphology, action and framing omit physical photography equipment nouns
+(camera, DSLR, tripod, lens, studio rig) and tight-view terms (macro, close-up, zoomed in).
+Describe full-subject medium-wide eye-level framing with the top apex and bottom base
+visible and generous dark margins on all four sides."""
+
+
+def macroscopic_render(scene):
+    return bool(scene and infer_visual_scale(scene, scene.get("entity_style_guide", [])) == MACRO)
+
+
+def sanitize_macro_prompt(text):
+    return " ".join(MACRO_TRIGGERS.sub("", text).split())
 
 
 def microscopic_render(spec, scene):
@@ -83,7 +102,7 @@ def camera_without_backdrop(camera):
     return ". ".join(filter(None, parts))
 
 
-def visual_prompt(spec, moving, scene=None):
+def visual_prompt_parts(spec, moving, scene=None):
     microscopic = microscopic_render(spec, scene)
     description = positive_morphology(material_description(spec["entity_morphology"], microscopic))
     camera = positive_fragment(material_description(spec["camera_and_lighting"], microscopic))
@@ -104,7 +123,14 @@ def visual_prompt(spec, moving, scene=None):
     action = positive_fragment(material_description(spec["single_motion_action"], microscopic)) if moving else ""
     camera = camera_without_backdrop(camera)
     camera = ". ".join(filter(None, (camera, "Pure dark scientific studio background")))
-    return " ".join(part for part in (MICRO_STYLE if microscopic else CLEAN_VISUAL, description, established, action, camera) if part)
+    style = MICRO_STYLE if microscopic else CLEAN_VISUAL
+    framing = MACRO_FRAMING if macroscopic_render(scene) else ""
+    parts = (style, description, established, action, camera, framing)
+    return tuple(map(sanitize_macro_prompt, parts)) if framing else parts
+
+
+def visual_prompt(spec, moving, scene=None):
+    return " ".join(filter(None, visual_prompt_parts(spec, moving, scene)))
 
 
 def negative_prompt(spec, scene):
@@ -112,7 +138,9 @@ def negative_prompt(spec, scene):
                                   for text in spec.get("negative_constraints", [])]
     if microscopic_render(spec, scene):
         clauses[1:1] = MICRO_TEXTURE_EXCLUSIONS
-    return ", ".join(dict.fromkeys(clauses))[:500]
+    elif macroscopic_render(scene):
+        clauses[1:1] = MACRO_EXCLUSIONS
+    return ", ".join(clauses)
 
 
 def normalized_spec_hash(spec):

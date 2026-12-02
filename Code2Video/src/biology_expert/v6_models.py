@@ -101,8 +101,9 @@ class CallLedger:
     def _mark_error(self, row, error):
         row.update(status="error", error_type=type(error).__name__,
                    http_status=http_status(error), usage=getattr(error, "usage", None))
-        if getattr(error, "provider_code", None):
-            row["provider_code"] = error.provider_code
+        row.update({field: getattr(error, field) for field in
+                    ("provider_code", "provider_message", "provider_request_id")
+                    if getattr(error, field, None) is not None})
 
     def transport(self, row, send, *, retryable=None, phase=None):
         def record(error, retry):

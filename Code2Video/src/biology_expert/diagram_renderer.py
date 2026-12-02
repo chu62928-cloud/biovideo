@@ -434,6 +434,12 @@ Bind each deformable nested outline to its matching filled region with VGroup or
 transform both together to matching dimensions. For movement across a boundary,
 move the same persistent particles with move_to or shift along aligned crossings.
 Never replace the original particles with a fade-out and a newly spawned group.
+Use .animate.move_to(target_point) or .animate.shift(vector) on existing particle
+Mobjects and leave them across the boundary so both sides visibly change counts.
+Never mutate an indexed group with .remove(group[i]) while iterating its indices.
+Coordinate helpers accept and return only numeric data and must never access or
+mutate external scene objects. If prior_repair_errors is supplied, avoid each
+reported failure pattern even when previous_code has been rolled back.
 Align any channels, paths and directional arrows with the actual crossing.
 For attached parts, rotate the whole connected group with rotate(..., about_point=anchor).
 Use bounded particle counts and a small number of deterministic self.play calls

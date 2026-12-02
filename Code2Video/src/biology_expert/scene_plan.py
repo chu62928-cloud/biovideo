@@ -1,7 +1,9 @@
 """Validated, claim-bound plans for independently rendered short scenes."""
+from colorsys import rgb_to_hls
 from math import isfinite
 import re
 
+from .canvas_geometry import luminance
 from .state import digest
 from .v6_models import CAPS
 
@@ -389,6 +391,58 @@ def _balance_durations(scenes, bounds, ceiling):
     return changes
 
 
+CONTRAST_PALETTE = ("#F9CC63", "#5DBCE5", "#E985A8", "#80D6A7", "#FAF0E1", "#A39BE9")
+
+
+def _color_metrics(color):
+    rgb = tuple(int(color[index:index+2], 16) / 255 for index in (1, 3, 5))
+    hue, _, saturation = rgb_to_hls(*rgb)
+    return luminance(rgb), hue, saturation
+
+
+def _layer_contrast(first, second):
+    brightness, hue, saturation = _color_metrics(first)
+    other_brightness, other_hue, other_saturation = _color_metrics(second)
+    hue_gap = abs(hue - other_hue)
+    return (abs(brightness - other_brightness) >= .12 or
+            (min(saturation, other_saturation) >= .20 and min(hue_gap, 1 - hue_gap) >= .13))
+
+
+def _normalize_palette(guide, scenes):
+    if not isinstance(guide, list):
+        return guide, []
+    items = [dict(item) if isinstance(item, dict) else item for item in guide]
+    valid = {i for i, item in enumerate(items) if isinstance(item, dict) and
+             re.fullmatch(r"#[0-9a-fA-F]{6}", str(item.get("color")))}
+    named = [item for item in items if isinstance(item, dict) and _text(item.get("entity"))]
+    groups = [scope_entity_style_guide(scene, named) for scene in scenes
+              if isinstance(scene, dict) and isinstance(scene.get("observable_contract", {}), dict)
+              and isinstance(scene.get("diagram_labels", []), list)
+              and isinstance(scene.get("states", []), list)
+              and all(isinstance(state, dict) for state in scene.get("states", []))]
+    records = []
+    for i in sorted(valid):
+        row = items[i]
+        old = row["color"]
+        order = row.get("layer_order")
+        neighbors = [items[j]["color"] for j in sorted(valid - {i}) if
+                     type(order) is int and type(items[j].get("layer_order")) is int and
+                     abs(order - items[j]["layer_order"]) == 1 and
+                     any(row in group and items[j] in group for group in groups)]
+        dark = _color_metrics(old)[0] < .14
+        if not dark and all(_layer_contrast(old, other) for other in neighbors):
+            continue
+        color = next((candidate for candidate in CONTRAST_PALETTE
+                      if all(_layer_contrast(candidate, other) for other in neighbors)), None)
+        if color is None:
+            continue
+        row["color"] = color
+        records.append({"scene_id": "storyboard", "field": f"entity_style_guide[{i}].color",
+                        "before": old, "after": color,
+                        "reason": "dark_background_luminance" if dark else "adjacent_layer_contrast"})
+    return items, records
+
+
 def _normalize_plan(value, bounds=None, ceiling=10):
     if not isinstance(value, dict) or not isinstance(value.get("scenes"), list):
         return value, []
@@ -399,7 +453,8 @@ def _normalize_plan(value, bounds=None, ceiling=10):
         changes.extend(records)
     if bounds is not None:
         changes.extend(_balance_durations(scenes, bounds, ceiling))
-    return value | {"scenes": scenes}, changes
+    guide, palette_changes = _normalize_palette(value.get("entity_style_guide"), scenes)
+    return value | {"scenes": scenes, "entity_style_guide": guide}, changes + palette_changes
 
 
 def _check_states(scene, duration, report, *, opening_backfilled=False):
@@ -738,6 +793,9 @@ For generated shots declare visual_scale as micro_cellular for microscopic secti
 or macro_organism for natural external views. Give visible nested style entities
 a layer_order from outermost to innermost and name them in the scene contract.
 Use distinct flat HEX fills for microscopic layers and realistic external forms.
+On a dark canvas, every visible entity, including the outermost boundary, needs
+relative luminance of at least 0.14. Give consecutive nested layers clearly
+different hue or brightness, avoiding neighboring shades that read as one layer.
 Define one shared palette with 1–12 unique task entities, shape/geometry descriptions
 and #RRGGBB colors. Each repeated entity keeps its geometry and color across routes.
 Check these counts and ranges before returning JSON.
