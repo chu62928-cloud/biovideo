@@ -12,10 +12,10 @@ NEGATIVE_TEXT = "text, labels, arrows, numbers, watermark"
 NEGATED = re.compile(r"\b(no|not|without|avoid|never|don't|cannot|mustn't|forbid|exclude)\b", re.I)
 
 
-MICRO_STYLE = ("Clean 2D flat vector scientific textbook illustration, BioRender-style orthographic "
-               "cross-section diagram, crisp solid outlines, distinct matte flat color fills for each "
-               "structural layer, pure dark clean background")
+MICRO_STYLE = ("Clean 2D flat vector textbook cross-section diagram, crisp solid outlines, "
+               "distinct matte flat fills, dark background")
 MICRO_TEXTURE_EXCLUSIONS = (
+    "concentric rings", "ripple waves", "glowing halo",
     "3D render", "glossy glass", "translucent gel", "frosted plastic", "glowing neon aura",
     "soap bubble sheen", "photorealistic 3D depth", "dramatic rim lighting", "perspective tilt",
     "lumpy fleshy texture", "dark hollow cavern",
@@ -29,8 +29,14 @@ and other declared openings. Apply each locked_layer_palette color to its named
 visible layer in outside-to-inside order. In review, a generic circle replacing a
 declared noncircular outline, a missing declared layer, flattened color distinctions,
 or reflective depth obscuring structure must fail morphology_pass."""
-MACRO_FRAMING = ("Full-subject medium-wide eye-level studio view, entire top apex and bottom base "
-                 "visible and centered with generous dark margins on all four sides")
+MICRO_ACTION_GUIDANCE = """Describe microscopic transport markers as tiny discrete dots or
+particles. Avoid circles, rings or ripples as names for particles. Preserve the
+declared shape of actual biological structures."""
+WAN_COLOR_GUIDANCE = """Translate the reference palette into accurate natural color names in
+every positive and negative generation field. Keep the reference hue and relative
+brightness. Do not reproduce literal color codes in generation text."""
+MACRO_FRAMING = ("Full-subject medium-wide eye-level view, subject occupying roughly 60% of frame height, "
+                 "entire top apex and bottom base well above the lower edge with generous dark margins on all four sides")
 MACRO_EXCLUSIONS = ("camera", "tripod", "photography equipment", "cropped base",
                     "cut off bottom", "tight close-up")
 MACRO_TRIGGERS = re.compile(
@@ -39,8 +45,9 @@ MACRO_TRIGGERS = re.compile(
 MACRO_GUIDANCE = """Use realistic studio rendering of the complete external subject with clean dark margins.
 In positive morphology, action and framing omit physical photography equipment nouns
 (camera, DSLR, tripod, lens, studio rig) and tight-view terms (macro, close-up, zoomed in).
-Describe full-subject medium-wide eye-level framing with the top apex and bottom base
-visible and generous dark margins on all four sides."""
+Describe full-subject medium-wide eye-level framing at roughly 60% of frame height
+(55–65%). Keep the top apex completely visible and the bottom base well above the
+lower edge, with generous dark margins on all four sides."""
 
 
 def macroscopic_render(scene):
@@ -183,7 +190,9 @@ interface instead. Keep unintended exposure and stray objects in negative_constr
 For repair, delete every mention of the exposed hidden structure from the previous
 positive description; keep its unintended exposure only in negative_constraints.
 In preflight, request REVISE if the positive excerpt names such an unseen structure.
-When shared_appearance_lock is present, keep its exact HEX colors and boundary geometry for visible shared entities in both initial and motion specs. Preflight checks those fixed identities.
+When shared_appearance_lock is present, preserve the colors and boundary geometry
+of visible shared entities. Express the reference shades using natural color names
+in the generation fields. Preflight checks those fixed identities.
 Preserve all visible containment and topology required by the scene contract."""
 
 
@@ -206,7 +215,11 @@ class VisualSpecCompiler:
         context = scene_context(scene, facts) | {"repair_feedback": defect, "phase": phase}
         if scene.get("shared_appearance_lock"):
             context["shared_appearance_lock"] = scene["shared_appearance_lock"]
-        style = MICRO_GUIDANCE if microscopic_render({}, scene) else MACRO_GUIDANCE
+        style = ("\n".join((MICRO_GUIDANCE, MICRO_ACTION_GUIDANCE,
+                           "Keep entity_morphology within 380 characters. List every visible layer "
+                           "from outside to inside, using a concise geometry and natural color name."))
+                 if microscopic_render({}, scene) else MACRO_GUIDANCE)
+        style += "\n" + WAN_COLOR_GUIDANCE
         key = digest(context)
         seen = set()
         best = None

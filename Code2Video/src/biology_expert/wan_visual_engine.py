@@ -4,20 +4,95 @@ import json
 import os
 import re
 import time
+from colorsys import rgb_to_hls
 from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
 from PIL import Image
 
+from .scene_plan import locked_layer_palette, scope_entity_style_guide
 from .state import digest
 from .transport import http_status, is_transient
 from .v6_models import _require
 from .v6_state import load, save
-from .visual_spec import FULL_SUBJECT_FRAMING, negative_prompt, visual_prompt_parts
+from .visual_spec import (FULL_SUBJECT_FRAMING, microscopic_render, negative_prompt,
+                          visual_prompt_parts)
 
 IMAGE_MODEL = "wan2.6-t2i"
 VIDEO_MODEL = "wan3.0-video"
+
+
+HEX_COLOR = re.compile(r"#[0-9a-f]{6}", re.I)
+COLOR_WORD = (r"(?:orange-red|blue-green|yellow-green|brown|green|blue|red|orange|yellow|"
+              r"purple|violet|pink|gray|grey|black|white|cyan|teal|magenta|beige)")
+NAMED_HEX = re.compile(
+    rf"(\b{COLOR_WORD})\s+\(?{HEX_COLOR.pattern}\)?|\(?{HEX_COLOR.pattern}\)?\s+"
+    rf"((?:(?:pale|warm|light|medium|dark|vivid|mint|sky|leaf)\s+)*{COLOR_WORD})\b", re.I)
+PARTICLE_WORDING = re.compile(
+    r"\b((?:tiny|small|little|minuscule|particle|[a-z]+)\s+)?"
+    r"(circles|rings|ripples)\b", re.I)
+TRANSPORT_MARKERS = re.compile(
+    r"\b(?:tiny|small|little|minuscule|particles?|markers?|tracers?|ions?|molecules?|"
+    r"water|solute|dye|salt|gas|discrete)\b", re.I)
+
+
+def hex_to_color_name(hex_code: str) -> str:
+    if not HEX_COLOR.fullmatch(hex_code):
+        raise ValueError("Expected a six-digit RGB color")
+    rgb = [int(hex_code[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+    hue, lightness, saturation = rgb_to_hls(*rgb)
+    angle = hue * 360
+    if lightness <= .08:
+        return "black"
+    if lightness >= .94:
+        return "white"
+    if saturation < .15:
+        return "dark gray" if lightness < .34 else "light gray" if lightness > .66 else "medium gray"
+    if angle < 9 or angle >= 345:
+        name = "red"
+    elif angle < 21:
+        return "vivid orange-red" if saturation >= .65 and lightness >= .43 else "warm brown"
+    elif angle < 46:
+        if lightness < .43:
+            return "warm brown"
+        name = "orange"
+    elif angle < 70:
+        name = "yellow"
+    elif angle < 155:
+        if .65 <= lightness:
+            return "pale mint green"
+        name = "leaf green"
+    elif angle < 190:
+        name = "teal"
+    elif angle < 230:
+        name = "sky blue"
+    elif angle < 258:
+        name = "blue"
+    elif angle < 307:
+        name = "purple"
+    else:
+        name = "pink"
+    shade = "dark" if lightness < .34 else "pale" if lightness >= .68 else "medium"
+    return f"{shade} {name}"
+
+
+def sanitize_wan_hex_codes(text: str) -> str:
+    # Preserve an authored natural color name and fill in names for bare codes.
+    text = NAMED_HEX.sub(lambda match: match[1] or match[2], text)
+    text = re.sub(r"\((#[0-9a-f]{6})\)", r"\1", text, flags=re.I)
+    return HEX_COLOR.sub(lambda match: hex_to_color_name(match[0]), text)
+
+
+def _sanitize_particle_action(action):
+    def replace(match):
+        prefix = match[1] or ""
+        if not TRANSPORT_MARKERS.search(prefix):
+            return match[0]
+        if prefix.strip().casefold() in {"tiny", "small", "little", "minuscule", "particle", "discrete"}:
+            return "tiny dots"
+        return f"tiny {prefix.strip()} particles"
+    return PARTICLE_WORDING.sub(replace, action)
 
 
 def _clause_key(clause):
@@ -62,18 +137,28 @@ def compact_wan_negative_prompt(negative_prompt, max_chars=450):
 
 
 def _compile_prompt(scene, spec, moving, limit):
-    style, morphology, anchors, action, camera, framing = visual_prompt_parts(spec, moving, scene)
-    if not moving:
-        return compact_wan_prompt(". ".join(filter(None, (style, framing, morphology, anchors, camera))), limit)
-    # Assign motion and framing their own space before secondary palette and camera details.
-    core_style = style.split(",", 1)[0]
-    frame = compact_wan_prompt(framing, 150)
-    move = compact_wan_prompt(action, min(limit - len(core_style) - len(frame) - 70, 400))
-    remaining = limit - len(core_style) - len(frame) - len(move) - 12
-    subject = compact_wan_prompt(morphology, min(remaining, 165))
-    return compact_wan_prompt(". ".join(filter(None, (
-        core_style, move, frame, subject, anchors, style.split(",", 1)[-1], camera,
-    ))), limit)
+    style, morphology, anchors, action, camera, framing = map(
+        sanitize_wan_hex_codes, visual_prompt_parts(spec, moving, scene))
+    microscopic = microscopic_render(spec, scene)
+    palette = []
+    if microscopic:
+        guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
+        palette = list(dict.fromkeys(
+            f"{sanitize_wan_hex_codes(layer['entity_name'])} in {hex_to_color_name(layer['color'])}"
+            for layer in locked_layer_palette(scene, guide)
+        ))
+        action = _sanitize_particle_action(action)
+    layers = "Layers outside inward: " + ", ".join(palette) if palette else ""
+    mandatory = ". ".join(filter(None, (style.rstrip("."), framing, layers)))
+    free = limit - len(mandatory) - 2
+    if free < (60 if action else 0):
+        raise ValueError("Wan prompt budget cannot fit all locked layers and required framing or motion")
+    # Keep the required contiguous block out of tail trimming and reserve action first.
+    move = compact_wan_prompt(action, min(free, 400)) if action else ""
+    optional_room = free - len(move) - (2 if move else 0)
+    optional = compact_wan_prompt(". ".join(filter(None, (morphology, anchors, camera))),
+                                  min(optional_room, 380) if microscopic else optional_room)
+    return compact_wan_prompt(". ".join(filter(None, (mandatory, move, optional))), limit)
 
 
 def wan_error_details(error):
@@ -120,7 +205,7 @@ class WanVisualEngine:
         return {"model": IMAGE_MODEL,
                 "input": {"messages": [{"role": "user", "content": [{"text": prompt}]}]},
                 "parameters": {"size": "1600*900", "n": 1, "watermark": False,
-                               "prompt_extend": False, "negative_prompt": compact_wan_negative_prompt(negative_prompt(spec, scene))}}
+                               "prompt_extend": False, "negative_prompt": compact_wan_negative_prompt(sanitize_wan_hex_codes(negative_prompt(spec, scene)))}}
 
     def video_request(self, scene, spec, keyframe, *, strict=False):
         # Wan3.0 does not document a negative_prompt parameter.
@@ -180,10 +265,15 @@ class WanVisualEngine:
         else:
             if existing:
                 raise WanError("AMBIGUOUS_SUBMISSION")
-            metrics = {"prompt_chars": len(prompt),
-                       "negative_prompt_chars": len(payload["parameters"].get("negative_prompt", ""))}
+            negative = payload["parameters"].get("negative_prompt", "")
+            metrics = {"prompt_chars": len(prompt), "negative_prompt_chars": len(negative),
+                       "prompt_hex_literals": len(HEX_COLOR.findall(prompt)),
+                       "negative_prompt_hex_literals": len(HEX_COLOR.findall(negative))}
+            if metrics["prompt_hex_literals"] or metrics["negative_prompt_hex_literals"]:
+                raise ValueError("Wan generation payload contains a literal HEX color")
             def send(call_id):
-                record = {"sha256": identity, "call_id": call_id, "prompt": prompt, **metrics}
+                record = {"sha256": identity, "call_id": call_id, "prompt": prompt,
+                          "negative_prompt": negative, **metrics}
                 save(submission, record)
                 video = provider == "wan_i2v"
                 endpoint = ("video-generation/video-synthesis" if video else

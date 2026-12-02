@@ -1,6 +1,7 @@
 """Restricted Manim diagrams with a low-resolution probe in the existing sandbox."""
 import ast
 import hashlib
+from inspect import getsource
 import json
 import os
 import re
@@ -303,6 +304,39 @@ def render_error(stderr):
     return diagnoses[-1] if diagnoses else clear[-1100:]
 
 
+def inspect_particle_text(objects, safe_box, time_s):
+    """Check small painted markers against padded label boxes on resting frames."""
+    if __package__:
+        from .canvas_geometry import intersection, padded
+    else:
+        from canvas_geometry import intersection, padded
+
+    canvas_area = intersection(safe_box, safe_box)
+    labels = [(item, padded(item["box"])) for item in objects if item["kind"] == "text"]
+    issues = []
+    for marker in objects:
+        if marker["kind"] != "shape" or marker.get("active_transit"):
+            continue
+        shape = type(marker.get("object")).__mro__
+        if not any(cls.__name__ in {"Dot", "Circle", "Square", "Polygon"} for cls in shape):
+            continue
+        box = marker["box"]
+        area = intersection(box, box)
+        if not 0 < area <= .003 * canvas_area:
+            continue
+        for label, expanded in labels:
+            coverage = intersection(box, expanded) / area
+            if coverage >= .15:
+                issues.append({
+                    "type": "particle_text_overlap", "time_s": round(time_s, 4),
+                    "objects": [marker["name"], label["name"]],
+                    "boxes": [box, label["box"]], "padded_text_box": expanded,
+                    "particle_intersection_fraction": round(coverage, 5), "threshold": .15,
+                    "actionable_fix": "Move the resting particle outside the expanded label box.",
+                })
+    return issues
+
+
 def render_diagram(code, folder, labels=(), facts=None, scene=None):
     folder.mkdir(parents=True, exist_ok=True)
     script = folder / "lesson.py"
@@ -321,6 +355,16 @@ def render_diagram(code, folder, labels=(), facts=None, scene=None):
     if scene is not None:
         for filename in ("canvas_geometry.py", "canvas_probe.py"):
             shutil.copyfile(Path(__file__).with_name(filename), folder / filename)
+        # Extend the trusted sandbox probe before the authored scene is imported.
+        with (folder / "canvas_probe.py").open("a", encoding="utf-8") as audit_source:
+            audit_source.write("\n\n" + getsource(inspect_particle_text) + """
+_base_inspect_frame = inspect_frame
+
+
+def inspect_frame(objects, safe_box, time_s):
+    return (_base_inspect_frame(objects, safe_box, time_s)
+            + inspect_particle_text(objects, safe_box, time_s))
+""")
         # Trusted executor, not part of any untrusted model response.
         sandbox_script = folder / "audited_lesson.py"
         sandbox_script.write_text(
@@ -394,6 +438,9 @@ Never add undeclared auxiliary boxes or empty decorative frames. A declared
 component must contain a visible working indicator or legend entries. Put its
 entire bounding box outside the primary subject's bounding box in a clear
 safe area throughout the animation. Use qualitative values only when declared.
+Filter particle positions deterministically against every region title and label
+bounding box, expanded by the particle radius and a safety margin. No particle
+may touch or cover any character, including the first and last letters.
 Filter candidate particle coordinates using a deterministic exclusion zone around
 each internal closed structure, expanding its bounding box by the marker radius
 and a visual margin. Preserve explicitly declared contents inside their safe
@@ -436,6 +483,10 @@ move the same persistent particles with move_to or shift along aligned crossings
 Never replace the original particles with a fade-out and a newly spawned group.
 Use .animate.move_to(target_point) or .animate.shift(vector) on existing particle
 Mobjects and leave them across the boundary so both sides visibly change counts.
+For passive net flow toward balance, retain a visible baseline of particles on
+the source side. A transfer of roughly 40–65% can illustrate a qualitative
+net increase when consistent with the contract; do not empty the source side
+or report those illustrative proportions as measured data.
 Never mutate an indexed group with .remove(group[i]) while iterating its indices.
 Coordinate helpers accept and return only numeric data and must never access or
 mutate external scene objects. If prior_repair_errors is supplied, avoid each
