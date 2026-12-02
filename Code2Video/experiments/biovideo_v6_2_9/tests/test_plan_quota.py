@@ -17,28 +17,28 @@ def proposal():
                                          "forbidden_errors": ["Invisible contact"]},
                     states=[{"state_id": "pose", "start": 0, "end": 5, "condition_label": "Docking",
                              "visual_state": title}], captions=[{"text": "A contact develops."}], **extra)
-    def micro(title, action, **extra):
-        return shot(title, planning.GENERATIVE, action, visual_scale=planning.MICRO, **extra)
+    def macro(title, action, **extra):
+        return shot(title, planning.GENERATIVE, action, visual_scale=planning.MACRO, **extra)
     return {
         "entity_style_guide": [
-            {"entity": "synaptic_vesicle", "geometry": "Rounded shell", "color": "#D4A862"},
-            {"entity": "presynaptic_membrane", "geometry": "Continuous inner rim", "color": "#5DBCE5"},
+            {"entity": "whole_forelimb", "geometry": "Continuous external contour", "color": "#D4A862"},
         ],
         "scenes": [
             shot("Signal gradients", planning.DIAGRAM, "Directional arrows change"),
-            micro("Synaptic vesicles approach", "Synaptic vesicles reach the presynaptic membrane"),
-            micro("Membrane contact", "The membrane bends at the site", continuity_from_scene_id="scene_02"),
-            micro("Presynaptic-membrane outline", "The membrane outline settles", continuity_from_scene_id="scene_03"),
+            shot("Flexible membrane", planning.DIAGRAM, "The rounded membrane bends", visual_scale=planning.MICRO),
+            macro("Whole forelimb bends", "The whole forelimb bends steadily"),
+            macro("Forelimb settles", "The forelimb holds a stable pose", continuity_from_scene_id="scene_03"),
         ],
     }
+
 
 
 def test_plan_review_receives_exact_generative_quota_and_guides_merge_when_full():
     initial = proposal()
     revised = deepcopy(initial)
-    revised["scenes"][1]["observable_contract"]["visible_action"] = (
-        "Synaptic vesicles reach the membrane, which bends in the same continuous action")
-    task = {"request": "Explain synaptic vesicle docking in 20 seconds.", "duration": 20, "backend": "auto"}
+    revised["scenes"][2]["observable_contract"]["visible_action"] = (
+        "The forelimb bends and rests on the surface in the same continuous action")
+    task = {"request": "Explain limb movement in 20 seconds.", "duration": 20, "backend": "auto"}
     n = {"reviews": 0}
     events = []
     def ask(stage, prompt, context):
@@ -48,41 +48,38 @@ def test_plan_review_receives_exact_generative_quota_and_guides_merge_when_full(
                 return initial
             feedback = context["feedback"]
             assert feedback["remaining_generative_slots"] == 0
-            assert "FULL (3/3)" in feedback["instruction"] and "MUST merge" in feedback["instruction"]
+            assert "FULL (2/2)" in feedback["instruction"] and "MUST merge" in feedback["instruction"]
             assert "max_generative_scenes" in feedback["instruction"]
             return revised
         assert stage == "scene_plan_review"
         assert tuple(context[field] for field in ("current_generative_scenes", "max_generative_scenes",
-                                                    "remaining_generative_slots")) == (3, 3, 0)
+                                                    "remaining_generative_slots")) == (2, 2, 0)
         assert "do not block an abstract diagram merely to" in prompt
         n["reviews"] += 1
         if n["reviews"] == 1:
-            return {"decision": "REVISE", "blocker_issues": ["Promote the microscopic portion of scene_01."],
+            return {"decision": "REVISE", "blocker_issues": ["Clarify the missing macro action without exceeding the cap."],
                     "minor_notes": []}
         return {"decision": "PASS", "blocker_issues": [], "minor_notes": []}
     board = planning.plan(task, FACTS, ask, lambda *row: events.append(row))
-    assert sum(s["modality_route"] == planning.GENERATIVE for s in board["scenes"]) == 3
+    assert sum(s["modality_route"] == planning.GENERATIVE for s in board["scenes"]) == 2
     assert [row[2]["remaining_generative_slots"] for row in events if row[0] == "scene_plan_review"] == [0, 0]
 
 
 def test_continuity_from_scene_id_matches_underscored_entities_and_blocks_cross_scale():
     authored = proposal()
-    authored["scenes"][3]["visual_scale"] = "Micro-Cellular"
-    plan = planning.validate_plan(authored, FACTS, 20)
-    assert [item["continuity_from_scene_id"] for item in plan["scenes"]] == [None, None, "scene_02", "scene_03"]
-    assert "presynaptic_membrane" in [item["entity"] for item in plan["scenes"][2]["shared_appearance_lock"]]
-    # An unrelated structural failure should not manufacture continuity defects.
+    authored["scenes"][3]["visual_scale"] = "Macro-Organism"
+    board = planning.validate_plan(authored, FACTS, 20)
+    assert [item["continuity_from_scene_id"] for item in board["scenes"]] == [None, None, None, "scene_03"]
+    assert "whole_forelimb" in [item["entity"] for item in board["scenes"][3]["shared_appearance_lock"]]
     invalid = deepcopy(authored)
     invalid["scenes"].append(deepcopy(authored["scenes"][3]) | {"continuity_from_scene_id": "scene_04"})
     with pytest.raises(planning.PlanStructureError) as failure:
         planning.validate_plan(invalid, FACTS, 25)
     assert {err["field"] for err in failure.value.errors} == {"max_generative_scenes"}
-
-    for scene in ({"visual_scale": planning.MACRO}, {"continuity_from_scene_id": "scene_01"},
-                  {"continuity_from_scene_id": "scene_03"}, {"continuity_from_scene_id": "scene_04"}):
+    for src in ("scene_01", "scene_02", "scene_04", "scene_05"):
         invalid = deepcopy(authored)
-        invalid["scenes"][2].update(scene)
-        with pytest.raises(planning.PlanStructureError, match="scene_03.continuity_from_scene_id"):
+        invalid["scenes"][3]["continuity_from_scene_id"] = src
+        with pytest.raises(planning.PlanStructureError, match="scene_04.continuity_from_scene_id"):
             planning.validate_plan(invalid, FACTS, 20)
 
 

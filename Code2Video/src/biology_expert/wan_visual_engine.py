@@ -149,16 +149,24 @@ def _compile_prompt(scene, spec, moving, limit):
         ))
         action = _sanitize_particle_action(action)
     layers = "Layers outside inward: " + ", ".join(palette) if palette else ""
-    mandatory = ". ".join(filter(None, (style.rstrip("."), framing, layers)))
-    free = limit - len(mandatory) - 2
-    if free < (60 if action else 0):
-        raise ValueError("Wan prompt budget cannot fit all locked layers and required framing or motion")
-    # Keep the required contiguous block out of tail trimming and reserve action first.
-    move = compact_wan_prompt(action, min(free, 400)) if action else ""
-    optional_room = free - len(move) - (2 if move else 0)
+    action = action.strip()
+    if moving and not action:
+        raise ValueError("Wan I2V requires a complete single_motion_action")
+    framing_text = ". ".join(filter(None, (framing, layers)))
+    support = ("Keep the subject's existing physical support and contact unchanged through the final pose."
+               if moving and framing else "")
+    core = ". ".join(filter(None, (style.rstrip("."), action.rstrip("."),
+                                   framing_text, support)))
+    if len(core) > limit:
+        raise ValueError("Wan prompt budget cannot fit the complete action and required framing or layers; "
+                         "rewrite single_motion_action as one shorter sentence")
+    optional_room = limit - len(core) - 2
     optional = compact_wan_prompt(". ".join(filter(None, (morphology, anchors, camera))),
                                   min(optional_room, 380) if microscopic else optional_room)
-    return compact_wan_prompt(". ".join(filter(None, (mandatory, move, optional))), limit)
+    seen = {_clause_key(clause) for clause in re.split(r"[,;.!?]", core)}
+    optional = ". ".join(clause for clause in optional.split(". ")
+                         if _clause_key(clause) not in seen)
+    return ". ".join(filter(None, (core, optional)))
 
 
 def wan_error_details(error):

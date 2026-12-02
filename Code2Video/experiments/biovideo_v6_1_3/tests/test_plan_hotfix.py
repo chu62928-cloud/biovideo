@@ -82,9 +82,9 @@ def test_plan_revision_preserves_generative_macro_modality():
 
     def ask(stage, prompt, context):
         nonlocal audit_count
-        for text in ("preserve GENERATIVE_VISUAL", "one dominant physical change",
+        for text in ("Preserve GENERATIVE_VISUAL", "one dominant physical change",
                      "Never downgrade the macro action to PROGRAMMATIC_DIAGRAM"):
-            assert text in prompt
+            assert text in " ".join(prompt.split())
         source = Path(__file__).resolve().parents[3] / "src/biology_expert/scene_plan.py"
         assert not re.search(r"anucleat|erythrocyte|red blood cell|plant cell|plasmolysis",
                              source.read_text(encoding="utf-8"), re.I)

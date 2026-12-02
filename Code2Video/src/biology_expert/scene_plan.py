@@ -26,40 +26,28 @@ never show stale state labels. The system can draw declared condition labels fro
 states on the timeline. Use in-diagram Text for stable entity labels/legends only."""
 
 
-ROUTING_TAXONOMY = """Route by what the viewer must actually see. GENERATIVE_VISUAL
-is for natural macro organism, organ or tissue posture and for true 3D organic
-deformation or physical passage of biological structures. Never replace a realistic
-organism with stick figures or simple line segments. PROGRAMMATIC_DIAGRAM is for
-abstract micro mechanisms, gradients, directional particle flow, force vectors and
-controlled comparisons. A short generated shot should show one dominant movement.
-If the teaching request includes opposed macro changes, use separate adjacent
-shots if the schedule permits, or visually show one dominant change and leave a
-secondary condition to a clearly scoped caption. Do not require both directions in
-one short physical shot. Choose routes from the task, not from keywords."""
+ROUTING_TAXONOMY = """Route by what the viewer must actually see.
+PROGRAMMATIC_DIAGRAM is for all microscopic mechanisms, including 2D cellular and
+subcellular cross-sections, smooth flexible boundary deformation, gradients,
+directional particle flow, force vectors, rigid boundary limits and comparisons.
+GENERATIVE_VISUAL is exclusively for natural macro organism, organ or tissue posture
+of an intact organism or whole organ seen externally. Use one dominant movement."""
 
-PRESERVE_GENERATIVE = """When revising an overloaded GENERATIVE_VISUAL shot of a real
-organism or organ changing posture or a structure undergoing organic 3D deformation,
-preserve GENERATIVE_VISUAL. Show one dominant physical change or split it into
-adjacent generated shots. Never downgrade the macro action to PROGRAMMATIC_DIAGRAM."""
+PRESERVE_GENERATIVE = """Preserve GENERATIVE_VISUAL when simplifying natural macro
+action. Use one dominant physical change in a dedicated shot. Never downgrade
+the macro action to PROGRAMMATIC_DIAGRAM."""
 
 SCALE_SEPARATION = """Keep microscopic mechanism and natural whole-organism or organ
-posture change in different shots, even if they explain one causal chain. When the
-frozen facts or teaching objective require macro posture change or organic 3D
-deformation, allocate a dedicated GENERATIVE_VISUAL shot with one dominant action.
-Keep pure abstract microscopic gradients, particles and vectors in their own
-PROGRAMMATIC_DIAGRAM shot. Route true microscopic organic 3D deformation to a
-dedicated GENERATIVE_VISUAL shot, separate from the macroscopic posture shot. A small
-inset, cutaway, summary panel, or simplified silhouette does not exempt a shot."""
+posture change in different shots. Use a dedicated GENERATIVE_VISUAL shot with one dominant action
+for macro posture. PROGRAMMATIC_DIAGRAM may depict complete microscopic cross-sections
+but never whole organisms or whole organs, even as silhouettes or insets.
+Use micro_cellular for microscopic sections and macro_organism for natural external views."""
 
-SLOT_ALLOCATION = """Block out the required visible goals before allocating durations.
-Allocate the dedicated GENERATIVE_VISUAL shot for required natural macro change first.
-If slots are full, merge neighboring microscopic scenes that share a view and show
-closely related steps of a continuous process, or rebalance the scene count and
-durations. Bind multiple compatible claim IDs to one shot when appropriate. Every
-required macro action needs an actual shot in this storyboard. A reference such as
-'reserved for a separate shot' does not allocate a shot. When two macro directions
-are relevant, show one dominant direction and scope the secondary recovery to a
-caption, or use distinct shots. Preserve all required teaching goals."""
+SLOT_ALLOCATION = """Allocate one or two generated macro shots when required and zero
+for purely microscopic tasks. If needed, merge neighboring microscopic scenes
+showing compatible steps in the same programmatic view. Bind all relevant claim IDs.
+A motion 'reserved for a separate shot' must appear in an actual shot. Keep opposed
+macro motions separate if the schedule permits. Preserve all required teaching goals."""
 
 
 PLAN_AUDIT = """Review only the current_proposal. Give concrete issues keyed to a
@@ -86,30 +74,12 @@ demand optional material mentioned in the frozen evidence."""
 PLAN_AUDIT += "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
 This is a mandatory rejection criterion. If any PROGRAMMATIC_DIAGRAM depicts
 natural macro posture change or mixes it with a microscopic mechanism, return
-REVISE and direct a split. The macro change must use a dedicated GENERATIVE_VISUAL.
-Use a separate GENERATIVE_VISUAL for true microscopic organic 3D deformation, or a
-PROGRAMMATIC_DIAGRAM for an abstract microscopic mechanism. Apply this same split
-to mixed-scale generated shots. Also return REVISE if the required macro action has no dedicated
-generated shot. A note or secondary visual action in a diagram still counts.
-A required macro action described as 'reserved for a separate shot' is missing
-unless another actual scene in current_proposal shows it. Recommend merging
-redundant microscopic stages or redistributing durations to make room.
+REVISE and direct a split. Also return REVISE if a required macro change has no dedicated
+generated shot, or if a microscopic mechanism is assigned to GENERATIVE_VISUAL.
+Verify geometry, topology and mechanism in microscopic diagrams, including flexible
+deformation. Never require their reassignment to generation. A required macro
+action 'reserved for a separate shot' must appear in another actual shot.
 """
-
-
-MODE_ALLOCATION = """Reserve independent macro shots for whole organisms and organs.
-While slots remain under max_generative_scenes, prefer GENERATIVE_VISUAL with
-visual_scale micro_cellular for each core microscopic organic contour change,
-including flexible boundary detachment, contraction, expansion, budding or fusion.
-Use the flat 2D instructional cross-section style. Keep directional gradients,
-particle transport, constrained forces and abstract state comparisons in diagrams.
-PROGRAMMATIC_DIAGRAM must never draw whole organisms or whole organs, even as
-silhouettes, insets or small icons. Scope every style entry to the depicted subject."""
-PLAN_AUDIT += "\n" + MODE_ALLOCATION + """
-Reject a diagram containing whole-organism or whole-organ imagery. If a spare
-generated slot exists and an organic contour change is central to a diagram, return
-REVISE requesting its reassignment as micro_cellular. Preserve the generation cap,
-the required macro shot, scientific coverage and all structural requirements."""
 
 
 def _check_style_guide(value, report):
@@ -605,20 +575,11 @@ def _check_captions(cues, ranges, states, duration, report):
 
 
 MODALITY_BUDGET_GUIDANCE = """Honor max_generative_scenes for the selected scene count.
-Reserve generated slots for organic contour changes or natural changes in posture.
-Use programmatic diagrams for abstract gradients, particle flux, boundary
-constraints and force vectors. Reallocate an over-budget plan before approval.
-Use the supplied current_generative_scenes, max_generative_scenes and
-remaining_generative_slots as authoritative when reviewing or revising a candidate.
-If remaining_generative_slots is 0, do not block an abstract diagram merely to
-request an additional standalone generated shot. Accept scientifically faithful
-abstract constraints or vectors. If a required organic change still needs generated
-footage, name the two same-subject, same-phase coupled generated scenes to merge,
-or include it as part of one existing generated scene's continuous action.
-When potential organic changes outnumber slots, combine linked causes, responses,
-and limits of one process for the same physical subject and physiological phase.
-Keep one dominant continuous action, retain all required mechanisms, and keep
-competing motions and different visual scales in separate shots."""
+Use current_generative_scenes and remaining_generative_slots as authoritative.
+If the quota is full, do not block an abstract diagram merely to request more
+generation. Fit required macro actions within the cap by merging only adjacent
+same-subject, same-phase actions that form one continuous movement. Keep all
+microscopic mechanisms in PROGRAMMATIC_DIAGRAM regardless of free slots."""
 
 
 def _wan_limits(budget_config):
@@ -628,7 +589,7 @@ def _wan_limits(budget_config):
 
 def compute_max_generative_scenes(budget_config, total_scenes):
     limits = _wan_limits(budget_config)
-    return max(0, min(3, total_scenes - 1, limits["wan_t2i_limit"] // 2,
+    return max(0, min(2, total_scenes - 1, limits["wan_t2i_limit"] // 2,
                       limits["wan_i2v_limit"] - 1))
 
 
@@ -734,7 +695,12 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
                     report(f"diagram_labels[{label_index}]", _length(label), "1–35 characters")
         scoped_guide = (scope_entity_style_guide(scene, styles)
                         if style_valid and len(errors) == previous_errors else [])
-        visual_scale = infer_visual_scale(scene, scoped_guide) if route == GENERATIVE and len(errors) == previous_errors else None
+        visual_scale = (infer_visual_scale(scene, scoped_guide) if route == GENERATIVE
+                        and len(errors) == previous_errors else scale if route == DIAGRAM else None)
+        if route == GENERATIVE and visual_scale == MICRO:
+            report("modality_route", route, "PROGRAMMATIC_DIAGRAM for microscopic mechanisms")
+        if route == DIAGRAM and visual_scale == MACRO:
+            report("modality_route", route, "GENERATIVE_VISUAL for natural whole-organism or whole-organ views")
         continuity = scene.get("continuity_from_scene_id")
         if continuity is not None and style_valid and len(errors) == previous_errors:
             prior = next((entry for entry in timeline if entry["scene_id"] == continuity), None)
@@ -831,8 +797,8 @@ or dominant action in that shot. Reserve captions about other actions for the
 shots that depict those actions.
 Use a dedicated generated shot for natural macro action. Show its causal
 mechanism separately using the same modality taxonomy.
-For generated shots declare visual_scale as micro_cellular for microscopic sections
-or macro_organism for natural external views. Give visible nested style entities
+Declare visual_scale micro_cellular for microscopic diagrams and macro_organism for
+natural external generated views. Give visible nested style entities
 a layer_order from outermost to innermost and name them in the scene contract.
 Use distinct flat HEX fills for microscopic layers and realistic external forms.
 On a dark canvas, every visible entity, including the outermost boundary, needs
@@ -856,7 +822,7 @@ For a qualitative comparison use clearly stated relative conditions and no inven
 axis values. An explanatory caption supplements a visible mechanism. For a genuine
 change of conditions within the scene, declare non-overlapping states and bind any
 state-specific captions to their state_id (omit it for all-scene captions).
-""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION + "\n" + MODE_ALLOCATION
+""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION
     prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide.
 Prefer the immediately preceding compatible generated shot. Set continuity_from_scene_id
 to an earlier generated scene ID when the same physical

@@ -13,7 +13,7 @@ from .diagram_renderer import (diagram_prompt, normalized_code_sha256, render_di
                                unwrap_code_fence, validate_manim)
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg
 from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet
-from .scene_plan import GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
+from .scene_plan import MACRO, GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
 from .state import digest
 from .v6_models import BudgetExhausted, PhaseModels, decode_diagram_response
 from .textbook_figures import build_morphology_reference, scoped_references
@@ -38,6 +38,7 @@ def repair_route(category, scene):
 def _repaired_check(category, before):
     return {"LAYOUT": "in_canvas_layout" if before["checks"].get("in_canvas_layout") is False else
                       "visual_clarity_pass" if before["checks"].get("visual_clarity_pass") is False else
+                      "no_embedded_text_pass" if before["checks"].get("no_embedded_text_pass") is False else
                       "layout" if before["checks"].get("layout") is False else "visual_layout",
             "CODE": "decode_and_duration", "MORPHOLOGY": "morphology_pass",
             "MOTION": "motion" if before["checks"].get("motion") is False else
@@ -746,7 +747,12 @@ class LessonRun:
                 if not self.wan_slots("wan_t2i", sid):
                     self.state.event("wan_t2i", "BUDGET_SKIPPED", {"last_feedback": detail}, sid)
                 raise ValueError(f"{NO_APPROVED_KEYFRAME} {detail}".rstrip())
-        spec = self.compiler.compile(folder, scene, facts, before.get("actionable_fix") if before else None)
+        motion_scene = scene
+        if scene.get("visual_scale") == MACRO:
+            approved_spec = load(key.parent / "approved_spec.json", {})
+            if approved_spec.get("entity_morphology"):
+                motion_scene = scene | {"approved_initial_morphology": approved_spec["entity_morphology"]}
+        spec = self.compiler.compile(folder, motion_scene, facts, before.get("actionable_fix") if before else None)
         strict = bool(before and compact_retry_needed(
             load(self.root / before["attempt"] / "i2v_1/rejected.json", {})))
         for n in range(1, (2 if repair else budget.scene_caps["wan_i2v"] + 1)):
@@ -758,7 +764,7 @@ class LessonRun:
                 continue
             if not self.wan_slots("wan_i2v", sid) and not (attempt / "wan_i2v_submission.json").exists():
                 break
-            active = self.compiler.compile(attempt, scene, facts, feedback) if n > 1 and feedback else spec
+            active = self.compiler.compile(attempt, motion_scene, facts, feedback) if n > 1 and feedback else spec
             try:
                 self.state.event("wan_i2v", "REPAIR_SUBMISSION" if repair else "SUBMISSION",
                                  {"feedback": feedback, "i2v_remaining": self.wan_slots("wan_i2v", sid),

@@ -37,8 +37,8 @@ def test_no_topic_hardcoding_in_prompts():
 
 @pytest.mark.parametrize("topic,route", [
     ("Enzyme-substrate binding mechanisms with a symbolic comparison", DIAGRAM),
-    ("Guard-cell aperture movement in a realistic three-dimensional surface", GENERATIVE),
-    ("Physical engulfment by an immune cell in three dimensions", GENERATIVE),
+    ("Flexible ion-channel aperture changes in a schematic cross-section", DIAGRAM),
+    ("Natural flexion of a whole forelimb in a side view", GENERATIVE),
     ("Directional transmission of particles at a neuronal synapse", DIAGRAM),
 ])
 def test_general_modality_routing_across_unseen_topics(topic, route):
@@ -48,7 +48,7 @@ def test_general_modality_routing_across_unseen_topics(topic, route):
             assert "premature result" in prompt
             return {"decision": "PASS", "issues": []}
         assert "natural macro organism, organ or tissue posture" in prompt
-        assert "abstract micro mechanisms, gradients" in prompt
+        assert "all microscopic mechanisms, including 2D cellular" in prompt
         assert "one dominant movement" in prompt
         assert context["task"]["request"] == topic
         return {"entity_style_guide": STYLE, "scenes": [scene(route, topic), scene(), scene()]}

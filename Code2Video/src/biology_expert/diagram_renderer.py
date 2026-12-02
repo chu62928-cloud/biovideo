@@ -15,11 +15,11 @@ from .code2video_adapter import probe
 from .scene_plan import DIAGRAM_CLARITY
 
 SHAPES = set("""Circle Dot Ellipse Line DashedLine Polygon Rectangle RoundedRectangle Square
-Arc Arrow DoubleArrow Annulus Triangle VMobject VGroup Group NumberLine Axes ValueTracker
+Arc Arrow DoubleArrow Annulus Triangle VMobject VGroup Group NumberLine Axes CubicBezier
 SurroundingRectangle""".split())
 ANIMATIONS = set("""Create Uncreate FadeIn FadeOut GrowFromCenter GrowArrow Transform
 ReplacementTransform TransformFromCopy MoveAlongPath Indicate AnimationGroup LaggedStart
-MoveToTarget Succession Circumscribe ApplyMethod""".split())
+MoveToTarget Succession Circumscribe ApplyMethod Write""".split())
 MATH = {"sqrt", "sin", "cos", "tan", "asin", "acos", "atan2", "hypot", "pi"}
 BUILTINS = {"pow", "range", "abs", "min", "max", "round", "len", "enumerate", "zip", "sum",
             "list", "tuple", "dict", "set"}
@@ -30,14 +30,14 @@ FUNCTIONS = SHAPES | ANIMATIONS | MATH | BUILTINS | (NUMPY - {"pi"}) | {"linear"
 BLOCKED_SYNTAX = {"While", "Lambda", "Try", "With", "AsyncFor", "Await"}
 BLOCKED_CALLS = {"open", "eval", "exec", "compile", "__import__", "getattr", "setattr",
                  "globals", "locals", "input", "breakpoint", "os", "subprocess"}
-UPDATE_APIS = {"always_redraw", "add_updater"}
+UPDATE_APIS = {"always_redraw", "add_updater", "ValueTracker"}
 UPDATE_GUIDANCE = "use deterministic self.play with AnimationGroup or LaggedStart"
-METHODS_WITH_TARGET = {"generate_target", "get_value", "set_value", "increment_value"}
+METHODS_WITH_TARGET = {"generate_target"}
 BLOCKED_ATTRIBUTES = {"background_color", "get_area", "camera", "config"}
 METHODS = set("""play wait add remove move_to shift scale stretch rotate next_to align_to
 to_edge set_color set_fill set_stroke set_opacity set_z_index arrange copy
 get_center get_left get_right get_top get_bottom get_start get_end point_from_proportion
-set_points_as_corners set_points_smoothly c2p get_origin get_corner get_edge_center get_width get_height get_x get_y
+set_points_as_corners set_points_smoothly make_smooth round_corners close_path c2p get_origin get_corner get_edge_center get_width get_height get_x get_y
 become set_x set_y set_z scale_to_fit_width scale_to_fit_height arrange_in_grid
 to_corner flip""".split()) | CONTAINER_METHODS | METHODS_WITH_TARGET
 NODES = (ast.Module, ast.ImportFrom, ast.Import, ast.alias, ast.ClassDef, ast.FunctionDef, ast.arguments,
@@ -477,6 +477,16 @@ Show the actual mechanism in geometry. Make boundary crossings, expansions,
 contractions and force changes visibly large enough to follow at normal playback.
 Use clear displacement, measurable-on-screen shape changes or visibly moving
 groups rather than tiny motions, flashes or highlight-only effects.
+Use BioRender-style flat scientific vector artwork with clean strokes and distinct
+matte fills. Match the scoped style guide's exact colors and geometry across shots.
+Draw larger outer layers first and set_z_index for nested fills and boundaries so
+all declared layers remain visible. For flexible contour changes use smooth closed
+curves with several ordered control points, preserving declared containment or
+detachment. For example, repeat the first point at the end of the point list in
+VMobject().set_points_smoothly(points), or use Polygon(...).round_corners(radius).
+Transform the same outline into a closed target contour with corresponding visual
+landmarks and deform enclosed fills coherently. Do not animate a scaled rigid
+straight-sided box or a spiky star as a flexible biological boundary.
 Bind each deformable nested outline to its matching filled region with VGroup or
 transform both together to matching dimensions. For movement across a boundary,
 move the same persistent particles with move_to or shift along aligned crossings.
@@ -494,7 +504,7 @@ reported failure pattern even when previous_code has been rolled back.
 Align any channels, paths and directional arrows with the actual crossing.
 For attached parts, rotate the whole connected group with rotate(..., about_point=anchor).
 Use bounded particle counts and a small number of deterministic self.play calls
-with AnimationGroup or LaggedStart. Do not use always_redraw, add_updater or large
+with AnimationGroup or LaggedStart. Do not use always_redraw, add_updater, ValueTracker or large
 nested Transform chains. Prefer mobject.animate.<method>(...) to ApplyMethod.
 Use bounded for ... in range(...) loops. While loops are rejected.
 For a target, call obj.generate_target(), update obj.target (or assign a replacement

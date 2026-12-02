@@ -47,7 +47,16 @@ In positive morphology, action and framing omit physical photography equipment n
 (camera, DSLR, tripod, lens, studio rig) and tight-view terms (macro, close-up, zoomed in).
 Describe full-subject medium-wide eye-level framing at roughly 60% of frame height
 (55–65%). Keep the top apex completely visible and the bottom base well above the
-lower edge, with generous dark margins on all four sides."""
+lower edge, with generous dark margins on all four sides.
+A natural physical support in contact with the subject is allowed even if absent
+from the style guide. Specify the same support or ground contact in both phases.
+Preserve the support geometry, position and contact visible in the approved first
+frame throughout motion. Use approved_initial_morphology when present to carry
+the same support into the motion specification. Do not introduce or remove it.
+Begin the dominant posture change in the first second. It should be clearly
+visible by 65–85% of the clip and hold a readable terminal pose in the last frame.
+Use a single short affirmative core action sentence, at most 210 characters,
+with exclusions in negative_constraints."""
 
 
 def macroscopic_render(scene):
@@ -127,7 +136,7 @@ def visual_prompt_parts(spec, moving, scene=None):
                                 for layer in palette)
             established += " Locked layers from outside inward: " + layers + "."
         established = material_description(established, True)
-    action = positive_fragment(material_description(spec["single_motion_action"], microscopic)) if moving else ""
+    action = " ".join(material_description(spec["single_motion_action"], microscopic).split()) if moving else ""
     camera = camera_without_backdrop(camera)
     camera = ". ".join(filter(None, (camera, "Pure dark scientific studio background")))
     style = MICRO_STYLE if microscopic else CLEAN_VISUAL
@@ -177,7 +186,8 @@ the model-authored spec fields and identify a specific physical or scientific de
 }
 
 SUBJECT_SCOPE = """Depict only subjects declared in this shot's observable_contract
-or scoped entity_style_guide. For natural macro motion omit undeclared microscopic
+or scoped entity_style_guide. A natural support continuous with the subject
+is allowed in macro shots regardless of whether it has a style entry. For natural macro motion omit undeclared microscopic
 insets, cellular diagrams and abstract force arrows. Where discrete particles are
 required, use moderate counts, sparse readable spacing and ample clean dark negative
 space. Keep camera_and_lighting consistent with a pure dark scientific studio backdrop."""
@@ -213,6 +223,8 @@ class VisualSpecCompiler:
             raise ValueError("Unknown visual preflight phase")
         folder.mkdir(parents=True, exist_ok=True)
         context = scene_context(scene, facts) | {"repair_feedback": defect, "phase": phase}
+        if phase == "motion" and scene.get("approved_initial_morphology"):
+            context["approved_initial_morphology"] = scene["approved_initial_morphology"]
         if scene.get("shared_appearance_lock"):
             context["shared_appearance_lock"] = scene["shared_appearance_lock"]
         style = ("\n".join((MICRO_GUIDANCE, MICRO_ACTION_GUIDANCE,
@@ -261,7 +273,7 @@ proposals; retain the factual defect and follow the current scene contract.""" +
                     review = self.ask("visual_preflight", PREFLIGHT_TEMPLATES[phase] + "\n" + SUBJECT_SCOPE + "\n" + style + "\n" + VISIBLE_SURFACES + "\n" + FULL_SUBJECT_FRAMING + "\n" + MORPHOLOGY_FIDELITY,
                                       context | {"spec": spec, "actual_positive_prompt": ". ".join(filter(None, (
                                           positive_morphology(spec["entity_morphology"]),
-                                          positive_fragment(spec["single_motion_action"]) if phase == "motion" else "",
+                                          spec["single_motion_action"] if phase == "motion" else "",
                                           positive_fragment(spec["camera_and_lighting"]),
                                       )))})
                 record = {"context_sha256": key, "spec": spec, "review": review, "valid": valid,

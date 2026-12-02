@@ -78,23 +78,22 @@ def test_l0_in_canvas_object_displacement_motion_check():
 
 
 def test_manim_ast_whitelist_and_anti_timeout_guard():
-    source = """from manim import Scene, Dot, RIGHT, ValueTracker, MoveToTarget, AnimationGroup, LaggedStart, Succession
+    source = """from manim import Scene, Dot, RIGHT, MoveToTarget, AnimationGroup, LaggedStart, Succession
 class Lesson(Scene):
     def construct(self):
         dot = Dot()
-        tracker = ValueTracker(0)
         dot.generate_target()
         dot.target.shift(RIGHT)
         self.add(dot)
-        self.play(Succession(AnimationGroup(LaggedStart(MoveToTarget(dot))),
-                             tracker.animate.set_value(1)))
+        self.play(Succession(AnimationGroup(LaggedStart(MoveToTarget(dot)))))
 """
     assert validate_manim(source) == "Lesson"
     for api in ("generate_target", "MoveToTarget", "LaggedStart", "AnimationGroup", "Succession",
                 "Transform", "ReplacementTransform", "TransformFromCopy", "ValueTracker",
                 "Create", "FadeIn", "FadeOut", "GrowArrow", "Indicate", "Circumscribe"):
         assert api in diagram_prompt()
-    for name, code in [("always_redraw", STATIC.replace("Dot()", "always_redraw(Dot)")),
+    for name, code in [("ValueTracker", STATIC.replace("Dot()", "ValueTracker(0)")),
+                       ("always_redraw", STATIC.replace("Dot()", "always_redraw(Dot)")),
                        ("add_updater", STATIC.replace("Dot()", "Dot().add_updater(Dot)")),
                        ("always_redraw", STATIC.replace("import *", "import Scene, always_redraw as redraw"))]:
         with pytest.raises(ValueError, match=rf"{name}.*deterministic self.play.*AnimationGroup.*LaggedStart"):

@@ -8,7 +8,7 @@ from biology_expert.scene_plan import DIAGRAM, GENERATIVE, PlanStructureError, v
 def test_budget_aware_generative_scene_cap_rejects_overallocation_and_allows_safe_mix():
     budget = {"wan_i2v_limit": 4, "wan_t2i_limit": 6}
     facts = {"claims": [{"id": "C1"}]}
-    title = "Cochlear hair bundle"
+    title = "Whole forelimb posture"
     pose = "An upright cochlear hair bundle."
     scene = {"title": title, "design": "Show the bundle deflecting.", "duration": 5,
              "modality_route": GENERATIVE, "observable_contract": {
@@ -19,11 +19,11 @@ def test_budget_aware_generative_scene_cap_rejects_overallocation_and_allows_saf
     diagram = scene | {"modality_route": DIAGRAM}
     proposal = {"entity_style_guide": [{"entity": title, "geometry": "Staggered parallel rods", "color": "#ABBBDD"}],
                 "scenes": [scene] * 4 + [diagram]}
-    with pytest.raises(PlanStructureError, match=r"got 4.*expected <= 3.*wan_i2v_limit=4"):
+    with pytest.raises(PlanStructureError, match=r"got 4.*expected <= 2.*wan_i2v_limit=4"):
         validate_plan(proposal, facts, 25, budget_config=budget)
-    proposal["scenes"][3] = diagram
-    assert validate_plan(proposal, facts, 25, budget_config=budget)["max_generative_scenes"] == 3
-    with pytest.raises(PlanStructureError, match=r"got 3.*expected <= 1"):
+    proposal["scenes"][2:4] = [diagram, diagram]
+    assert validate_plan(proposal, facts, 25, budget_config=budget)["max_generative_scenes"] == 2
+    with pytest.raises(PlanStructureError, match=r"got 2.*expected <= 1"):
         validate_plan(proposal, facts, 25, budget_config=budget | {"wan_i2v_limit": 2})
 
 

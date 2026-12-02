@@ -43,13 +43,13 @@ def test_diagram_repair_followup_executes_every_selected_scene_and_retries_incom
         assert len(calls) == 2 and calls[1]["format_retry"]
 
 
-def test_planner_routes_micro_organic_deformation_to_2d_generative_and_strips_macro_from_diagrams():
+def test_planner_routes_micro_organic_deformation_to_programmatic_and_strips_macro_from_diagrams():
     micro, macro = scene_plan.MICRO, scene_plan.MACRO
     guide = [{"entity":"Synaptic vesicle", "geometry":"Round membrane", "color":"#AABBCC"},
              {"entity":"Upper limb", "geometry":"Whole organ bending", "color":"#DDCCAA"}]
     scenes = []
     for title, route, scale in [("Synaptic vesicle ion gradient with upper limb icon",scene_plan.DIAGRAM,None),
-                                ("Synaptic vesicle budding",scene_plan.GENERATIVE,micro),
+                                ("Synaptic vesicle budding",scene_plan.DIAGRAM,micro),
                                 ("Upper limb posture",scene_plan.GENERATIVE,macro)]:
         scenes.append({"title":title, "design":title, "duration":6,"modality_route":route,"visual_scale":scale,
                        "observable_contract":{"claim_ids":["c1"],"initial_state":"At rest",
@@ -60,7 +60,7 @@ def test_planner_routes_micro_organic_deformation_to_2d_generative_and_strips_ma
         assert "micro_cellular" in prompt and "whole organisms or whole organs" in prompt
         if stage == "scene_plan":
             return {"entity_style_guide":guide, "scenes":scenes}
-        assert "spare" in prompt and "REVISE" in prompt
+        assert "Never require their reassignment to generation" in prompt and "REVISE" in prompt
         return {"decision":"PASS","blocker_issues":[]}
     board = scene_plan.plan({"request":"Explain synaptic vesicle budding and limb posture", "duration":18, "backend":"auto"},
                            {"claims":[{"id":"c1"}]}, ask)

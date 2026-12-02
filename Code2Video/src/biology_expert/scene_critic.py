@@ -182,7 +182,12 @@ An abstract comparison may depict compartments without drawing a complete organi
 Return one JSON object with these exact keys and no renamed or prefixed keys:
 {morphology_pass:bool,mechanism_pass:bool,VISUAL_FLAG:bool,
 verdict:PASS|REVISE|UNCERTAIN,defect_category:LAYOUT|CODE|MORPHOLOGY|MOTION|EVIDENCE|null,
-actionable_fix:string,time_range:[relative start,relative end]}.
+actionable_fix:string,time_range:[relative start,relative end],evidence_issue:null|{claim_id:string,problem:string}}.
+EVIDENCE is reserved for a specific frozen claim that is scientifically wrong
+or unsupported by its cited source. Supply that claim ID and a concrete evidence
+problem. If motion, particle flow, arrows, geometry, labels or timing differ
+from the intended contract, report MOTION, MORPHOLOGY or LAYOUT. A missing or
+incorrect depiction is a visual defect.
 Assess only the scene's frozen claims. Require causal conditions to be visible before function where declared.
 A caption or condition label must match the current biological state, and stale state labels fail.
 For a quantitative diagram, also check that
@@ -214,6 +219,16 @@ visual encodings do not imply invented measurements. For uncertainty use a local
     elif verdict == "PASS" and not all(flags.values()):
         verdict = "REVISE"
     category = result.get("defect_category")
+    evidence_issue = result.get("evidence_issue")
+    claim_ids = {claim["id"] for claim in context["claims"]}
+    evidence_verified = (
+        isinstance(evidence_issue, dict) and isinstance(evidence_issue.get("claim_id"), str)
+        and evidence_issue["claim_id"] in claim_ids
+        and isinstance(evidence_issue.get("problem"), str) and bool(evidence_issue["problem"].strip())
+    )
+    if verdict != "PASS" and category == "EVIDENCE" and not evidence_verified:
+        category = ("MORPHOLOGY" if flags["morphology_pass"] is False else
+                    "LAYOUT" if flags[final_visual_flag] is False else "MOTION")
     if verdict != "PASS" and category not in CATEGORIES:
         category = "MORPHOLOGY" if flags["morphology_pass"] is False else "MOTION"
     if diagram and flags.get("visual_clarity_pass") is False:
@@ -221,7 +236,8 @@ visual encodings do not imply invented measurements. For uncertainty use a local
     flags["evidence"] = True if verdict == "PASS" else False if category == "EVIDENCE" else None
     flags["visual_layout"] = True if verdict == "PASS" else False if category == "LAYOUT" else None
     return result | {"textbook_reference_sha256": [digest(path) for path in references], "verdict": verdict, "defect_category": category,
-                     "review_key_normalization": {"aliases": normalized, "conflicts": conflicts},
+                     "review_key_normalization": {"aliases": normalized, "conflicts": conflicts,
+                                                  "reported_category": result.get("defect_category")},
                      "checks": flags, "video_sha256": digest(video),
                      "fact_sheet_sha256": digest(facts), "contact_sheet": Path(sheet).name}
 
