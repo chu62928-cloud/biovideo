@@ -255,22 +255,47 @@ _COVERAGE_GENERIC = STOP_WORDS | frozenset("""
     identify illustrate important include including introduce introduction
     lesson level overall presentation provide requested science scientific
     simple specific student students summarize system teaching understand
+    uptake intake movement moving process processes change changes effect effects
+    cause causes lead leads build builds drive drives prevent prevents within across
+    between inside outside
 """.split())
+
+
+def _inflection_forms(word):
+    forms = {word}
+    if len(word) > 5 and word.endswith(("ing", "ed")):
+        root = word[:-3] if word.endswith("ing") else word[:-2]
+        forms.update((root, root + "e"))
+        if len(root) > 3 and root[-1] == root[-2] and root[-1] not in "aeiou":
+            forms.add(root[:-1])
+    elif len(word) > 5 and word.endswith("ies"):
+        forms.add(word[:-3] + "y")
+    elif len(word) > 4 and word.endswith("s") and not word.endswith(("is", "us", "ss")):
+        forms.add(word[:-1])
+        if word.endswith(("ches", "shes", "xes", "zes", "sses")):
+            forms.add(word[:-2])
+    if len(word) > 7 and word.endswith(("osis", "otic")):
+        forms.add(word[:-3])
+    if len(word) > 6 and word.endswith(("tion", "sion")):
+        root = word[:-3]
+        forms.update((root, root + "e", word[:-4], word[:-4] + "e"))
+    return forms
+
+
+_GENERIC_FORMS = {form for word in _COVERAGE_GENERIC for form in _inflection_forms(word)}
 
 
 def _coverage_words(text):
     return {word for word in re.findall(r"[a-z]+", text.casefold())
-            if len(word) >= 4 and word not in _COVERAGE_GENERIC}
+            if len(word) >= 4 and not (_inflection_forms(word) & _GENERIC_FORMS)}
 
 
 def _forms_match(left, right):
-    if left == right or (min(len(left), len(right)) >= 6 and left[:6] == right[:6]):
+    if _inflection_forms(left) & _inflection_forms(right):
         return True
     # Some nominal and verbal forms have short roots and different endings.
-    for noun, verb in ((left, right), (right, left)):
-        if len(noun) >= 5 and noun.endswith("is") and noun[:-2] == verb.removesuffix("e"):
-            return True
-    return False
+    return any(len(noun) >= 5 and noun.endswith("is") and noun[:-2] == verb.removesuffix("e")
+               for noun, verb in ((left, right), (right, left)))
 
 
 def _check_request_coverage(review, draft, request, event, index):

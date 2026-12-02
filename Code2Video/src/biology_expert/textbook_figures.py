@@ -48,9 +48,17 @@ APPARATUS_TERMS = {"apparatus", "beaker", "tube", "flask", "instrument"}
 ANATOMY_TERMS = {"anatomy", "structure", "cross", "contour", "section", "shape", "outline"}
 
 
+FIGURE_STOP_WORDS = STOP_WORDS | set("""
+    out in into from over under called shown show using based which where when while
+    such also only other more less than onto through about after before above below
+    across between within without during would could should these those there their
+    that this then them been being have having were does make makes made depicts depicted
+""".split())
+
+
 def terms(text):
     return {word.rstrip("s") if word not in APPARATUS_TERMS else word
-            for word in re.findall(r"[a-z]{3,}", text.casefold()) if word not in STOP_WORDS}
+            for word in re.findall(r"[a-z]{3,}", text.casefold()) if word not in FIGURE_STOP_WORDS and word.rstrip('s') not in FIGURE_STOP_WORDS}
 
 
 def caption_tokens(figure):

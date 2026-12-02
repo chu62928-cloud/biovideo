@@ -95,6 +95,21 @@ redundant microscopic stages or redistributing durations to make room.
 """
 
 
+MODE_ALLOCATION = """Reserve independent macro shots for whole organisms and organs.
+While slots remain under max_generative_scenes, prefer GENERATIVE_VISUAL with
+visual_scale micro_cellular for each core microscopic organic contour change,
+including flexible boundary detachment, contraction, expansion, budding or fusion.
+Use the flat 2D instructional cross-section style. Keep directional gradients,
+particle transport, constrained forces and abstract state comparisons in diagrams.
+PROGRAMMATIC_DIAGRAM must never draw whole organisms or whole organs, even as
+silhouettes, insets or small icons. Scope every style entry to the depicted subject."""
+PLAN_AUDIT += "\n" + MODE_ALLOCATION + """
+Reject a diagram containing whole-organism or whole-organ imagery. If a spare
+generated slot exists and an organic contour change is central to a diagram, return
+REVISE requesting its reassignment as micro_cellular. Preserve the generation cap,
+the required macro shot, scientific coverage and all structural requirements."""
+
+
 def _check_style_guide(value, report):
     if not isinstance(value, list) or not 1 <= len(value) <= 12:
         report("entity_style_guide", _count(value), "1–12 recurring entity style entries")
@@ -141,6 +156,11 @@ def entity_key(name):
     return "_".join(_entity_tokens(name))
 
 
+def _macro_style_entry(entry):
+    description = " ".join(str(entry.get(field, "")) for field in ("entity", "geometry"))
+    return bool(MACRO_SCALE.search(description)) and not MICRO_SCALE.search(description)
+
+
 def scope_entity_style_guide(scene, full_guide):
     contract = scene.get("observable_contract", {})
     fields = [scene.get("title"), scene.get("design"), *scene.get("diagram_labels", []),
@@ -152,7 +172,7 @@ def scope_entity_style_guide(scene, full_guide):
     # A standalone head noun can refer to an entity only when it is unique.
     # Shared heads require a full phrase match.
     heads = [tokens[-1] for _, tokens in names if tokens]
-    return [item for item, tokens in names if tokens and (
+    return [item for item, tokens in names if tokens and (scene.get("modality_route") != DIAGRAM or not _macro_style_entry(item)) and (
         any(phrase[i:i+len(tokens)] == tokens for phrase in mentions for i in range(len(phrase)))
         or (len(tokens) > 1 and len(tokens[-1]) >= 4 and heads.count(tokens[-1]) == 1
             and (tokens[-1],) in mentions)
@@ -504,7 +524,7 @@ def _check_captions(cues, ranges, states, duration, report):
 
 
 MODALITY_BUDGET_GUIDANCE = """Honor max_generative_scenes for the selected scene count.
-Reserve generated slots for organic 3D deformation or natural changes in posture.
+Reserve generated slots for organic contour changes or natural changes in posture.
 Use programmatic diagrams for abstract gradients, particle flux, boundary
 constraints and force vectors. Reallocate an over-budget plan before approval."""
 
@@ -635,7 +655,7 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             **({"visual_scale": infer_visual_scale(scene, scope_entity_style_guide(scene, styles))}
                 if route == GENERATIVE and isinstance(styles, list) and not errors else {}),
             "states": scene["states"], "captions": timed, "route_reason": scene.get("route_reason", ""),
-            "entity_style_guide": styles, "continuity_from_scene_id": continuity, "scene_id": sid, "start": start, "end": start + duration,
+            "entity_style_guide": scope_entity_style_guide(scene, styles), "continuity_from_scene_id": continuity, "scene_id": sid, "start": start, "end": start + duration,
         })
         start += duration
     generated = [entry for entry in timeline if entry["modality_route"] == GENERATIVE]
@@ -735,7 +755,7 @@ For a qualitative comparison use clearly stated relative conditions and no inven
 axis values. An explanatory caption supplements a visible mechanism. For a genuine
 change of conditions within the scene, declare non-overlapping states and bind any
 state-specific captions to their state_id (omit it for all-scene captions).
-""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION
+""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION + "\n" + MODE_ALLOCATION
     prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide.
 Prefer the immediately preceding compatible generated shot. Set continuity_from_scene_id
 to an earlier generated scene ID when the same physical

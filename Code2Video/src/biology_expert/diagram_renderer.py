@@ -20,7 +20,7 @@ ANIMATIONS = set("""Create Uncreate FadeIn FadeOut GrowFromCenter GrowArrow Tran
 ReplacementTransform TransformFromCopy MoveAlongPath Indicate AnimationGroup LaggedStart
 MoveToTarget Succession Circumscribe ApplyMethod""".split())
 MATH = {"sqrt", "sin", "cos", "tan", "asin", "acos", "atan2", "hypot", "pi"}
-BUILTINS = {"range", "abs", "min", "max", "round", "len", "enumerate", "zip", "sum",
+BUILTINS = {"pow", "range", "abs", "min", "max", "round", "len", "enumerate", "zip", "sum",
             "list", "tuple", "dict", "set"}
 NUMPY = {"array", "linspace", "sin", "cos", "sqrt", "clip", "pi", "arctan2"}
 CONTAINER_METHODS = {"append", "extend", "pop", "insert", "clear", "copy", "keys",
@@ -410,7 +410,13 @@ Reserve a distinct anchor for each concurrently displayed label. A new phase or
 force label must avoid the side occupied by a persistent boundary label. Use a free
 side, the bottom, or clear interior space. Alternatively remove the old label
 before reusing its anchor. Keep arrows out of text boxes; label each exact target nearby, inside, or with a
-short leader. Match the guide's exact geometry and single/double outline count.
+short leader. Every external structural label must have a short unobstructed
+leader to the exact layer it names. Keep both endpoints of internal force
+arrows inside or on the inner face of the outer boundary throughout. Do not
+draw whole-organism or whole-organ silhouettes or icons in a mechanism diagram.
+Preserve the specified outline even in summaries and comparisons; a straight-sided
+subject must retain straight sides rather than being redrawn as concentric circles.
+Match the guide's exact geometry and single/double outline count.
 If a label changes, use one slot and remove the old label with self.remove,
 FadeOut or ReplacementTransform. Add a result label only at or after its
 declared state starts. Do not fade a future result label into the previous state.

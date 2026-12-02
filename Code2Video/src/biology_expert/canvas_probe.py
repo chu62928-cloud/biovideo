@@ -79,6 +79,7 @@ def drawing_objects(scene):
                     item["outline_segments"] = list(zip(vertices, vertices[1:] + vertices[:1]))
 
             item["marker_shape"] = isinstance(obj, (Dot, Polygon, RegularPolygon))
+            item["small_particle"] = item["marker_shape"] and item["filled"]
             if isinstance(obj, (Ellipse, Polygon, Rectangle, RegularPolygon)):
                 if item.get("outline_segments"):
                     item["closed_outline"] = item["outline_segments"]

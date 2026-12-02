@@ -61,6 +61,25 @@ def _particle_overlaps(objects, canvas_area):
                 yield marker, structure
 
 
+def _outer_particle_overlaps(objects, canvas_area):
+    containers = [item for item in objects if not item.get("small_particle")
+                  and item.get("outline_segments")
+                  and intersection(item["box"], item["box"]) >= .05 * canvas_area]
+    outer = [item for item in containers if not any(other is not item
+             and other["box"] != item["box"] and _contains(other["box"], item["box"])
+             for other in containers)]
+    for marker in objects:
+        if not marker.get("small_particle") or marker.get("active_transit"):
+            continue
+        area = intersection(marker["box"], marker["box"])
+        if not 0 < area <= .003 * canvas_area:
+            continue
+        for container in outer:
+            if any(_segment_intersects(start, end, marker["box"], inset=-.02)
+                   for start, end in container["outline_segments"]):
+                yield marker, container
+
+
 def inspect_frame(objects, safe_box, time_s):
     """Boxes use displayed Manim axes; time refers to the scene video timeline."""
     flagged = []
@@ -96,6 +115,9 @@ def inspect_frame(objects, safe_box, time_s):
                for start, end in primary.get("outline_segments", [])):
             issue("auxiliary_box_border_overlap", [primary, auxiliary],
                   actionable_fix="Move the auxiliary box outside the main container bounds into clear space.")
+    for marker, container in _outer_particle_overlaps(objects, canvas_area):
+        issue("particle_border_overlap", [marker, container], particle_box=marker["box"],
+              actionable_fix="Place the resting particle clearly off the outer container stroke.")
     for marker, structure in _particle_overlaps(objects, canvas_area):
         x0, y0, x1, y1 = marker["box"]
         issue("particle_substructure_overlap", [marker, structure],

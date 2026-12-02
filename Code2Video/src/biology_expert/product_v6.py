@@ -153,18 +153,7 @@ class LessonRun:
                 )
                 self.run_scene(self.with_entity_anchors(scene | {"visual_morphology_reference": blueprint}), facts)
             self.future_generated_scenes = 0
-            # Give previously deferred diagram repairs one bounded pass after
-            # every scene has received its initial budget opportunity.
-            for scene in scenes:
-                sid = scene["scene_id"]
-                working = self.state.data["scenes"].get(sid, {})
-                if (scene["modality_route"] != GENERATIVE and not working.get("passed")
-                    and self.models.ledger.remaining("deepseek")):
-                    decision = self.root / "scenes" / sid / "repair_1" / "decision.json"
-                    if decision.is_file():
-                        self.state.event("diagram_repair_followup", "SELECTED",
-                                         {"previous_attempt": working.get("attempt")}, sid)
-                        self.run_scene(scene | {"visual_morphology_reference": blueprint}, facts)
+            self.dispatch_diagram_followups(scenes, facts, blueprint)
             if any(self.state.data["scenes"].get(s["scene_id"], {}).get("video") for s in scenes):
                 stage = "stitch"
                 video, media = self.stitch(scenes)
@@ -195,6 +184,68 @@ class LessonRun:
         }
         self.state.finish(outcome)
         return outcome
+
+    def dispatch_diagram_followups(self, scenes, facts, blueprint):
+        states = self.state.data["scenes"]
+        diagrams = [scene for scene in scenes if scene["modality_route"] != GENERATIVE
+                    and scene["scene_id"] in states and not states[scene["scene_id"]].get("passed")]
+        diagrams.sort(key=lambda scene: states[scene["scene_id"]].get("l0", {}).get("passed") is True)
+        for scene in diagrams:
+            sid = scene["scene_id"]
+            working = states[sid]
+            folder = self.root / "scenes" / sid / "diagram_followup"
+            details = {"previous_attempt": working.get("attempt"), "attempt": self.relative(folder)}
+            category = working.get("defect_category")
+            route = repair_route(category, scene)
+            if category == "LAYOUT" and working["checks"].get("layout") is False:
+                route = "overlay"
+            check = _repaired_check(category, working)
+            reason = None
+            if (folder / "decision.json").is_file():
+                reason = "followup_limit"
+            elif not self.models.ledger.remaining("deepseek"):
+                reason = "deepseek_budget"
+            elif not self.models.ledger.remaining("qwen", sid, "l1_review"):
+                reason = "l1_review_limit_or_budget"
+            elif route not in {"manim", "overlay"} or not check:
+                reason = "no_supported_diagram_repair_route"
+            elif route == "overlay" and not working.get("raw"):
+                reason = "missing_raw_plate"
+            if reason:
+                self.state.event("diagram_repair_followup", "SKIPPED", details | {"reason": reason}, sid)
+                continue
+            self.state.event("diagram_repair_followup", "SELECTED", details | {"route": route}, sid)
+            self.state.event("repair_route", "SELECTED", details | {"route": route, "category": category}, sid)
+            after = self.evaluate(scene | {"visual_morphology_reference": blueprint}, facts, folder, working, route)
+            advance = advance_working(working, after, check) or (
+                after["passed"] and all(after["checks"].get(k) is True
+                                       for k, v in working["checks"].items() if v is True))
+            decision = details | {"route": route, "category": category,
+                                  "working_sha256": working.get("video_sha256"),
+                                  "candidate_sha256": after.get("video_sha256"),
+                                  "status": "COMMITTED" if advance else "ROLLED_BACK"}
+            if advance:
+                self.state.commit(sid, after)
+            save(folder / "decision.json", decision)
+            self.state.event("diagram_repair_followup", decision["status"], decision, sid)
+
+    def ask_diagram_code(self, purpose, prompt, inputs, sid, recovery):
+        try:
+            return self.ask(purpose, prompt, inputs)["code"]
+        except ValueError as error:
+            if ("No complete diagram code object" not in str(error)
+                and "MODEL_OUTPUT_TRUNCATED" not in str(error)) or recovery["used"]:
+                raise
+            if not self.models.ledger.remaining("deepseek"):
+                raise
+            recovery["used"] = True
+            self.state.event("diagram_code_format_retry", "SELECTED", {"purpose": purpose, "error": str(error)}, sid)
+        instruction = ("Return only one complete Markdown fenced Python code block containing "
+                       "class Lesson(Scene):. Include imports and the whole construct method. "
+                       "Do not return JSON, commentary, or incomplete code.")
+        _, separator, rules = prompt.partition("TEXT ALLOWLIST")
+        revised = instruction + ("\nTEXT ALLOWLIST" + rules if separator else "\n" + prompt)
+        return self.ask(purpose, revised, inputs | {"format_retry": True})["code"]
 
     def valid_artifact(self, candidate, path_key, digest_key):
         path = self.root / candidate[path_key]
@@ -460,7 +511,7 @@ class LessonRun:
                         if route == "manim" and prior_code is not None:
                             code = self.generate_distinct_repair(prompt, inputs, prior_code, folder, sid)
                         else:
-                            code = self.ask(purpose, prompt, inputs)["code"]
+                            code = self.ask_diagram_code(purpose, prompt, inputs, sid, {"used": False})
                     raw = render_diagram(code, folder, labels=scene.get("diagram_labels", ()), facts=facts, scene=scene)
                     mode = "MANIM"
                 if raw is None:
@@ -538,8 +589,9 @@ class LessonRun:
         prior_sha = normalized_code_sha256(prior_code)
         guidance = ("Make a substantive change to the animation structure that addresses the repair "
                     "diagnosis. Changing comments or formatting or repeating the old script is insufficient.")
+        recovery = {"used": False}
         for attempt in (1, 2):
-            code = self.ask("diagram_repair", prompt, inputs)["code"]
+            code = self.ask_diagram_code("diagram_repair", prompt, inputs, sid, recovery)
             candidate_sha = normalized_code_sha256(code)
             if candidate_sha != prior_sha:
                 return code
