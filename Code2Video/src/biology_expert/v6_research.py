@@ -31,7 +31,12 @@ FACT_REVIEW = """Independently verify the actual evidence and the requested high
 Return JSON {decision:PASS|REVISE|BLOCKED,passed_ids:[string],blocking_reason:string,
 research_gap:{missing_mechanisms:[string],source_mismatch_reason:string,
 suggested_action:string,evidence_sufficient_for_repair:bool}}.
-A source must actually support the claim and the requested teaching mechanism.
+Check every core mechanism explicitly requested in task.request. For each, identify
+at least one claim.statement that explains it and a verbatim claim.support passage
+that directly substantiates it. Learning objectives do not establish coverage.
+If either is missing, return REVISE, list the unsupported mechanisms in
+missing_mechanisms, set evidence_sufficient_for_repair=false and request a
+textbook query rewrite to find the missing support.
 Reject unsupported claims and empty evidence, including specialized studies that
 do not document the requested general principle. Only state evidence is sufficient
 for partial repair when all mechanisms are supported but wording or binding is wrong.
@@ -242,6 +247,53 @@ def _normalize_fact_review(review, claims, event, index):
     if review.get("decision") == "PASS" and missing:
         review = review | {"decision": "BLOCKED", "blocking_reason": "Not all claim IDs passed: " + ", ".join(missing)}
     return review
+
+
+_COVERAGE_GENERIC = STOP_WORDS | frozenset("""
+    audience compare comparison concept conditions consider contrast demonstrate
+    detail discuss distinguish education educational example examples grade grades
+    identify illustrate important include including introduce introduction
+    lesson level overall presentation provide requested science scientific
+    simple specific student students summarize system teaching understand
+""".split())
+
+
+def _coverage_words(text):
+    return {word for word in re.findall(r"[a-z]+", text.casefold())
+            if len(word) >= 4 and word not in _COVERAGE_GENERIC}
+
+
+def _forms_match(left, right):
+    if left == right or (min(len(left), len(right)) >= 6 and left[:6] == right[:6]):
+        return True
+    # Some nominal and verbal forms have short roots and different endings.
+    for noun, verb in ((left, right), (right, left)):
+        if len(noun) >= 5 and noun.endswith("is") and noun[:-2] == verb.removesuffix("e"):
+            return True
+    return False
+
+
+def _check_request_coverage(review, draft, request, event, index):
+    if review.get("decision") != "PASS":
+        return review
+    objectives = _coverage_words(" ".join(draft["learning_objectives"]))
+    evidence = _coverage_words(" ".join(claim[field] for claim in draft["claims"]
+                                        for field in ("statement", "support")))
+    optional = _coverage_words(" ".join(item for item in draft.get("allowed_simplifications", [])
+        if isinstance(item, str) and re.search(
+            r"\b(?:optional|not required|omit(?:ted)?|exclud(?:e|ed)|out of scope|may be skipped)\b", item, re.I)))
+    missing = sorted(word for word in _coverage_words(request)
+                     if any(_forms_match(word, objective) for objective in objectives)
+                     and (len(word) >= 6 or (len(word) >= 5 and word.endswith("is")))
+                     and not any(_forms_match(word, term) for term in evidence | optional))
+    if not missing:
+        return review
+    reason = "Requested mechanisms absent from claims and verbatim support: " + ", ".join(missing)
+    event("fact_review", "COVERAGE_REVISE", {"round": index, "missing_mechanisms": missing, "reason": reason})
+    return review | {"decision": "REVISE", "blocking_reason": reason, "research_gap": {
+        "missing_mechanisms": missing, "source_mismatch_reason": reason,
+        "suggested_action": "rewrite_query", "evidence_sufficient_for_repair": False,
+    }}
 
 
 def _bind(draft, passages):
@@ -469,6 +521,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             else:
                 raw_review = ask("fact_review", FACT_REVIEW, {"task": task, "facts": draft})
                 review = _normalize_fact_review(raw_review, draft["claims"], event, index)
+                review = _check_request_coverage(review, draft, task["request"], event, index)
                 record["reviewed"] = True
                 prior_draft = draft
                 prior_passages = {key: {"evidence_id": src["evidence_id"], "passage": passage}

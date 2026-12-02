@@ -306,7 +306,70 @@ def _normalize_scene(scene, scene_id):
     return scene, changes
 
 
-def _normalize_plan(value):
+def _duration_range(task):
+    maximum = task["duration"]
+    bounds = task.get("duration_range")
+    if bounds is None:
+        match = re.search(r"\b(\d+)\s*(?:[-–—]|to)\s*(\d+)\s*(?:seconds?|secs?|s)\b",
+                          task.get("request", ""), re.IGNORECASE)
+        bounds = tuple(map(int, match.groups())) if match else None
+    if bounds is None:
+        return None
+    if (not isinstance(bounds, (tuple, list)) or len(bounds) != 2
+        or any(type(value) is not int for value in bounds) or not 0 < bounds[0] <= bounds[1]):
+        raise ValueError("duration_range requires two ordered positive integer bounds")
+    return min(bounds[0], maximum), maximum
+
+
+def _balance_durations(scenes, bounds, ceiling):
+    if not scenes or any(not isinstance(scene, dict)
+                         or not isinstance(scene.get("modality_route"), str)
+                         or scene["modality_route"] not in ROUTES
+                         or type(scene.get("duration")) is not int
+                         or scene["duration"] <= 0 for scene in scenes):
+        return []
+    floors = [MIN_SCENE_DURATION[scene["modality_route"]] for scene in scenes]
+    minimum, maximum = bounds
+    if max(floors) > ceiling or sum(floors) > maximum or len(scenes) * ceiling < minimum:
+        return []
+    durations = [max(floor, min(scene["duration"], ceiling)) for scene, floor in zip(scenes, floors)]
+    delta = min(max(sum(durations), minimum), maximum) - sum(durations)
+    step = 1 if delta > 0 else -1
+    while delta:
+        for index, floor in enumerate(floors):
+            if floor <= durations[index] + step <= ceiling:
+                durations[index] += step
+                delta -= step
+                if not delta:
+                    break
+
+    changes = []
+    for index, (scene, duration) in enumerate(zip(scenes, durations), 1):
+        old = scene["duration"]
+        if old == duration:
+            continue
+        scene["duration"] = duration
+        sid = f"scene_{index:02}"
+        changes.append({"scene_id": sid, "field": "duration", "action": "balanced",
+                        "from": old, "to": duration})
+        for field in ("states", "captions"):
+            if not isinstance(scene.get(field), list):
+                continue
+            scaled = []
+            for row in scene[field]:
+                if not isinstance(row, dict):
+                    scaled.append(row)
+                    continue
+                scaled.append(row | {key: (duration if row[key] == old else row[key] / old * duration)
+                                     for key in ("start", "end") if _number(row.get(key))})
+            if scaled != scene[field]:
+                scene[field] = scaled
+                changes.append({"scene_id": sid, "field": field, "action": "rescaled_time_windows",
+                                "from_duration": old, "to_duration": duration})
+    return changes
+
+
+def _normalize_plan(value, bounds=None, ceiling=10):
     if not isinstance(value, dict) or not isinstance(value.get("scenes"), list):
         return value, []
     scenes, changes = [], []
@@ -314,6 +377,8 @@ def _normalize_plan(value):
         normalized, records = _normalize_scene(scene, f"scene_{index:02}")
         scenes.append(normalized)
         changes.extend(records)
+    if bounds is not None:
+        changes.extend(_balance_durations(scenes, bounds, ceiling))
     return value | {"scenes": scenes}, changes
 
 
@@ -455,13 +520,13 @@ def compute_max_generative_scenes(budget_config, total_scenes):
                       limits["wan_i2v_limit"] - 1))
 
 
-def validate_plan(value, facts, total_duration, backend="auto", scene_max_duration=10, *, budget_config=None):
-    normalized, normalizations = _normalize_plan(value)
+def validate_plan(value, facts, total_duration, backend="auto", scene_max_duration=10, *, budget_config=None, duration_range=None):
+    normalized, normalizations = _normalize_plan(value, duration_range, scene_max_duration)
     return _validate_normalized_plan(normalized, normalizations, facts, total_duration, backend, scene_max_duration,
-                                     budget_config=budget_config)
+                                     budget_config=budget_config, duration_range=duration_range)
 
 
-def _validate_normalized_plan(value, normalizations, facts, total_duration, backend, ceiling, require_mixed=False, *, budget_config=None):
+def _validate_normalized_plan(value, normalizations, facts, total_duration, backend, ceiling, require_mixed=False, *, budget_config=None, duration_range=None):
     errors = []
     report_board = _reporter(errors, "storyboard")
     if not isinstance(value, dict):
@@ -482,6 +547,18 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         basis = ", ".join(f"{name}={value}" for name, value in limits.items())
         report_board("max_generative_scenes", generated_count,
                      f"<= {cap} for {len(scenes)} scenes ({basis}, backend={backend}); move excess shots to {DIAGRAM}")
+    minimum, maximum = duration_range or (total_duration, total_duration)
+    total_rule = (f"between {minimum} and {maximum} seconds inclusive" if minimum != maximum
+                  else f"exactly {maximum} seconds")
+    if duration_range is not None:
+        max_possible = ceiling * len(scenes)
+        min_possible = sum(MIN_SCENE_DURATION.get(scene["modality_route"], 0)
+                           for scene in scenes if isinstance(scene, dict)
+                           and isinstance(scene.get("modality_route"), str))
+        if max_possible < minimum or min_possible > maximum:
+            report_board("duration_capacity", len(scenes),
+                         f"at least {min_possible} and at most {max_possible} seconds with these scenes, "
+                         f"which must intersect the requested [{minimum}, {maximum}] seconds")
     known = {claim["id"] for claim in facts["claims"]}
     backfilled = {item["scene_id"] for item in normalizations if item["field"] == "states[0].visual_state"}
     covered, routes, timeline = set(), set(), []
@@ -508,7 +585,7 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         duration = scene.get("duration")
         floor = MIN_SCENE_DURATION[route] if valid_route else min(MIN_SCENE_DURATION.values())
         if type(duration) is not int or not floor <= duration <= ceiling:
-            report("duration", duration, f"integer in [{floor}, {ceiling}] for {route!r} (exact total {total_duration} seconds)")
+            report("duration", duration, f"integer in [{floor}, {ceiling}] for {route!r} (plan total {total_rule})")
         if type(duration) is int:
             durations.append(duration)
 
@@ -572,8 +649,8 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
                 entry["shared_appearance_lock"] = shared
     if covered != known:
         report_board("scenes[*].observable_contract.claim_ids", sorted(covered), f"coverage of all frozen IDs {sorted(known)}")
-    if len(durations) == len(scenes) and sum(durations) != total_duration:
-        report_board("scenes[*].duration", sum(durations), f"exactly {total_duration} seconds")
+    if len(durations) == len(scenes) and not minimum <= sum(durations) <= maximum:
+        report_board("scenes[*].duration", sum(durations), total_rule)
     if DIAGRAM not in routes:
         report_board("scenes[*].modality_route", sorted(routes), f"at least one {DIAGRAM}")
     if require_mixed and GENERATIVE not in routes:
@@ -581,7 +658,8 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
     if errors:
         raise PlanStructureError(errors)
     return {"fact_sheet_sha256": digest(facts), "entity_style_guide": styles, "scenes": timeline,
-            "normalizations": normalizations, "max_generative_scenes": cap}
+            "normalizations": normalizations, "max_generative_scenes": cap,
+            **({"duration_range": [minimum, maximum], "total_duration": start} if duration_range else {})}
 
 
 def _grade_plan_audit(response):
@@ -609,8 +687,9 @@ states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,stat
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
 Choose any allowed_scene_counts value from timing. Use integer durations within
 min_scene_duration_by_modality and max_scene_duration. A diagram can use 3 seconds
-and a generated scene needs at least 4 seconds. Sum durations exactly to
-total_duration. If a duration is invalid, redistribute seconds among adjacent
+and a generated scene needs at least 4 seconds. Aim for total_duration when feasible. When timing supplies a
+ duration_range, any total within those inclusive bounds is valid. Otherwise match
+ total_duration exactly. If a duration is invalid, redistribute seconds among adjacent
 scenes and update affected state endpoints while preserving their intended order.
 On revision, make the smallest local edits required by the latest feedback.
 For semantic revision, act only on the supplied blocker issues. Preserve valid,
@@ -669,8 +748,10 @@ colors and boundary definitions across generated views of the same subject."""
     require_mixed = task.get("require_mixed", False)
     diagram_min = MIN_SCENE_DURATION[DIAGRAM]
     extra = MIN_SCENE_DURATION[GENERATIVE] - diagram_min if require_mixed else 0
+    duration_range = _duration_range(task)
+    minimum, maximum = duration_range or (task["duration"], task["duration"])
     allowed_counts = [count for count in SCENE_COUNTS
-                      if diagram_min * count + extra <= task["duration"] <= ceiling * count]
+                      if diagram_min * count + extra <= maximum and minimum <= ceiling * count]
     if not allowed_counts:
         raise ValueError("Duration cannot be split into three to five eligible scenes")
     caps = {count: 0 if task["backend"] == "manim" else compute_max_generative_scenes(limits, count)
@@ -679,6 +760,8 @@ colors and boundary definitions across generated views of the same subject."""
         raise ValueError("Mixed storyboard requires budget for one generated scene and one retry")
     timing = {"max_generative_scenes": caps, "wan_budget": limits, "allowed_scene_counts": allowed_counts, "min_scene_duration_by_modality": MIN_SCENE_DURATION,
               "max_scene_duration": ceiling, "total_duration": task["duration"]}
+    if duration_range is not None:
+        timing["duration_range"] = duration_range
     feedback, previous_proposal, previous_hash = None, None, None
     structure_retries = semantic_revisions = attempt = 0
     while True:
@@ -689,13 +772,14 @@ colors and boundary definitions across generated views of the same subject."""
         if previous_proposal is not None:
             context["previous_proposal"] = previous_proposal
         proposal = ask("scene_plan", prompt, context)
-        normalized, normalizations = _normalize_plan(proposal)
+        normalized, normalizations = _normalize_plan(proposal, duration_range, ceiling)
         proposal_hash = digest(normalized)
         if normalizations and event:
             event("scene_plan", "NORMALIZED", {"attempt": attempt, "normalizations": normalizations})
         try:
             storyboard = _validate_normalized_plan(normalized, normalizations, facts, task["duration"],
-                                                  task["backend"], ceiling, require_mixed=require_mixed, budget_config=limits)
+                                                  task["backend"], ceiling, require_mixed=require_mixed, budget_config=limits,
+                                                  duration_range=duration_range)
         except PlanStructureError as error:
             feedback = {"kind": "structure", "scene_id": error.scene_id, "field": error.field,
                         "message": str(error), "errors": error.errors}
@@ -717,6 +801,8 @@ colors and boundary definitions across generated views of the same subject."""
         audit_task = {key: task[key] for key in ("request", "duration", "audience", "language",
                                                 "backend", "require_mixed") if key in task}
         audit_task["scene_max_duration"] = ceiling
+        if duration_range is not None:
+            audit_task["duration_range"] = duration_range
         audit_context = {"task": audit_task, "fact_sheet": facts, "current_proposal": storyboard}
         raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
         audit = _grade_plan_audit(raw_audit)

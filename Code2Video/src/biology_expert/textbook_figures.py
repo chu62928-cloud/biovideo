@@ -67,10 +67,23 @@ def difference_hash(image):
     return result
 
 
-def rank_figures(figures, request, facts):
+_OPTIONAL_BACKGROUND = re.compile(
+    r"\b(?:optional|not required|omit(?:ted)?|exclud(?:e|ed)|out of scope|may be skipped)\b", re.I)
+_FIGURE_GENERIC = MICRO_TERMS | MACRO_TERMS | ANATOMY_TERMS | {
+    "optional", "background", "required", "omit", "omitted", "excluded", "exclude",
+    "figure", "illustration", "schematic", "panel", "diagram", "visible", "depict",
+}
+
+
+def rank_figures(figures, request, facts, *, filtered=None):
     targets = terms(request)
     claims = [terms(c["statement"]) for c in facts["claims"]]
     scope = targets.union(*claims)
+    background = [item for item in facts.get("forbidden_outcomes", []) if isinstance(item, str)]
+    background += [item for item in facts.get("allowed_simplifications", [])
+                   if isinstance(item, str) and _OPTIONAL_BACKGROUND.search(item)]
+    excluded = terms(" ".join(background)) - scope - _FIGURE_GENERIC
+    exclusive_core = scope - terms(" ".join(background)) - _FIGURE_GENERIC
     ranked = []
     for figure in figures:
         alt = terms(figure["alt_text"])
@@ -78,10 +91,17 @@ def rank_figures(figures, request, facts):
         relevance = len(words & targets) + max((len(words & claim) for claim in claims), default=0)
         if not relevance:
             continue
+        core_hits = words & exclusive_core
+        background_hits = words & excluded
+        if len(background_hits) > len(core_hits):
+            if filtered is not None:
+                filtered.append({"figure_id": figure["figure_id"], "reason": "background_dominates",
+                                 "background_hits": sorted(background_hits), "core_hits": sorted(core_hits)})
+            continue
         # Prefer the depicted subject in alt text over contextual mentions in captions.
         subject = alt or words
         apparatus = bool(subject & APPARATUS_TERMS and not subject & ANATOMY_TERMS)
-        score = relevance + 2 * bool(subject & ANATOMY_TERMS) - 4 * apparatus
+        score = relevance + 2 * len(core_hits) - 3 * len(background_hits) + 2 * bool(subject & ANATOMY_TERMS) - 4 * apparatus
         ranked.append((score, figure, subject, apparatus))
     ranked.sort(key=lambda item: item[0], reverse=True)
     ordered = [item[1] for item in ranked]
@@ -133,8 +153,8 @@ def build_morphology_reference(root, task, facts, models, event, retriever=None)
     folder = root/"evidence"/"figures"
     folder.mkdir(parents=True, exist_ok=True)
     downloaded, paths = [], []
-    duplicates = []
-    for figure in rank_figures(figures, task["request"], facts):
+    duplicates, filtered = [], []
+    for figure in rank_figures(figures, task["request"], facts, filtered=filtered):
         if len(paths) == 2:
             break
         tokens = caption_tokens(figure)
@@ -176,7 +196,9 @@ Choose 3–5 core visible biological entities when available; include fewer if n
 Use short strings: at most 1–2 sentences and no more than 25 words per descriptive field.
 Supply entity, geometry and the 1-based figure_index. Omit unsupported optional fields.
 Extract visible contours, proportions, anatomical landmarks, nesting and state comparisons.
-Ignore background, labels, arrows and panel markings. Do not infer unseen anatomy.
+Choose entities that depict requested core mechanisms supported by the frozen claims.
+Omit optional or forbidden subject matter, callouts, labels and decorative features.
+Do not infer unseen anatomy.
 Frozen claim statements: """ + json.dumps([row["statement"] for row in facts["claims"]], ensure_ascii=False)
         for attempt in (1, 2):
             try:
@@ -194,8 +216,10 @@ Frozen claim statements: """ + json.dumps([row["statement"] for row in facts["cl
                 break
     if duplicates:
         event("textbook_figures", "DEDUPLICATED", {"duplicates": duplicates})
+    if filtered:
+        event("textbook_figures", "FILTERED", {"filtered_figures": filtered})
     report = {"textbook_figures": figures, "downloaded_figures": downloaded,
-              "duplicates": duplicates,
+              "duplicates": duplicates, "filtered_figures": filtered,
               "visual_morphology_reference": blueprint}
     save(manifest, report)
     event("textbook_figures", "READY" if blueprint else "TEXT_ONLY",
