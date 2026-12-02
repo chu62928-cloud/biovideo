@@ -62,6 +62,25 @@ with the response and is visible before the response finishes. Establish the dri
 early enough for continuous motion within the first 0.4–0.8 seconds. Fit the ordered
 windows exactly to the scene duration and align captions to what is visible.
 """
+MICROSCOPIC_STRUCTURE = """When the frozen facts or requested objective attributes
+volume, pressure or contraction to a core internal compartment, declare that
+compartment in entity_style_guide with distinct high-contrast color and its true
+outside-to-inside layer_order. Where present, include the rigid outer boundary,
+flexible inner boundary, interior matrix and core internal compartment. Reference
+illustrations of a different or simpler subject never override the frozen facts.
+For successive diagram shots showing the same microscopic individual, explicitly
+name every structural layer in each scene's design or observable_contract so the
+scoped style guide retains the full set. Repeat exactly the same baseline rigid
+outline dimensions and frame center in each design. Keep geometry and layer
+colors fixed across the sequence; change only the prescribed state, such as flow,
+compartment size, attachment and force direction.
+For intake-driven pressure against a rigid limit, require sustained visible
+particle movement through the boundary and clear outward expansion of the core
+internal compartment and flexible enclosure to flush contact with the unchanged
+outer edge. Start motion within 0.5 seconds, then show short orthogonal outward
+force arrows after contact. Keep the action and state times inside the exact
+scene duration. The audit must reject a missing required compartment, inconsistent
+baseline or layer identity, or an arrow-only substitute for visible expansion."""
 PLAN_AUDIT = """Review only the current_proposal. Give concrete issues keyed to a
 current scene ID or a missing required shot, grounded in the supplied current text.
 Return JSON {decision:PASS|REVISE, blocker_issues:[string], minor_notes:[string]}.
@@ -83,7 +102,7 @@ in the right visual state, with no premature result or contradictory condition t
 Review route choices using the provided taxonomy and shared entity style. Catch
 mistimed captions and opposed physical actions in one short generated scene. Do not
 demand optional material mentioned in the frozen evidence."""
-PLAN_AUDIT += "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + CAUSAL_SEQUENCE + """
+PLAN_AUDIT += "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + CAUSAL_SEQUENCE + "\n" + MICROSCOPIC_STRUCTURE + """
 Reject a dependent macro outcome placed before its causal microscopic chain is
 complete. Reject reversed cause and response or missing causal phase windows
 when one shot must show both.
@@ -837,7 +856,7 @@ For a qualitative comparison use clearly stated relative conditions and no inven
 axis values. An explanatory caption supplements a visible mechanism. For a genuine
 change of conditions within the scene, declare non-overlapping states and bind any
 state-specific captions to their state_id (omit it for all-scene captions).
-""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION + "\n" + CAUSAL_SEQUENCE
+""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION + "\n" + CAUSAL_SEQUENCE + "\n" + MICROSCOPIC_STRUCTURE
     prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide.
 Prefer the immediately preceding compatible generated shot. Set continuity_from_scene_id
 to an earlier generated scene ID when the same physical

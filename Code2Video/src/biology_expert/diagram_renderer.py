@@ -20,10 +20,10 @@ SurroundingRectangle""".split())
 ANIMATIONS = set("""Create Uncreate FadeIn FadeOut GrowFromCenter GrowArrow Transform
 ReplacementTransform TransformFromCopy MoveAlongPath Indicate AnimationGroup LaggedStart
 MoveToTarget Succession Circumscribe ApplyMethod Write""".split())
-MATH = {"sqrt", "sin", "cos", "tan", "asin", "acos", "atan2", "hypot", "pi"}
+MATH = {"sqrt", "sin", "cos", "tan", "asin", "acos", "atan2", "hypot", "copysign", "pi"}
 BUILTINS = {"pow", "range", "abs", "min", "max", "round", "len", "enumerate", "zip", "sum",
             "list", "tuple", "dict", "set"}
-NUMPY = {"array", "linspace", "sin", "cos", "sqrt", "clip", "pi", "arctan2"}
+NUMPY = {"array", "linspace", "sin", "cos", "sqrt", "clip", "pi", "arctan2", "sign", "copysign", "hypot"}
 CONTAINER_METHODS = {"append", "extend", "pop", "insert", "clear", "copy", "keys",
                      "values", "items", "get", "format", "join", "strip", "lower", "upper"}
 FUNCTIONS = SHAPES | ANIMATIONS | MATH | BUILTINS | (NUMPY - {"pi"}) | {"linear", "smooth", "Text", "MarkupText"}
@@ -46,7 +46,7 @@ NODES = (ast.Module, ast.ImportFrom, ast.Import, ast.alias, ast.ClassDef, ast.Fu
          ast.USub, ast.UAdd, ast.Mod, ast.Pow, ast.FloorDiv, ast.AugAssign, ast.If, ast.IfExp,
          ast.Compare, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.BoolOp,
          ast.And, ast.Or, ast.Not, ast.ListComp, ast.comprehension, ast.Pass, ast.Return, ast.Dict, ast.Set, ast.Tuple, ast.List, ast.For, ast.Continue, ast.Break, ast.Starred, ast.Subscript, ast.Slice)
-STANDARD_IMPORTS = "from manim import *\nimport math\nfrom math import pi, sin, cos, tan, sqrt\nimport numpy as np\n"
+STANDARD_IMPORTS = "from manim import *\nimport math\nfrom math import pi, sin, cos, tan, sqrt, atan2, hypot, copysign\nimport numpy as np\nfrom numpy import sign, clip, linspace\n"
 
 CONSTANTS = set("""ORIGIN UP DOWN LEFT RIGHT UL UR DL DR PI TAU DEGREES BLUE BLUE_A BLUE_B
 BLUE_C BLUE_D BLUE_E RED RED_A RED_B RED_C RED_D RED_E WHITE BLACK GRAY GREY YELLOW
@@ -112,8 +112,18 @@ def _pure_helpers(helpers, *, methods=False):
         ) or function.args.defaults or function.args.kw_defaults or function.args.vararg or function.args.kwarg:
             raise ValueError("Pure helper needs plain parameters and no decorators or defaults")
         nodes = list(ast.walk(function))
-        if len(nodes) > 100 or not any(isinstance(x, ast.Return) for x in nodes):
-            raise ValueError("Pure helper must be short and return a computed value")
+        lines = function.end_lineno - function.lineno + 1
+        statements = sum(isinstance(node, ast.stmt) for node in nodes) - 1
+        guidance = "Inline the coordinate list or split it into short numeric point expressions."
+        if statements > 40 or lines > 55:
+            raise ValueError(f"Pure helper {function.name} at line {function.lineno} has "
+                             f"{statements} statements and {lines} lines; limits are 40 statements "
+                             f"and 55 lines. {guidance}")
+        if not any(isinstance(node, ast.Return) and node.value is not None
+                   and not (isinstance(node.value, ast.Constant) and node.value.value is None)
+                   for node in nodes):
+            raise ValueError(f"Pure helper {function.name} at line {function.lineno} must return a "
+                             f"computed value or point list ({lines} lines). {guidance}")
         locals_ = {x.id for x in nodes if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)}
         params = [arg.arg for arg in function.args.posonlyargs + function.args.args]
         if methods and (not params or params[0] != "self"):
@@ -121,6 +131,13 @@ def _pure_helpers(helpers, *, methods=False):
         locals_.update(params[1:] if methods else params)
         if methods:
             locals_.discard("self")
+        # Allow append only on a fresh list initialized directly in this function.
+        assignments = [node for node in function.body if isinstance(node, ast.Assign)]
+        local_lists = {target.id for node in assignments if isinstance(node.value, ast.List)
+                       for target in node.targets if isinstance(target, ast.Name)}
+        bound = [node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)]
+        local_lists = {name for name in local_lists if name not in params and bound.count(name) == 1}
+        calls = {node.func for node in nodes if isinstance(node, ast.Call)}
         for node in nodes:
             if isinstance(node, ast.Name) and node.id not in locals_ | pure_calls | {"math", "np"}:
                 raise ValueError("Pure helper references external state: " + node.id)
@@ -128,6 +145,9 @@ def _pure_helpers(helpers, *, methods=False):
                 isinstance(node.value, ast.Name) and node.value.id in {"math", "np"}
                 and node.attr in (MATH if node.value.id == "math" else NUMPY)
                 and isinstance(node.ctx, ast.Load)
+            ) and not (
+                node in calls and isinstance(node.value, ast.Name)
+                and node.value.id in local_lists and node.attr == "append"
             ):
                 raise ValueError("Pure helper cannot modify or inspect external objects")
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id not in pure_calls:
@@ -568,9 +588,11 @@ Use one Scene class with construct(self), beginning with from manim import *.
 Start from the standard imports from manim import *, import math, and import numpy as np.
 Short pure numeric helpers may be top-level or private Scene methods such as _point.
 Private methods have self as their first parameter and never access self or outside
-state in their body. Use bounded loops. Nested functions, lambdas, helper classes,
+state in their body. A numeric helper may append points to a fresh local list,
+must return its computed value or points, and may use up to 40 statements and
+55 lines. Use bounded loops. Nested functions, lambdas, helper classes,
 file and system operations are blocked. The sandbox preloads pi, sin, cos, tan, sqrt
-from math and numpy as np.
+from math and numpy as np, including sign, clip and linspace from numpy.
 Every point/vector has three numeric coordinates
 [x, y, 0], even in a flat 2D scene. If using an array constructor use np.array only
 after import numpy as np, or explicitly import the allowed function. Do not include
@@ -648,6 +670,11 @@ VMobject().set_points_smoothly(points), or use Polygon(...).round_corners(radius
 Transform the same outline into a closed target contour with corresponding visual
 landmarks and deform enclosed fills coherently. Do not animate a scaled rigid
 straight-sided box or a spiky star as a flexible biological boundary.
+When a flexible inner boundary is appressed or pressed against a rigid boundary,
+draw it flush with the rigid inner edge with zero visible dark gap. A visible
+gap is allowed only during a declared detachment or retraction state. Preserve
+every scoped structural layer and use the same baseline rigid outline dimensions,
+frame center and layer colors in successive views of the same microscopic subject.
 Pure geometry pattern (repeat the first control point to close the path):
     start_pts = [[-2,0,0],[-1.4,1,0],[0,1.2,0],[1.4,1,0],[2,0,0],[1.4,-1,0],[0,-1.2,0],[-1.4,-1,0],[-2,0,0]]
     end_pts = [[-1.2,0,0],[-1,0.8,0],[0,0.62,0],[1,0.8,0],[1.2,0,0],[1,-0.8,0],[0,-0.62,0],[-1,-0.8,0],[-1.2,0,0]]
@@ -663,6 +690,17 @@ move the same persistent particles with move_to or shift along aligned crossings
 Never replace the original particles with a fade-out and a newly spawned group.
 Use .animate.move_to(target_point) or .animate.shift(vector) on existing particle
 Mobjects and leave them across the boundary so both sides visibly change counts.
+For declared boundary transport, animate at least 6–8 distinct persistent
+particles with particle.animate.move_to(target_inside_or_outside) along continuous
+paths from source coordinates through the actual boundary into destination
+coordinates. A fade-out on the source side paired with stationary dots on the
+destination side is not transport. Leave a visible remainder on the source side.
+For intake-driven pressure buildup against a rigid boundary, start visibly within
+0.5 seconds. Continue actual inflow while the core internal compartment and its
+flexible enclosure visibly expand using Transform until the enclosure is flush
+with the unchanged rigid inner edge. Show clearly readable width or height change.
+Then show short orthogonal outward force arrows inside the boundary. Keep the
+complete timeline equal to expected_duration.
 For passive net flow toward balance, retain a visible baseline of particles on
 the source side. A transfer of roughly 40–65% can illustrate a qualitative
 net increase when consistent with the contract; do not empty the source side
