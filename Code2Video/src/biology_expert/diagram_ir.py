@@ -33,8 +33,10 @@ Use exterior or a compartment id. Default binding is true for impermeant interio
 populations. Keep total populations small. Events [{id,type,start_frac,end_frac,...}]
 with fractions in [0,1]. Types and additional fields:
 flux: species_id,from_host,to_host,count,waves (2 or 3), cross_barrier (boundary id)
-or through_channel (channel id). For nested transfer cross one adjacent boundary per
-event. Transport begins with the species in from_host and leaves at least two
+or through_channel (channel id). Nested transfer can cross multiple layers. The
+optional cross_barrier names one of the crossed layers. Declare every species_id
+in particle_populations. Use the reserved host exterior for outside medium and
+never draw the outside medium as a compartment. Transport begins with the species in from_host and leaves at least two
 particles there; repeated transfers must conserve particles. Open a channel first.
 compartment_transform: target_id,to_state (non-normal state; never deform rigid layers).
 gate_change: channel_id,to_gate. boundary_forces: target_id,placement:inside_wall|
@@ -43,6 +45,10 @@ interaction_step: actor_id,target_id,action:bind|release|conform_change|block.
 Optional callouts [{target_id,text,appear_frac}] for structures, populations or
 force/transition events. Use at most six. Label timed outcomes only once their
 visual change occurs. Use approved diagram labels and short fact-grounded names.
+Minimal nested example:
+{"archetype":"nested_compartments","compartments":[{"id":"layer_1","label":"Boundary","layer_order":1,"shape":"rounded_rect","color":"#81CFFF","mechanical_mode":"rigid"},{"id":"layer_2","label":"Core","layer_order":2,"shape":"ellipse","color":"#DDAAFF","mechanical_mode":"deformable"}],"particle_populations":[{"id":"species_a","label":"Tracer","shape":"circle","color":"#FFDD77","host_id":"exterior","count":10,"permeant":true}],"events":[{"id":"transfer","type":"flux","species_id":"species_a","from_host":"exterior","to_host":"layer_2","count":8,"start_frac":0.08,"end_frac":0.88}]}
+Minimal split example:
+{"archetype":"split_membrane","orientation":"vertical","compartments":[{"id":"side_a","label":"Side A","color":"#386B99"},{"id":"side_b","label":"Side B","color":"#575C99"}],"barrier":{"id":"barrier_1","label":"Divider","color":"#AADDFF","style":"bilayer"}}
 When revising, edit last_valid_ir to address repair_feedback and prior_repair_errors.
 """
 
@@ -78,9 +84,79 @@ def _fraction(value, field):
         raise ValueError(f"{field}: expected a fraction from 0 to 1")
 
 
-def validate_diagram_ir(value):
-    """Return a normalized copy suitable for persistence and compilation."""
+def normalize_diagram_ir(value, style_guide=()):
     ir = deepcopy(value)
+    if not isinstance(ir, dict):
+        return ir
+    archetype = ir.get("archetype")
+    if archetype not in ("nested_compartments", "split_membrane", "molecular_interaction"):
+        return ir
+    split = archetype == "split_membrane"
+    nested = archetype == "nested_compartments"
+    if split:
+        alternate = ir.pop("two_compartments", None)
+        if "compartments" not in ir and isinstance(alternate, dict):
+            ir["compartments"] = [row | {"id": key} if isinstance(row, dict) else row
+                                   for key, row in alternate.items()]
+    else:
+        for field in ("orientation", "channels", "barrier", "two_compartments"):
+            ir.pop(field, None)
+    ir.setdefault("particle_populations", [])
+    layers = ir.get("compartments")
+    events = ir.get("events", [])
+    if nested and isinstance(layers, list) and all(isinstance(row, dict) and
+            type(row.get("layer_order")) is int for row in layers):
+        layers.sort(key=lambda row: row["layer_order"])
+        if len(layers) > 4:
+            outer = layers[0]
+            target = outer.get("id")
+            background = {"exterior", "exterior medium", "external medium", "outside",
+                          "outside medium", "environment", "external environment", "background"}
+            full_frame = any(isinstance(item.get("entity"), str)
+                             and identity(item["entity"]) == identity(str(outer.get("label", "")))
+                             and re.search(r"full[- ]frame background", str(item.get("geometry", "")), re.I)
+                             for item in style_guide)
+            referenced = any(isinstance(event, dict) and event.get("target_id") == target
+                             for event in events) if isinstance(events, list) else True
+            if (identity(str(target)) in background or full_frame) and not referenced:
+                layers.pop(0)
+                for pop in ir["particle_populations"] if isinstance(ir["particle_populations"], list) else []:
+                    if isinstance(pop, dict) and pop.get("host_id") == target:
+                        pop["host_id"] = "exterior"
+                for event in events:
+                    if not isinstance(event, dict):
+                        continue
+                    for field in ("from_host", "to_host"):
+                        if event.get(field) == target:
+                            event[field] = "exterior"
+                    if event.get("cross_barrier") == target:
+                        event.pop("cross_barrier")
+                if isinstance(ir.get("callouts"), list):
+                    ir["callouts"] = [callout for callout in ir["callouts"]
+                                      if not isinstance(callout, dict) or callout.get("target_id") != target]
+        for order, row in enumerate(layers, 1):
+            row["layer_order"] = order
+    populations = ir["particle_populations"]
+    if isinstance(events, list):
+        for index, event in enumerate(events):
+            if not isinstance(event, dict):
+                continue
+            if "start_frac" not in event or "end_frac" not in event:
+                event.update(start_frac=index/len(events), end_frac=(index+1)/len(events))
+            start, end = event["start_frac"], event["end_frac"]
+            if type(start) in (int, float) and type(end) in (int, float) and 0 <= end <= start <= 1:
+                event.update(start_frac=min(start, .88), end_frac=min(1., max(.12, start+.12)))
+            if event.get("type") == "flux" and isinstance(populations, list):
+                for pop in populations:
+                    if (isinstance(pop, dict) and pop.get("id") == event.get("species_id")
+                        and pop.get("bound_to_host") is False and pop.get("permeant") is False):
+                        pop["permeant"] = True
+    return ir
+
+
+def validate_diagram_ir(value, *, style_guide=()):
+    """Return a normalized copy suitable for persistence and compilation."""
+    ir = normalize_diagram_ir(value, style_guide)
     if ir == {"archetype": "unsupported"}:
         return ir
     if not isinstance(ir, dict):
@@ -192,10 +268,8 @@ def validate_diagram_ir(value):
             _choice(dest, hosts, "to_host")
             if not compartments or not row["permeant"] or row["bound_to_host"] or source == dest:
                 raise ValueError("Flux requires a permeant unbound population and distinct compartment hosts")
-            _choice("through_channel" if "through_channel" in event else "cross_barrier",
-                    set(event) & {"cross_barrier", "through_channel"}, "flux crossing")
-            if ("cross_barrier" in event) == ("through_channel" in event):
-                raise ValueError("Flux requires exactly one crossing reference")
+            if "cross_barrier" in event and "through_channel" in event:
+                raise ValueError("Flux may specify at most one crossing reference")
             if "through_channel" in event:
                 channel = event["through_channel"]
                 _choice(channel, channels, "through_channel")
@@ -204,13 +278,14 @@ def validate_diagram_ir(value):
                 busy[channel] = max(end, busy.get(channel, 0))
             if split:
                 if {source, dest} != {"side_a", "side_b"} or (
-                    "cross_barrier" in event and event["cross_barrier"] != ir["barrier"]["id"]):
+                    event.get("cross_barrier", ir["barrier"]["id"]) != ir["barrier"]["id"]):
                     raise ValueError("Split flux must cross the declared divider between the two sides")
             else:
                 order = {"exterior": 0} | {name: layer["layer_order"] for name, layer in compartments.items()}
-                deeper = max((source, dest), key=order.__getitem__)
-                if abs(order[source]-order[dest]) != 1 or event.get("cross_barrier") != deeper:
-                    raise ValueError("Transfer must cross the boundary of adjacent nested hosts")
+                low, high = sorted((order[source], order[dest]))
+                crossed = [name for name, layer in order.items() if low < layer <= high]
+                event.setdefault("cross_barrier", crossed[0])
+                _choice(event["cross_barrier"], set(crossed), "cross_barrier within the transport path")
             count = event["count"]
             key = (row["id"], source)
             if type(count) is not int or not 1 <= count <= stock[key]-2:
@@ -235,7 +310,8 @@ def validate_diagram_ir(value):
             resources = [event["channel_id"]]
             gates[event["channel_id"]] = event["to_gate"], end
         elif kind == "boundary_forces":
-            _choice(event["target_id"], compartments, "force target")
+            targets = set(compartments) | ({ir["barrier"]["id"]} if split else set())
+            _choice(event["target_id"], targets, "force target")
             _choice(event["placement"], {"inside_wall", "outside_wall"}, "placement")
             _choice(event["direction"], {"outward", "inward"}, "direction")
             resources = []
@@ -265,8 +341,10 @@ def validate_diagram_ir(value):
             minimum = event["start_frac"] if event["type"] == "boundary_forces" else event["end_frac"]
             if appear < minimum:
                 raise ValueError("Callout appear_frac precedes its visible event")
-        if appear >= 1:
-            raise ValueError("Callout must appear before the end of the scene")
+        if not event:
+            callout["appear_frac"] = min(appear, .82)
+        else:
+            callout["appear_frac"] = max(minimum, min(appear, .82))
     return ir
 
 

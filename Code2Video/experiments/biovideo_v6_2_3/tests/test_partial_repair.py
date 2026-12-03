@@ -40,7 +40,7 @@ def test_partial_fact_repair_executes_when_evidence_sufficient_and_mismatch_reas
             if stage == "research_replan":
                 assert context["research_gap"] == gap
                 return {"action": replan_action, "source_route": "TEXTBOOK"}
-            if stage == "fact_repair":
+            if stage == "fact_sheet_in_place_repair":
                 assert context["research_gap"] == gap
                 assert context["previous_facts"]["claims"][2]["statement"] == original[2]["statement"]
                 assert context["passed_ids"] == ["c1", "c2"]
@@ -56,11 +56,10 @@ def test_partial_fact_repair_executes_when_evidence_sufficient_and_mismatch_reas
         facts = freeze_facts(root, {"request": "Explain how a force deforms a structure."}, ask,
                              lambda *row: events.append(row), Retriever())
         rounds = load(root / "research_rounds.json")
-        assert stages[-4:] == ["fact_review", "research_replan", "fact_repair", "fact_review"]
+        assert stages[-3:] == ["fact_review", "fact_sheet_in_place_repair", "fact_review"]
         assert rounds[1]["action"] == "partial_fact_repair" and rounds[1]["reviewed"]
         assert rounds[1]["attempts"] == []
         assert facts["verified"] and facts["review"]["passed_ids"] == ["c1", "c2", "c3"]
         assert facts["claims"][:2] == load(root / "fact_sheet_round_0.json")["facts"]["claims"][:2]
-        if replan_action == "escalate_human":
-            assert any(event[1] == "NORMALIZED" and event[2]["action"] == "partial_fact_repair"
-                       for event in events)
+        assert "research_replan" not in stages
+        assert any(event[:2] == ("fact_sheet_in_place_repair", "SELECTED") for event in events)

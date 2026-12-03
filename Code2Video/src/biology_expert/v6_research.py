@@ -354,6 +354,19 @@ def _forms_match(left, right):
                for noun, verb in ((left, right), (right, left)))
 
 
+_DIRECTIONAL_EXPRESSIONS = {
+    "efflux": r"efflux|(?:leav(?:e|es|ing)|left|exit(?:s|ing|ed)?)(?:\s+(?:the|a|an|from|their|this))?\s+\w+|(?:mov(?:e|es|ed|ing)|flow(?:s|ed|ing)?|pass(?:es|ed|ing)?)\s+(?:out|outward)|outward\s+(?:flow|movement)",
+    "influx": r"influx|uptake|enter(?:s|ed|ing)?|(?:mov(?:e|es|ed|ing)|flow(?:s|ed|ing)?|rush(?:es|ed|ing)?)\s+(?:in|into|inward)|inward\s+(?:flow|movement)",
+    "detachment": r"detachment|detach(?:es|ed|ing)?|pull(?:s|ed|ing)?\s+away|separat(?:e|es|ed|ing|ion)",
+}
+
+
+def _directional_coverage(word, claims):
+    pattern = _DIRECTIONAL_EXPRESSIONS.get(word)
+    return pattern is not None and any(all(re.search(rf"\b(?:{pattern})\b", claim[field], re.I)
+                                           for field in ("statement", "support")) for claim in claims)
+
+
 def _check_request_coverage(review, draft, request, event, index):
     if review.get("decision") != "PASS":
         return review
@@ -366,7 +379,9 @@ def _check_request_coverage(review, draft, request, event, index):
     missing = sorted(word for word in _coverage_words(request)
                      if any(_forms_match(word, objective) for objective in objectives)
                      and (len(word) >= 6 or (len(word) >= 5 and word.endswith("is")))
-                     and not any(_forms_match(word, term) for term in evidence | optional))
+                     and not _directional_coverage(word, draft["claims"])
+                     and not any(_forms_match(word, term) for term in (
+                         optional if word in _DIRECTIONAL_EXPRESSIONS else evidence | optional)))
     if not missing:
         return review
     reason = "Requested mechanisms absent from claims and verbatim support: " + ", ".join(missing)
@@ -447,7 +462,9 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
         route = tier_order[0]
     scope = {"topic_id": "lesson", "user_request": task["request"]}
 
-    for index in range(len(history), 3):
+    repair_count = sum(row.get("action") == "partial_fact_repair" for row in history)
+    retrieval_count = len(history) - repair_count
+    for index in range(len(history), 5):
         groups, directory, siblings = {}, [], []
         preferred = []
         selected_parents = []
@@ -457,7 +474,13 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
         can_repair = bool((gap or {}).get("evidence_sufficient_for_repair") is True
                           and not (gap or {}).get("missing_mechanisms")
                           and accepted_ids and prior_draft.get("claims"))
-        if index == 0:
+        if can_repair and repair_count < 2:
+            proposal = {"action": "partial_fact_repair", "source_route": route}
+            action = "partial_fact_repair"
+            event("fact_sheet_in_place_repair", "SELECTED", {"round": index, "research_gap": gap})
+        elif retrieval_count >= 3:
+            break
+        elif index == 0:
             proposal = ask("research_plan", DISCOVERY, {"task": task, "source_route": TEXTBOOK})
             action = "initial_textbook"
         else:
@@ -477,12 +500,8 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 selected_parents = list(dict.fromkeys(key for key in ids if isinstance(key, str)
                                                       and key in usable))[:3]
             _, children = expand_textbook_gap(groups, attempted_urls | rejected_urls, selected_parents)
-            if proposal.get("action") == "escalate_human" and can_repair:
-                proposal = proposal | {"action": "partial_fact_repair", "source_route": route}
-                event("research_replan", "NORMALIZED", {"round": index, "source_route": route,
-                      "original_action": "escalate_human", "action": "partial_fact_repair"})
-            elif (proposal.get("action") == "escalate_human" and TEXTBOOK in available
-                  and (accepted_ids or siblings or children)):
+            if (proposal.get("action") == "escalate_human" and TEXTBOOK in available
+                and (accepted_ids or siblings or children)):
                 queries = textbook_gap_queries(proposal, gap)
                 candidates = textbook_gap or siblings or children or _untried_textbook_candidates(
                     retriever, queries, attempted_urls | rejected_urls)
@@ -493,7 +512,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                     event("research_replan", "NORMALIZED", {"round": index, "source_route": route,
                           "original_action": "escalate_human", "action": "rewrite_query",
                           "available_candidates": len(candidates), "search_queries": queries})
-            elif textbook_gap or (index == 1 and (siblings or children) and not can_repair):
+            elif textbook_gap or (retrieval_count == 1 and (siblings or children)):
                 original = proposal.get("action")
                 candidates = textbook_gap or siblings or children
                 proposal = prioritize_textbook_gap(proposal, candidates, gap)
@@ -515,7 +534,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                     event("research_replan", "NORMALIZED", {"round": index, "source_route": route,
                           "original_action": proposal["action"], "action": action, "search_queries": supplied})
                     proposal = proposal | {"action": action}
-            invalid = (action not in ACTIONS or
+            invalid = (action not in ACTIONS or (action == "partial_fact_repair" and repair_count >= 2) or
                        (action == "switch_source_tier" and (proposed_tier not in available or proposed_tier == route)) or
                        (action == "rewrite_query" and (proposed_tier != route or route not in available)))
             if invalid or action == "escalate_human":
@@ -541,6 +560,8 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 "source_route": route, "proposal": proposal, "research_gap": gap})
 
         new, errors, attempts, filters, queries, discovery = [], [], [], [], [], []
+        repair_count += action == "partial_fact_repair"
+        retrieval_count += action != "partial_fact_repair"
         originally_seen = {src["evidence_id"] for src in all_sources}
         if action != "partial_fact_repair":
             first = tier_order.index(route)
@@ -577,8 +598,9 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             rejected_urls.update(item["url"] for item in filtered if item.get("url"))
             all_sources = list({src["evidence_id"]: src for src in all_sources + new}.values())
             save(evidence_path, all_sources)
-        event("research_evidence", "FETCHED", {"round": index, "tier": route,
-              "attempts": attempts, "filters": filters, "errors": errors, "discovery": discovery})
+        if action != "partial_fact_repair":
+            event("research_evidence", "FETCHED", {"round": index, "tier": route,
+                  "attempts": attempts, "filters": filters, "errors": errors, "discovery": discovery})
 
         passages = _select_passages([src for src in all_sources if src["evidence_id"] in accepted_ids],
                                     task["request"], gap)
@@ -616,9 +638,13 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             record["passages_sha256"] = identity
             seen.add(identity)
             passed_ids = reviewed.get("review", {}).get("passed_ids", [])
-            proposal_facts = ask("fact_repair" if partial else "fact_sheet", FACT_DRAFT,
+            proposal_facts = ask("fact_sheet_in_place_repair" if partial else "fact_sheet",
+                FACT_DRAFT + ("\nRevise only rejected claim IDs using the unchanged evidence. Preserve accepted claims exactly." if partial else ""),
                 {"task": task, "research_gap": gap, "previous_facts": prior_draft if partial else None,
-                 **({"passed_ids": passed_ids} if partial else {}),
+                 **({"passed_ids": passed_ids, "blocking_reason": reviewed.get("review", {}).get("blocking_reason")
+                     or (gap or {}).get("source_mismatch_reason"),
+                     "failed_ids": [row["id"] for row in prior_draft["claims"] if row["id"] not in passed_ids]}
+                    if partial else {}),
                  "passages": {k: p | {"source_url": src["url"]} for k, (src, p) in passages.items()}})
             try:
                 draft = _bind(proposal_facts, passages)
@@ -631,6 +657,8 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                         raise ValueError("Partial repair must change rejected claims and preserve supported claims")
             except (ValueError, KeyError, AttributeError, TypeError) as error:
                 review = {"decision": "BLOCKED", "blocking_reason": str(error)}
+                if permit_partial:
+                    review["research_gap"] = gap | {"source_mismatch_reason": str(error)}
             else:
                 raw_review = ask("fact_review", FACT_REVIEW, {"task": task, "facts": draft})
                 review = _normalize_fact_review(raw_review, draft["claims"], event, index)

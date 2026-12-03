@@ -343,10 +343,17 @@ class DiagramCompiler:
         self.shapes = target
 
     def forces(self, event, start, end):
-        shape = self.shapes[event["target_id"]]
+        target = event["target_id"]
+        if target == self.ir.get("barrier", {}).get("id"):
+            vertical = self.ir["orientation"] == "vertical"
+            shape = Shape("rectangle", 0, 0, .14 if vertical else 5.4, 3.2 if vertical else .14)
+            normals = ((-1, 0), (1, 0)) if vertical else ((0, 1), (0, -1))
+        else:
+            shape = self.shapes[target]
+            normals = ((-1, 0), (1, 0), (0, 1), (0, -1))
         inside_wall = event["placement"] == "inside_wall"
         outward = event["direction"] == "outward"
-        for i, (ux, uy) in enumerate(((-1,0), (1,0), (0,1), (0,-1))):
+        for i, (ux, uy) in enumerate(normals):
             edge = (shape.x + ux*(shape.width/2), shape.y + uy*(shape.height/2))
             tip = (edge[0]+ux*(-.055 if inside_wall else .055), edge[1]+uy*(-.055 if inside_wall else .055))
             foot = (tip[0]+ux*(-.48 if inside_wall else .48), tip[1]+uy*(-.48 if inside_wall else .48))
@@ -354,7 +361,7 @@ class DiagramCompiler:
             name = f"force_{start}_{i}_{len(self.actions)}"
             self.add_shape(name, f"Arrow({point(*a)}, {point(*b)}, buff=0, stroke_width=4.5, "
                                  f"color={norm_color(event['color'])}, max_tip_length_to_length_ratio=.28).set_z_index(11)", False)
-            self.schedule(start, end, f"GrowArrow({name})")
+            self.schedule(start, min(end, start+5), f"FadeIn({name})")
             if i == 1:
                 self.force_anchors[event["id"]] = ((a[0]+b[0])/2, (a[1]+b[1])/2)
 
@@ -444,7 +451,7 @@ class DiagramCompiler:
 
 
 def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=()):
-    normalized = validate_diagram_ir(ir)
+    normalized = validate_diagram_ir(ir, style_guide=style_guide)
     if normalized["archetype"] == "unsupported":
         raise DiagramLayoutError("Unsupported diagram archetype")
     if registry is not None:
@@ -486,7 +493,15 @@ def _build_callouts(compiler):
     labelled = {label["target_id"] for label in callouts}
     for event in events.values():
         if event["type"] == "boundary_forces" and event.get("label") and event["id"] not in labelled:
-            callouts.append({"target_id": event["id"], "text": event["label"], "appear_frac": event["end_frac"]})
+            callouts.append({"target_id": event["id"], "text": event["label"], "appear_frac": event["start_frac"]})
+    merged = {}
+    for label in sorted(callouts, key=lambda row: (row["appear_frac"], row["text"])):
+        group = merged.setdefault(label["target_id"], [])
+        if group and label["appear_frac"] - group[-1]["appear_frac"] < .15:
+            group[-1] = label
+        else:
+            group.append(label)
+    callouts = [label for group in merged.values() for label in group]
     if len(callouts) > 6:
         raise DiagramLayoutError("Too many callouts")
     if not callouts:
@@ -549,7 +564,12 @@ def _build_callouts(compiler):
         appear = round(label["appear_frac"]*compiler.frames)
         event = events.get(label["target_id"])
         if event and event["type"] == "boundary_forces":
-            appear = max(appear, round(event["end_frac"]*compiler.frames))
+            # Force and its label may fade in together because the arrow geometry is present.
+            start, _ = compiler.timing(event)
+            appear = max(appear, start)
+        if appear >= compiler.frames and event:
+            # An endpoint-only result cannot be drawn before it exists.
+            continue
         initial = appear == 0
         if key and appear:
             stage_states = compiler.states_at(appear)
