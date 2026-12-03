@@ -559,7 +559,10 @@ class LessonRun:
             save(metadata, info)
             self.state.event("diagram_ir", "COMPILED", info, sid)
             return code
-        if valid and failures[-1] != "Model declared unsupported":
+        repair_without_video = (folder.name in {"repair_1", "diagram_followup"}
+                                and (before or {}).get("video_sha256") is None
+                                and len(failures) == 2)
+        if valid and failures[-1] != "Model declared unsupported" and not repair_without_video:
             raise ValueError("Diagram IR could not be compiled: " + " | ".join(failures))
         info = {"pipeline": "fallback_freeform", "attempt": self.relative(folder), "reasons": failures}
         save(metadata, info)

@@ -120,3 +120,46 @@ def test_research_performs_in_place_fact_repair_when_evidence_sufficient_before_
     assert result["verified"] and calls[-3:] == ["fact_review", "fact_sheet_in_place_repair", "fact_review"]
     assert "research_replan" not in calls
     assert [row["source_route"] for row in load(tmp_path / "research_rounds.json")] == ["TEXTBOOK", "TEXTBOOK"]
+
+
+def test_diagram_repair_falls_back_to_freeform_when_ir_layout_rejected_and_no_working_video(tmp_path, monkeypatch):
+    from biology_expert import product_v6
+    from biology_expert.diagram_compiler import DiagramLayoutError
+
+    run = product_v6.LessonRun(tmp_path, {"budget": 45})
+    scene = {"scene_id": "scene_01", "title": "Periplasm tracer", "duration": 4,
+             "modality_route": "PROGRAMMATIC_DIAGRAM", "observable_contract": {"claim_ids": []}}
+    rendered = []
+    calls = []
+
+    def ask(purpose, _, context):
+        calls.append(purpose)
+        return transport() if purpose.startswith("bio_diagram_ir") else {"code": "freeform fixture"}
+
+    def reject(*_, **__):
+        raise DiagramLayoutError("No feasible tracer layout")
+
+    def render(code, folder, **_):
+        rendered.append((code, folder.name))
+        raise RuntimeError("Fixture stops after dispatching the renderer")
+
+    monkeypatch.setattr(run, "ask", ask)
+    monkeypatch.setattr(product_v6, "compile_diagram_ir_to_manim", reject)
+    monkeypatch.setattr(product_v6, "render_diagram", render)
+    sid = tmp_path / "scenes" / "scene_01"
+    baseline = {"attempt": "scenes/scene_01/initial", "actionable_fix": "Clarify tracer transport"}
+    for stage, video_sha in (("repair_1", None), ("diagram_followup", None), ("kept", "working-video-hash")):
+        folder = sid / ("diagram_followup" if stage == "kept" else stage)
+        if stage == "kept":
+            folder = sid / "preserved" / "diagram_followup"
+        calls.clear()
+        result = run.evaluate(scene, {"claims": []}, folder, baseline | {"video_sha256": video_sha}, "manim")
+        assert calls[:2] == ["bio_diagram_ir_repair"] * 2
+        if video_sha is None:
+            assert calls == ["bio_diagram_ir_repair"] * 2 + ["diagram_repair"]
+            assert result["diagram_pipeline"] == "fallback_freeform"
+            assert load(folder / "diagram_pipeline.json")["reasons"] == ["No feasible tracer layout"] * 2
+        else:
+            assert len(calls) == 2 and "No feasible tracer layout" in result["actionable_fix"]
+            assert not (folder / "diagram_pipeline.json").exists()
+    assert rendered == [("freeform fixture", "repair_1"), ("freeform fixture", "diagram_followup")]
