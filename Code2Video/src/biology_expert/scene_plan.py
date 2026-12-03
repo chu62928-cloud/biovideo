@@ -68,9 +68,9 @@ compartment in entity_style_guide with distinct high-contrast color and its true
 outside-to-inside layer_order. Where present, include the rigid outer boundary,
 flexible inner boundary, interior matrix and core internal compartment. Reference
 illustrations of a different or simpler subject never override the frozen facts.
-For successive diagram shots showing the same microscopic individual, explicitly
-name every structural layer in each scene's design or observable_contract so the
-scoped style guide retains the full set. Repeat exactly the same baseline rigid
+For successive diagram shots showing the same microscopic individual, the scoped
+style guide inherits the full ordered layer set. Name every structural layer in
+the global entity_style_guide. Repeat exactly the same baseline rigid
 outline dimensions and frame center in each design. Lock the outer geometry
 primitive and baseline aspect ratio explicitly in entity_style_guide.geometry
 along with the exact baseline width and height. Carry the previous end-state
@@ -97,42 +97,43 @@ particle movement through the boundary and clear outward expansion of the core
 internal compartment and flexible enclosure to flush contact with the unchanged
 outer edge. Start motion within 0.5 seconds, then show short orthogonal outward
 force arrows after contact. Keep the action and state times inside the exact
-scene duration. The audit must reject a missing required compartment, inconsistent
-baseline geometry or layer identity, absent source and destination compartments,
-unclear solute contrast, or an arrow-only substitute for visible expansion."""
-PLAN_AUDIT = """Review only the current_proposal. Give concrete issues keyed to a
-current scene ID or a missing required shot, grounded in the supplied current text.
+scene duration. Keep required compartments and the mechanism explicit. Use the shared geometry
+and layer identity consistently. Show actual expansion alongside force arrows."""
+PLAN_AUDIT = """Review only the current_proposal against the request and frozen facts.
 Return JSON {decision:PASS|REVISE, blocker_issues:[string], minor_notes:[string]}.
-Use task.request as the sole authority for whether a core teaching mechanism is
-missing. Frozen evidence verifies accuracy and does not add required objectives.
-Do not request an unasked reverse process, extension or enhancement.
-Use blocker_issues for material defects: missing requested mechanisms, modality
-violations, opposite macro actions in one short generated shot, clear scientific
-errors, serious causal inversions, or captions that conflict with what is shown.
-Put wording tweaks, optional transitions, and acceptable simplifications in
-minor_notes. Never list an observation that requires no change as a blocker.
-Return PASS when blocker_issues is empty, including when minor_notes is nonempty.
-Independently
-verify the scene contracts before generation. Reject a continuity link if it names a different physical subject or an incompatible opening pose. Check that each opening state contains
-only features already present before the described action. If both opening fields
-are provided, compare their biology and visible pose, accepting paraphrases but
-rejecting conflicting states or premature action. Check that transitions end
-in the right visual state, with no premature result or contradictory condition text.
-Review route choices using the provided taxonomy and shared entity style. Catch
-mistimed captions and opposed physical actions in one short generated scene. Do not
-demand optional material mentioned in the frozen evidence."""
-PLAN_AUDIT += "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + CAUSAL_SEQUENCE + "\n" + MICROSCOPIC_STRUCTURE + """
-Reject a dependent macro outcome placed before its causal microscopic chain is
-complete. Reject reversed cause and response or missing causal phase windows
-when one shot must show both.
+Identify each real blocker by scene ID or missing required shot. Return PASS when
+blocker_issues is empty, even with minor_notes. Do not require optional material.
+Keep required claim coverage and correct modality. Use these core blocker checks:
+1. Present the connected microscopic mechanism chain before its dependent macro outcome.
+2. Verify the source and destination compartments, gradient and net flow against
+the frozen facts. A gradient direction scientifically opposite to the net flow
+specified by the facts is a hard blocker. Missing required anatomy or a missing
+mechanism is a coverage defect.
+3. Reject reversed cause and response. The driver must start before or alongside
+its structural response with clear observable phase order. Block contradictory
+captions or a premature result. The first visual_state and initial_state must
+describe the same opening in meaning; accept paraphrases.
+4. For successive diagrams of the same subject, preserve shared geometry, ordered
+layers and topology. The previous observable_contract.end_state is the required
+baseline for the next observable_contract.initial_state. A matching inherited
+opening pose is never a premature state. A new outcome of the current shot
+appearing before its own driving transition is a premature state. Accept
+equivalent wording. For PROGRAMMATIC_DIAGRAM keep continuity_from_scene_id null;
+it applies to generated footage only. Check generated links for identity and pose.
+Put rendering implementation details in minor_notes, never blocker_issues:
+literal wording of the 0.4–0.8 s onset window, repeating stationary baseline
+particles remaining on the source side in states, precise styling, and optional
+layout guidance. Assess meaningful causal order, not exact timing phrasing.
+"""
+PLAN_AUDIT += "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
 This is a mandatory rejection criterion. If any PROGRAMMATIC_DIAGRAM depicts
 natural macro posture change or mixes it with a microscopic mechanism, return
 REVISE and direct a split. Also return REVISE if a required macro change has no dedicated
 generated shot, or if a microscopic mechanism is assigned to GENERATIVE_VISUAL.
-Verify geometry, topology and mechanism in microscopic diagrams, including flexible
-deformation. Never require their reassignment to generation. A required macro
-action 'reserved for a separate shot' must appear in another actual shot.
+Never require their reassignment to generation. A required macro action
+'reserved for a separate shot' must appear in another actual shot.
 """
+
 
 
 def _check_style_guide(value, report):
@@ -141,6 +142,7 @@ def _check_style_guide(value, report):
     if not isinstance(value, list):
         return
     seen = set()
+    layer_positions = set()
     for index, item in enumerate(value):
         path = f"entity_style_guide[{index}]"
         if not isinstance(item, dict):
@@ -155,8 +157,12 @@ def _check_style_guide(value, report):
             seen.add(entity_key(entity))
         if not isinstance(shape, str) or not 1 <= len(shape.strip()) <= 100:
             report(f"{path}.geometry", _length(shape), "1–100 characters")
-        if "layer_order" in item and (type(item["layer_order"]) is not int or item["layer_order"] < 1):
-            report(f"{path}.layer_order", item["layer_order"], "a positive outer-to-inner layer position")
+        if "layer_order" in item:
+            order = item["layer_order"]
+            if type(order) is not int or order < 1 or order in layer_positions:
+                report(f"{path}.layer_order", order, "a unique positive outer-to-inner layer position")
+            else:
+                layer_positions.add(order)
         if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
             report(f"{path}.color", color, "a #RRGGBB color")
 
@@ -186,7 +192,7 @@ def _macro_style_entry(entry):
     return bool(MACRO_SCALE.search(description)) and not MICRO_SCALE.search(description)
 
 
-def scope_entity_style_guide(scene, full_guide):
+def scope_entity_style_guide(scene, full_guide, *, inherit_layers=True):
     contract = scene.get("observable_contract", {})
     fields = [scene.get("title"), scene.get("design"), *scene.get("diagram_labels", []),
               *(contract.get(key) for key in ("initial_state", "visible_action", "end_state"))]
@@ -197,13 +203,26 @@ def scope_entity_style_guide(scene, full_guide):
     # A standalone head noun can refer to an entity only when it is unique.
     # Shared heads require a full phrase match.
     heads = [tokens[-1] for _, tokens in names if tokens]
-    return [item for item, tokens in names if tokens and (scene.get("modality_route") != DIAGRAM or not _macro_style_entry(item)) and (
+    scoped = [item for item, tokens in names if tokens and (scene.get("modality_route") != DIAGRAM or not _macro_style_entry(item)) and (
         any(phrase[i:i+len(tokens)] == tokens for phrase in mentions for i in range(len(phrase)))
         or (len(tokens) > 1 and len(tokens[-1]) >= 4 and heads.count(tokens[-1]) == 1
             and ((tokens[-1],) in mentions or
                  (scene.get("modality_route") == GENERATIVE and
                   any(tokens[-1] in phrase for phrase in mentions))))
     )]
+
+    if not inherit_layers or scene.get("modality_route") != DIAGRAM:
+        return scoped
+    if scene.get("visual_scale") != MICRO and not any(_ordered_layer(item) for item in scoped):
+        return scoped
+    layers = sorted((item for item in full_guide if _ordered_layer(item)),
+                    key=lambda item: item["layer_order"])
+    return layers + [item for item in scoped if not _ordered_layer(item)]
+
+
+def _ordered_layer(item):
+    order = item.get("layer_order")
+    return type(order) is int and order > 0 and not _macro_style_entry(item)
 
 
 MICRO, MACRO = "micro_cellular", "macro_organism"
@@ -247,7 +266,8 @@ def locked_layer_palette(scene, guide):
 
 def scene_context(scene, facts):
     guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
-    reference = scope_entity_style_guide(scene, scene.get("visual_morphology_reference", []))
+    reference = scope_entity_style_guide(scene, scene.get("visual_morphology_reference", []),
+                                         inherit_layers=False)
     ids = set(scene["observable_contract"]["claim_ids"])
     anchors = scene.get("entity_visual_anchor", {})
     visual = {}
@@ -502,7 +522,17 @@ def _normalize_plan(value, bounds=None, ceiling=10):
         changes.extend(records)
     if bounds is not None:
         changes.extend(_balance_durations(scenes, bounds, ceiling))
-    guide, palette_changes = _normalize_palette(value.get("entity_style_guide"), scenes)
+    guide = value.get("entity_style_guide")
+    if isinstance(guide, list) and any(isinstance(item, dict) and type(item.get("layer_order")) is int
+                                       and item["layer_order"] == 0 for item in guide):
+        guide = list(guide)
+        for index, item in enumerate(guide):
+            order = item.get("layer_order") if isinstance(item, dict) else None
+            if type(order) is int and order >= 0:
+                guide[index] = item | {"layer_order": order + 1}
+                changes.append({"scene_id": "storyboard", "field": f"entity_style_guide[{index}].layer_order",
+                                "before": order, "after": order + 1, "reason": "zero_based_layer_order"})
+    guide, palette_changes = _normalize_palette(guide, scenes)
     return value | {"scenes": scenes, "entity_style_guide": guide}, changes + palette_changes
 
 
@@ -902,15 +932,18 @@ colors and boundary definitions across generated views of the same subject."""
               "max_scene_duration": ceiling, "total_duration": task["duration"]}
     if duration_range is not None:
         timing["duration_range"] = duration_range
-    feedback, previous_proposal, previous_hash = None, None, None
-    structure_retries = semantic_revisions = attempt = 0
-    while True:
+    feedback, last_valid_proposal, last_invalid_proposal, previous_hash = None, None, None, None
+    semantic_feedback = None
+    structure_retries = semantic_reviews = attempt = 0
+    max_structure_retries, max_semantic_reviews, max_calls = 3, 3, 7
+    while attempt + semantic_reviews + 2 <= max_calls:
         attempt += 1
         context = {"task": task, "facts": facts, "timing": timing, "feedback": feedback}
         if morphology_reference:
             context["visual_morphology_reference"] = morphology_reference
-        if previous_proposal is not None:
-            context["previous_proposal"] = previous_proposal
+        baseline = last_valid_proposal if last_valid_proposal is not None else last_invalid_proposal
+        if baseline is not None:
+            context["previous_proposal"] = baseline
         proposal = ask("scene_plan", prompt, context)
         normalized, normalizations = _normalize_plan(proposal, duration_range, ceiling)
         proposal_hash = digest(normalized)
@@ -923,12 +956,19 @@ colors and boundary definitions across generated views of the same subject."""
         except PlanStructureError as error:
             feedback = {"kind": "structure", "scene_id": error.scene_id, "field": error.field,
                         "message": str(error), "errors": error.errors}
+            if last_valid_proposal is not None:
+                feedback["prior_semantic_feedback"] = semantic_feedback
+                feedback["instruction"] = (
+                    "Use the last structurally valid previous_proposal as the revision baseline. "
+                    "Preserve its verified structure and address the pending semantic feedback."
+                )
             quota_error = next((row for row in error.errors if row["field"] == "max_generative_scenes"), None)
             if quota_error:
                 limit = 0 if task["backend"] == "manim" else compute_max_generative_scenes(
                     limits, len(normalized["scenes"]))
                 feedback["instruction"] = (
-                    f"Use at most {limit} generated shots. Merge closely coupled same-phase mechanisms "
+                    (feedback.get("instruction", "") + " ").lstrip()
+                    + f"Use at most {limit} generated shots. Merge closely coupled same-phase mechanisms "
                     "for the same subject and keep scientifically faithful abstract mechanisms in diagrams."
                 )
             if proposal_hash == previous_hash:
@@ -941,12 +981,17 @@ colors and boundary definitions across generated views of the same subject."""
                     event("scene_plan", "DUPLICATE_PROPOSAL", {"attempt": attempt, "sha256": proposal_hash})
             if event:
                 event("scene_plan", "REJECTED", {"attempt": attempt, **feedback})
-            if structure_retries >= 3:
+            if structure_retries >= max_structure_retries or attempt + semantic_reviews + 2 > max_calls:
                 raise
             structure_retries += 1
-            previous_proposal, previous_hash = proposal, proposal_hash
+            if isinstance(proposal, dict) and proposal:
+                last_invalid_proposal = proposal
+            previous_hash = proposal_hash
             continue
 
+        last_valid_proposal = normalized
+        previous_hash = proposal_hash
+        semantic_reviews += 1
         audit_task = {key: task[key] for key in ("request", "duration", "audience", "language",
                                                 "backend", "require_mixed") if key in task}
         audit_task["scene_max_duration"] = ceiling
@@ -960,7 +1005,7 @@ colors and boundary definitions across generated views of the same subject."""
         raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
         audit = _grade_plan_audit(raw_audit)
         if event:
-            event("scene_plan_review", audit["decision"], {"attempt": attempt, **quota, **audit})
+            event("scene_plan_review", audit["decision"], {"attempt": attempt, "semantic_review_round": semantic_reviews, **quota, **audit})
         if audit["decision"] == "PASS":
             return storyboard | {"review": audit}
         issues = audit["blocker_issues"]
@@ -975,7 +1020,7 @@ colors and boundary definitions across generated views of the same subject."""
             )
         if event:
             event("scene_plan", "REJECTED", {"attempt": attempt, **feedback})
-        if semantic_revisions >= 2:
+        semantic_feedback = feedback
+        if semantic_reviews >= max_semantic_reviews or attempt + semantic_reviews + 2 > max_calls:
             raise ValueError("Independent storyboard audit: " + str(issues))
-        semantic_revisions += 1
-        previous_proposal, previous_hash = proposal, proposal_hash
+    raise ValueError("Storyboard planning exhausted its call budget")

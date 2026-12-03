@@ -78,11 +78,13 @@ def test_plan_prompts_enforce_internal_organelle_completeness_and_cross_scene_lo
     def ask(purpose, prompt, context):
         called.append(purpose)
         normalized = " ".join(prompt.split())
-        for item in ("core internal compartment", "outside-to-inside layer_order",
+        requirements = (("Missing required anatomy", "shared geometry, ordered layers and topology",
+                         "clear observable phase order") if purpose == "scene_plan_review"
+                        else ("core internal compartment", "outside-to-inside layer_order",
                      "simpler subject never override the frozen facts",
                      "same baseline rigid outline dimensions and frame center",
-                     "name every structural layer", "clear outward expansion",
-                     "arrow-only substitute"):
+                     "Name every structural layer", "clear outward expansion"))
+        for item in requirements:
             assert item in normalized
         if purpose == "scene_plan":
             return authored

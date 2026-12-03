@@ -52,8 +52,8 @@ def test_plan_decouples_structural_and_semantic_retries():
     invalid["scenes"][0]["states"][1]["start"] = 4
     for num_invalid, audits in [
         (1, [{"decision": "REVISE", "issues": ["scene_01 begins in the result pose."]}, {"decision": "PASS"}]),
-        (3, [{"decision": "REVISE", "issues": ["scene_01 begins in the result pose."]},
-             {"decision": "REVISE", "issues": ["scene_01 action needs clarification."]}, {"decision": "PASS"}]),
+        # Three malformed proposals still leave room for two audits under the seven-call cap.
+        (3, [{"decision": "REVISE", "issues": ["scene_01 begins in the result pose."]}, {"decision": "PASS"}]),
     ]:
         planners = iter([invalid] * num_invalid + [contradictory] * (len(audits) - 1) + [valid])
         count = {"scene_plan": 0, "scene_plan_review": 0}

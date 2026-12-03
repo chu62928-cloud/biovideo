@@ -23,13 +23,17 @@ def test_plan_prompts_enforce_compartment_localization_solute_contrast_and_geome
     def ask(stage, prompt, context):
         observed.append(stage)
         flattened = " ".join(prompt.split())
-        for phrase in ("in states and observable_contract", "higher concentration of impermeant solute",
+        phrases = (("source and destination compartments, gradient and net flow", "preserve shared geometry",
+                    "matching inherited opening pose is never a premature state",
+                    "For PROGRAMMATIC_DIAGRAM keep continuity_from_scene_id null") if stage == "scene_plan_review"
+                   else ("in states and observable_contract", "higher concentration of impermeant solute",
                        "solvent source compartment, path through the boundary, and destination compartment",
                        "stationary baseline particles remaining on the source side",
                        "share of interior space", "outer geometry primitive and baseline aspect ratio",
                        "previous end-state attachment and containment into the next initial_state",
                        "For PROGRAMMATIC_DIAGRAM keep continuity_from_scene_id null",
-                       "without requiring the new shot to replay the transition already shown"):
+                       "without requiring the new shot to replay the transition already shown"))
+        for phrase in phrases:
             assert phrase in flattened
         if stage == "scene_plan":
             return {"scenes": [scene] * 3, "entity_style_guide": guide}

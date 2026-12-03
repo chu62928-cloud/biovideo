@@ -68,8 +68,11 @@ def test_plan_prompts_enforce_contiguous_micro_before_macro_and_causal_phases():
 
     def ask(stage, prompt, _context):
         stages.append(stage)
-        for requirement in ("connected microscopic mechanism shots", "before the dependent macro outcome",
-                            "Phase 1 starts the", "Phase 2 visibly shows", "observable_contract.visible_action"):
+        requirements = (("connected microscopic mechanism chain", "dependent macro outcome",
+                         "driver must start before or alongside") if stage == "scene_plan_review"
+                        else ("connected microscopic mechanism shots", "before the dependent macro outcome",
+                              "Phase 1 starts the", "Phase 2 visibly shows", "observable_contract.visible_action"))
+        for requirement in requirements:
             assert requirement in prompt
         if stage == "scene_plan_review":
             assert "Reject reversed cause and response" in prompt
