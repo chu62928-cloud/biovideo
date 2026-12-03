@@ -1,0 +1,589 @@
+"""Compile validated diagrams to bounded, audited Manim scenes."""
+from collections import defaultdict
+from dataclasses import dataclass
+from itertools import product
+import math
+import re
+
+from .diagram_ir import validate_diagram_ir
+
+
+class DiagramLayoutError(ValueError):
+    """A valid declaration cannot fit the current deterministic layout."""
+
+
+@dataclass(frozen=True)
+class Shape:
+    kind: str
+    x: float
+    y: float
+    width: float
+    height: float
+
+    def outline(self):
+        if self.kind == "ellipse" or self.kind == "circle":
+            points = [(math.cos(i*math.tau/48), math.sin(i*math.tau/48)) for i in range(48)]
+        elif self.kind == "detached_organic":
+            points = organic_vertices()
+        elif self.kind == "rounded_rect":
+            radius = min(.14, self.width/6, self.height/6)
+            return [(self.x + sx*(self.width/2-radius) + radius*math.cos(angle),
+                     self.y + sy*(self.height/2-radius) + radius*math.sin(angle))
+                    for sx, sy, start in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270))
+                    for angle in (math.radians(start+step*15) for step in range(7))]
+        elif self.kind == "triangle":
+            points = [(0, 1), (-1, -1), (1, -1)]
+        elif self.kind == "diamond":
+            points = [(0, 1), (-1, 0), (0, -1), (1, 0)]
+        else:
+            points = [(-1,-1), (1,-1), (1,1), (-1,1)]
+        return [(self.x+u*self.width/2, self.y+v*self.height/2) for u,v in points]
+
+
+def organic_vertices():
+    return [(1, .52), (.88, .83), (.55, 1), (.22, .92), (-.22, .91), (-.61, 1),
+            (-.9, .82), (-1, .48), (-.9, 0), (-1, -.48), (-.82, -.87), (-.48, -1),
+            (0, -.89), (.48, -1), (.83, -.87), (1, -.48)]
+
+
+def point(x, y):
+    return repr([round(x, 5), round(y, 5), 0])
+
+
+def norm_color(color):
+    return repr(color.upper())
+
+
+def geometry(ir, states):
+    archetype = ir["archetype"]
+    if archetype == "nested_compartments":
+        result = {}
+        parent = Shape("rounded_rect", 0, 0, 4.4, 3)
+        for i, row in enumerate(ir["compartments"]):
+            state = states[row["id"]]
+            kind = row["shape"]
+            if i == 0:
+                factor = {"expanded": 1.0, "normal": 1.0, "shrunk": .82}[state]
+                width, height = 4.4*factor, 3*factor
+            elif state == "flush_to_parent":
+                width, height, kind = parent.width-.055, parent.height-.055, parent.kind
+            else:
+                factor = {"expanded": .87, "normal": .77, "shrunk": .64, "detached_organic": .62}[state]
+                # Higher layer counts need useful interior space and distinct visible strokes.
+                if len(ir["compartments"]) >= 4 and state == "normal":
+                    factor = .82
+                width, height = parent.width*factor, parent.height*factor
+                if state == "detached_organic":
+                    kind = state
+            parent = Shape(kind, 0, 0, width, height)
+            result[row["id"]] = parent
+        return result
+    if archetype == "split_membrane":
+        vertical = ir["orientation"] == "vertical"
+        return {name: Shape("rectangle", sign*1.35 if vertical else 0, 0 if vertical else -sign*.8,
+                            2.7 if vertical else 5.4, 3.2 if vertical else 1.6)
+                for name, sign in (("side_a", -1), ("side_b", 1))}
+    n = len(ir["nodes"])
+    rows = 1 if n <= 3 else 2
+    cols = math.ceil(n/rows)
+    return {row["id"]: Shape(row["shape"], (index%cols-(cols-1)/2)*1.75,
+                             (.52 if index//cols == 0 else -.65) if rows == 2 else 0, .83, .83)
+            for index, row in enumerate(ir["nodes"])}
+
+
+def segment_distance(p, a, b):
+    x, y = b[0]-a[0], b[1]-a[1]
+    length = x*x+y*y
+    t = max(0, min(1, ((p[0]-a[0])*x+(p[1]-a[1])*y)/length)) if length else 0
+    return math.hypot(p[0]-a[0]-t*x, p[1]-a[1]-t*y)
+
+
+def boundary(shape):
+    points = shape.outline()
+    return list(zip(points, points[1:]+points[:1]))
+
+
+def inside(p, edges):
+    x, y = p
+    return sum((a[1] > y) != (b[1] > y) and x < a[0] + (b[0]-a[0])*(y-a[1])/(b[1]-a[1])
+               for a,b in edges) % 2 == 1
+
+
+def halton(index, base):
+    factor, result = 1, 0
+    while index:
+        index, digit = divmod(index, base)
+        factor /= base
+        result += digit*factor
+    return result
+
+
+def shape_expr(shape, color, *, fill=.22, stroke=3, z=0):
+    kind = shape.kind
+    if kind == "detached_organic":
+        vertices = [point(x, y) for x,y in shape.outline()]
+        expr = f"VMobject().set_points_smoothly([{', '.join(vertices+[vertices[0]])}])"
+    elif kind == "rounded_rect":
+        expr = (f"RoundedRectangle(width={shape.width:.5f}, height={shape.height:.5f}, "
+                f"corner_radius={min(.14, shape.width/6, shape.height/6):.5f})")
+    elif kind in {"ellipse", "circle", "rectangle"}:
+        expr = f"{'Rectangle' if kind == 'rectangle' else 'Ellipse'}(width={shape.width:.5f}, height={shape.height:.5f})"
+    elif kind == "triangle":
+        expr = f"Triangle().scale({shape.width/1.73:.5f})"
+    else:
+        rotation = ".rotate(PI/4)" if kind == "diamond" else ""
+        expr = f"Square(side_length={shape.width:.5f}){rotation}"
+    if kind != "detached_organic":
+        expr += f".move_to({point(shape.x, shape.y)})"
+    col = norm_color(color)
+    return f"{expr}.set_fill({col}, {fill}).set_stroke({col}, {stroke}).set_z_index({z})"
+
+
+def particle_expr(shape, color, p):
+    if shape == "circle":
+        return f"Dot({point(*p)}, radius=.107, color={norm_color(color)}).set_z_index(10)"
+    return shape_expr(Shape(shape, *p, .19, .19), color, fill=1, stroke=0, z=10)
+
+
+def _channel_slots(ir):
+    slots = {}
+    count = len(ir.get("channels", []))
+    for index, row in enumerate(ir.get("channels", [])):
+        slots[row["id"]] = (index-(count-1)/2) * (.78 if ir["orientation"] == "vertical" else 1.1)
+    return slots
+
+
+def _on_divider(ir, across, along):
+    return (across, along) if ir["orientation"] == "vertical" else (along, across)
+
+
+@dataclass
+class Particle:
+    name: str
+    row: dict
+    host: str
+    position: tuple
+
+
+class DiagramCompiler:
+    def __init__(self, ir, seconds):
+        self.ir = ir
+        self.frames = round(seconds*30)
+        if self.frames <= 0 or abs(self.frames/30-seconds) > .02:
+            raise DiagramLayoutError("Scene duration is not representable at 30 fps")
+        self.rows = {row["id"]: row for field in ("compartments", "nodes", "channels", "particle_populations")
+                     for row in ir.get(field, [])}
+        self.states = {row["id"]: row["initial_state"] for row in ir.get("compartments", []) if "initial_state" in row}
+        self.shapes = geometry(ir, self.states)
+        self.names = {key: f"shape_{index}" for index,key in enumerate(self.shapes)}
+        self.slots = _channel_slots(ir)
+        self.lines = ["from manim import *", "", "", "class Lesson(Scene):", "    def construct(self):"]
+        self.actions = defaultdict(list)
+        self.initial = []
+        self.particles = []
+        self.force_anchors = {}
+        self.positions = {key: (shape.x, shape.y) for key, shape in self.shapes.items()}
+        self.node_changes = defaultdict(list)
+        self.initial_shapes = self.shapes.copy()
+        self.future = [self.shapes]
+        future_states = self.states.copy()
+        for event in ir["events"]:
+            if event["type"] == "compartment_transform":
+                future_states[event["target_id"]] = event["to_state"]
+                self.future.append(geometry(ir, future_states))
+        self.profiles = [{key: boundary(shape) for key, shape in stage.items()} for stage in self.future]
+
+    def emit(self, line):
+        self.lines.append("        " + line)
+
+    def add_shape(self, name, expression, initial=True):
+        self.emit(f"{name} = {expression}")
+        if initial:
+            self.initial.append(name)
+
+    def timing(self, event):
+        start, end = (round(event[field]*self.frames) for field in ("start_frac", "end_frac"))
+        if end-start < 2:
+            raise DiagramLayoutError(f"Event {event['id']} is too short at 30 fps")
+        return start, end
+
+    def shape(self, key, shape):
+        if self.ir["archetype"] == "split_membrane":
+            fill = Shape(shape.kind, shape.x, shape.y, shape.width-.045, shape.height-.045)
+            return shape_expr(fill, self.rows[key]["color"], fill=.36, stroke=0, z=0)
+        return shape_expr(shape, self.rows[key]["color"], fill=.54, stroke=4, z=self.rows[key].get("layer_order", 1))
+
+    def build_structures(self):
+        for key, shape in self.shapes.items():
+            self.add_shape(self.names[key], self.shape(key, shape))
+        if self.ir["archetype"] != "split_membrane":
+            return
+        self.add_shape("main_frame", shape_expr(Shape("rounded_rect", 0, 0, 5.4, 3.2),
+                                                 "#94A9BF", fill=0, z=1))
+        barrier = self.ir["barrier"]
+        vertical = self.ir["orientation"] == "vertical"
+        length = 1.6 if vertical else 2.7
+        # Break the divider at each channel so the transport path stays visible.
+        gaps = [-length] + [v for center in self.slots.values() for v in (center-.23, center+.23)] + [length]
+        for side in ((-.07, .07) if barrier["style"] == "bilayer" else (0,)):
+            for lo, hi in zip(gaps[::2], gaps[1::2]):
+                line = "Line" if barrier["style"] == "bilayer" else "DashedLine"
+                name = f"barrier_{len(self.initial)}"
+                self.add_shape(name, f"{line}({point(*_on_divider(self.ir, side, lo))}, "
+                                     f"{point(*_on_divider(self.ir, side, hi))}, "
+                                     f"color={norm_color(barrier['color'])}, stroke_width=3).set_z_index(2)")
+        for index, row in enumerate(self.ir["channels"]):
+            key = row["id"]
+            self.names[key] = f"gate_{index}"
+            self.add_shape(self.names[key], self.gate(key, row["initial_gate"]))
+
+    def gate(self, key, state):
+        along = self.slots[key]
+        color = self.rows[key]["color"]
+        gate_half_gap = .15 if state == "open" else .026
+        pairs = [(-.27, -gate_half_gap), (gate_half_gap, .27)]
+        pieces = []
+        for lo, hi in pairs:
+            p = _on_divider(self.ir, 0, along+lo)
+            q = _on_divider(self.ir, 0, along+hi)
+            pieces.append(f"Line({point(*p)}, {point(*q)}, stroke_width=14, color={norm_color(color)}).set_z_index(4)")
+        return f"VGroup({', '.join(pieces)})"
+
+    def safe_point(self, host, bound, occupied):
+        base = self.shapes.get(host)
+        if base:
+            zones = [(base.x-base.width/2, base.x+base.width/2, base.y-base.height/2, base.y+base.height/2)]
+        else:
+            zones = [(-2.6, 2.6, 1.94, 2.35), (-2.6, 2.6, -2.35, -1.94)]
+        current_edges = {key: boundary(shape) for key, shape in self.shapes.items()}
+        candidates = []
+        for index in range(1, 850):
+            x0,x1,y0,y1 = zones[(index-1) % len(zones)]
+            p = (x0+(x1-x0)*halton(index, 2), y0+(y1-y0)*halton(index, 3))
+            if not all(math.dist(p, other) >= .20 for other in occupied):
+                continue
+            if base and not inside(p, current_edges[host]):
+                continue
+            if self.ir["archetype"] == "nested_compartments" and base:
+                layers = list(self.shapes)
+                inner = layers[layers.index(host)+1:]
+                if any(inside(p, current_edges[key]) for key in inner):
+                    continue
+            stages = zip(self.future, self.profiles)
+            clearance = math.inf
+            for stage, outlines in stages:
+                q = self.map_particle(p, base, stage.get(host)) if bound and base else p
+                if base and not inside(q, outlines[host]):
+                    clearance = 0
+                    break
+                clearance = min(clearance, *(segment_distance(q, a, b)
+                                             for edges in outlines.values() for a,b in edges))
+                if clearance < .40:
+                    break
+            if clearance >= .40:
+                candidates.append(p)
+                if len(candidates) >= 10:
+                    break
+        if not candidates:
+            raise DiagramLayoutError(f"No safe particle position in {host}; reduce density or use a larger host")
+        return max(candidates, key=lambda p: min((math.dist(p, q) for q in occupied), default=0))
+
+    @staticmethod
+    def map_particle(p, source, target):
+        return (target.x+(p[0]-source.x)*target.width/source.width,
+                target.y+(p[1]-source.y)*target.height/source.height)
+
+    def build_particles(self):
+        for row in self.ir["particle_populations"]:
+            for _ in range(row["count"]):
+                host = row["host_id"]
+                p = self.safe_point(host, row["bound_to_host"], [item.position for item in self.particles])
+                name = f"particle_{len(self.particles)}"
+                self.add_shape(name, particle_expr(row["shape"], row["color"], p))
+                self.particles.append(Particle(name, row, host, p))
+
+    def schedule(self, start, end, expression):
+        target = re.match(r"(?:(?:Transform|GrowArrow|FadeIn)\()?([a-zA-Z_]\w*)", expression)[1]
+        self.actions[target].append((start, end, expression))
+
+    def flux(self, event, start, end):
+        matches = [p for p in self.particles if p.row["id"] == event["species_id"] and p.host == event["from_host"]]
+        selected = matches[2:2+event["count"]]
+        if len(selected) != event["count"]:
+            raise DiagramLayoutError("No available transport population")
+        for index, item in enumerate(selected):
+            dest = event["to_host"]
+            target = self.safe_point(dest, False, [p.position for p in self.particles])
+            wave = index % event["waves"]
+            offset = round((end-start)*.18*wave)
+            stop = end - round((end-start)*.18*(event["waves"]-1-wave))
+            begin = start + offset
+            if "through_channel" in event:
+                mid = round((stop+begin)/2)
+                slot = self.slots[event["through_channel"]]
+                # Pass through the real opening before spreading into the destination.
+                self.schedule(begin, mid, f"{item.name}.animate.move_to({point(*_on_divider(self.ir, 0, slot))})")
+                self.schedule(mid, stop, f"{item.name}.animate.move_to({point(*target)})")
+            else:
+                self.schedule(begin, stop, f"{item.name}.animate.move_to({point(*target)})")
+            item.host, item.position = dest, target
+
+    def transform(self, event, start, end):
+        self.states[event["target_id"]] = event["to_state"]
+        target = geometry(self.ir, self.states)
+        for key, updated in target.items():
+            old = self.shapes[key]
+            if old == updated:
+                continue
+            self.schedule(start, end, f"Transform({self.names[key]}, {self.shape(key, updated)})")
+            for item in self.particles:
+                if item.host == key and item.row["bound_to_host"]:
+                    item.position = self.map_particle(item.position, old, updated)
+                    self.schedule(start, end, f"{item.name}.animate.move_to({point(*item.position)})")
+        self.shapes = target
+
+    def forces(self, event, start, end):
+        shape = self.shapes[event["target_id"]]
+        inside_wall = event["placement"] == "inside_wall"
+        outward = event["direction"] == "outward"
+        for i, (ux, uy) in enumerate(((-1,0), (1,0), (0,1), (0,-1))):
+            edge = (shape.x + ux*(shape.width/2), shape.y + uy*(shape.height/2))
+            tip = (edge[0]+ux*(-.055 if inside_wall else .055), edge[1]+uy*(-.055 if inside_wall else .055))
+            foot = (tip[0]+ux*(-.48 if inside_wall else .48), tip[1]+uy*(-.48 if inside_wall else .48))
+            a,b = (foot, tip) if inside_wall == outward else (tip, foot)
+            name = f"force_{start}_{i}_{len(self.actions)}"
+            self.add_shape(name, f"Arrow({point(*a)}, {point(*b)}, buff=0, stroke_width=4.5, "
+                                 f"color={norm_color(event['color'])}, max_tip_length_to_length_ratio=.28).set_z_index(11)", False)
+            self.schedule(start, end, f"GrowArrow({name})")
+            if i == 1:
+                self.force_anchors[event["id"]] = ((a[0]+b[0])/2, (a[1]+b[1])/2)
+
+    def interact(self, event, start, end):
+        actor, target = event["actor_id"], event["target_id"]
+        a, b = self.positions[actor], self.positions[target]
+        dx, dy = a[0]-b[0], a[1]-b[1]
+        length = math.hypot(dx, dy) or 1
+        action = event["action"]
+        if action == "conform_change":
+            shape = self.shapes[target]
+            changed = Shape("ellipse" if shape.kind != "ellipse" else "rounded_rect",
+                            *b, shape.width*1.3, shape.height*.75)
+            self.schedule(start, end, f"Transform({self.names[target]}, {self.shape(target, changed)})")
+            self.shapes[target] = changed
+            self.node_changes[target].append((start, end, changed))
+        else:
+            distance = 1.5 if action == "release" else .67
+            p = (b[0]+dx/length*distance, b[1]+dy/length*distance)
+            self.schedule(start, end, f"{self.names[actor]}.animate.move_to({point(*p)})")
+            self.positions[actor] = p
+            old = self.shapes[actor]
+            changed = Shape(old.kind, *p, old.width, old.height)
+            self.shapes[actor] = changed
+            self.node_changes[actor].append((start, end, changed))
+
+    def states_at(self, frame):
+        states = {row["id"]: row["initial_state"] for row in self.ir.get("compartments", [])
+                  if "initial_state" in row}
+        for event in self.ir["events"]:
+            if event["type"] == "compartment_transform" and round(event["end_frac"]*self.frames) <= frame:
+                states[event["target_id"]] = event["to_state"]
+        return states
+
+    def build_events(self):
+        for event in self.ir["events"]:
+            start, end = self.timing(event)
+            kind = event["type"]
+            if kind == "flux":
+                self.flux(event, start, end)
+            elif kind == "compartment_transform":
+                self.transform(event, start, end)
+            elif kind == "boundary_forces":
+                self.forces(event, start, end)
+            elif kind == "gate_change":
+                key = event["channel_id"]
+                self.schedule(start, end, f"Transform({self.names[key]}, {self.gate(key, event['to_gate'])})")
+            else:
+                self.interact(event, start, end)
+
+    def compile(self):
+        self.build_structures()
+        self.build_particles()
+        self.opening_particles = [Particle(p.name, p.row, p.host, p.position) for p in self.particles]
+        self.build_events()
+        self.build_callouts()
+        self.emit(f"self.add({', '.join(self.initial)})")
+        self.emit_timeline()
+        return "\n".join(self.lines) + "\n"
+
+    def build_callouts(self):
+        # Implemented below with routed, geometric anchors.
+        _build_callouts(self)
+
+    def emit_timeline(self):
+        # A single delayed track owns each object for the entire timeline.
+        tracks = []
+        for target, windows in self.actions.items():
+            parts, cursor = [], 0
+            for start, end, animation in sorted(windows):
+                if start < cursor or end <= start:
+                    raise DiagramLayoutError(f"Overlapping or empty animation for {target}")
+                if start > cursor:
+                    parts.append(f"Wait({(start-cursor)/30:.8f})")
+                parts.append(f"AnimationGroup({animation}, run_time={(end-start)/30:.8f})")
+                cursor = end
+            if cursor < self.frames:
+                parts.append(f"Wait({(self.frames-cursor)/30:.8f})")
+            tracks.append(f"Succession({', '.join(parts)})" if len(parts) > 1 else parts[0])
+        if not tracks:
+            self.emit(f"self.wait({self.frames/30:.8f})")
+            return
+        self.emit("self.play(AnimationGroup(")
+        for track in tracks:
+            self.emit(f"    {track},")
+        self.emit(f"    lag_ratio=0), run_time={self.frames/30:.8f})")
+
+
+def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=()):
+    normalized = validate_diagram_ir(ir)
+    if normalized["archetype"] == "unsupported":
+        raise DiagramLayoutError("Unsupported diagram archetype")
+    if registry is not None:
+        registry.lock(normalized, style_guide)
+    return DiagramCompiler(normalized, expected_duration).compile()
+
+
+def _separated_rows(desired):
+    values = []
+    for y in sorted(desired, reverse=True):
+        values.append(min(2., y, values[-1]-.68 if values else 2.))
+    if values and values[-1] < -2:
+        shift = -2-values[-1]
+        values = [value+shift for value in values]
+    if values and values[0] > 2:
+        raise DiagramLayoutError("Too many labels on one side")
+    return values
+
+
+def _crosses(a, b, c, d):
+    def turn(p, q, r):
+        return (q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0])
+    return (turn(a,b,c)*turn(a,b,d) <= 0 and turn(c,d,a)*turn(c,d,b) <= 0
+            and all(max(min(a[k],b[k]),min(c[k],d[k])) <= min(max(a[k],b[k]),max(c[k],d[k]))
+                    for k in (0,1)))
+
+
+def _shape_anchor(shape, side, fraction):
+    edges = boundary(shape)
+    y = shape.y + fraction*shape.height/2
+    xs = [a[0]+(b[0]-a[0])*(y-a[1])/(b[1]-a[1]) for a,b in edges if min(a[1],b[1]) <= y < max(a[1],b[1])]
+    return side*max((side*x for x in xs), default=side*shape.x), y
+
+
+def _build_callouts(compiler):
+    ir = compiler.ir
+    events = {event["id"]: event for event in ir["events"]}
+    callouts = list(ir["callouts"])
+    labelled = {label["target_id"] for label in callouts}
+    for event in events.values():
+        if event["type"] == "boundary_forces" and event.get("label") and event["id"] not in labelled:
+            callouts.append({"target_id": event["id"], "text": event["label"], "appear_frac": event["end_frac"]})
+    if len(callouts) > 6:
+        raise DiagramLayoutError("Too many callouts")
+    if not callouts:
+        return
+    positions = {p.name: p.position for p in compiler.particles}
+    rows = []
+    for index, label in enumerate(sorted(callouts, key=lambda row: (row["target_id"], row["text"]))):
+        key = label["target_id"]
+        event = events.get(key)
+        target = (event.get("target_id", event.get("channel_id", key))
+                  if event and event["type"] != "boundary_forces" else key)
+        if key in compiler.force_anchors:
+            x,y = compiler.force_anchors[key]
+            options = [(1, (x,y), None, 0)]
+        elif target in compiler.initial_shapes:
+            shape = compiler.initial_shapes[target]
+            options = [(side, _shape_anchor(shape, side, fraction), target, fraction)
+                       for fraction in (.54, -.54, .0, .77, -.77, .27, -.27)
+                       for side in (-1,1) if side*shape.x >= 0]
+        elif target in compiler.slots:
+            anchor = _on_divider(ir, 0, compiler.slots[target]+.23)
+            options = [(side, anchor, None, 0) for side in (-1,1)]
+        elif ir.get("barrier", {}).get("id") == target:
+            extent = 1.6 if ir["orientation"] == "vertical" else 2.7
+            options = [(side, _on_divider(ir, .07*side, along*extent), None, 0)
+                       for along in (.85, -.85, .65, -.65) for side in (-1,1)]
+        else:
+            options = [(1 if p.position[0]>=0 else -1, p.position, None, 0)
+                       for p in compiler.opening_particles if p.row["id"] == target
+                       and p.position == positions[p.name]]
+        if not options:
+            raise DiagramLayoutError(f"No stationary callout anchor for {key}")
+        rows.append((index, label, options))
+    solution = None
+    from itertools import islice
+    particles = [p.position for p in compiler.opening_particles]
+    for choices in islice(product(*(options for _,_,options in rows)), 20000):
+        if any(sum(choice[0] == side for choice in choices) > 6 for side in (-1,1)):
+            continue
+        located = []
+        for side in (-1,1):
+            group = sorted([(index,label,choice) for (index,label,_),choice in zip(rows, choices)
+                            if choice[0] == side], key=lambda item: -item[2][1][1])
+            for (index,label,choice),y in zip(group,_separated_rows([item[2][1][1] for item in group])):
+                near = (side*3.80, y)
+                far = choice[1]
+                located.append((index,label,choice,near,far))
+        if any(_crosses(a,b,c,d) for i,(_,_,_,a,b) in enumerate(located)
+               for _,_,_,c,d in located[i+1:]):
+            continue
+        if any(math.dist(p,b)>.10 and segment_distance(p,a,b)<.15
+               for _,_,_,a,b in located for p in particles):
+            continue
+        solution = located
+        break
+    if solution is None:
+        raise DiagramLayoutError("No non-crossing callout layout clear of stationary particles")
+    for index,label,(side,_,key,fraction),near,far in solution:
+        label_name, leader = f"label_{index}",f"leader_{index}"
+        appear = round(label["appear_frac"]*compiler.frames)
+        event = events.get(label["target_id"])
+        if event and event["type"] == "boundary_forces":
+            appear = max(appear, round(event["end_frac"]*compiler.frames))
+        initial = appear == 0
+        if key and appear:
+            stage_states = compiler.states_at(appear)
+            shape = geometry(ir, stage_states)[key]
+            for _, stop, changed in compiler.node_changes[key]:
+                if stop <= appear:
+                    shape = changed
+            far = _shape_anchor(shape, side, fraction)
+        compiler.add_shape(label_name, f"Text({label['text']!r}, font_size=22, color='#F8FAFC')"
+                           f".next_to({point(side*3.95, near[1])}, {'RIGHT' if side>0 else 'LEFT'}, buff=0).set_z_index(20)", initial)
+        compiler.add_shape(leader, _leader(near,far), initial)
+        if not initial:
+            if appear >= compiler.frames:
+                raise DiagramLayoutError("Callout has no visible interval")
+            compiler.schedule(appear, min(appear+5,compiler.frames), f"FadeIn({label_name})")
+            compiler.schedule(appear, min(appear+5,compiler.frames), f"FadeIn({leader})")
+        if key:
+            for start, end, updated in compiler.node_changes[key]:
+                if start >= appear:
+                    compiler.schedule(start, end, f"Transform({leader}, {_leader(near, _shape_anchor(updated, side, fraction))})")
+            states = compiler.states_at(appear)
+            old = geometry(ir, states)[key]
+            for change in ir["events"]:
+                if change["type"] != "compartment_transform":
+                    continue
+                start,end = compiler.timing(change)
+                if start < appear:
+                    continue
+                states[change["target_id"]] = change["to_state"]
+                updated = geometry(ir, states)[key]
+                if updated != old:
+                    compiler.schedule(start,end,f"Transform({leader}, {_leader(near, _shape_anchor(updated, side, fraction))})")
+                    old = updated
+
+
+def _leader(near, far):
+    return f"Line({point(*near)}, {point(*far)}, stroke_width=2, color='#CBD5E1').set_z_index(8)"

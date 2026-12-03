@@ -9,6 +9,8 @@ import requests
 from openai import APIError
 
 from .code2video_adapter import probe
+from .diagram_compiler import compile_diagram_ir_to_manim
+from .diagram_ir import IR_PROMPT, SharedDiagramRegistry, validate_diagram_ir
 from .diagram_renderer import (diagram_prompt, normalized_code_sha256, render_diagram,
                                unwrap_code_fence, validate_manim)
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg
@@ -66,6 +68,7 @@ class LessonRun:
         self.compiler = VisualSpecCompiler(self.ask)
         self.morphology_report = {}
         self.future_generated_scenes = 0
+        self.diagram_registry_path = self.root / "diagram_registry.json"
 
     @property
     def approved_entity_anchors(self):
@@ -221,7 +224,7 @@ class LessonRun:
             self.state.event("diagram_repair_followup", "SELECTED", details | {"route": route}, sid)
             self.state.event("repair_route", "SELECTED", details | {"route": route, "category": category}, sid)
             after = self.evaluate(scene | {"visual_morphology_reference": blueprint}, facts, folder, working, route)
-            advance = advance_working(working, after, check) or (
+            advance = advance_working(working, after, check) or self.improves_diagram_l0(working, after) or (
                 after["passed"] and all(after["checks"].get(k) is True
                                        for k, v in working["checks"].items() if v is True))
             decision = details | {"route": route, "category": category,
@@ -382,7 +385,7 @@ class LessonRun:
         decision = {"route": route, "category": category, "working_sha256": working.get("video_sha256")}
         self.state.event("repair_route", "SELECTED", decision, sid)
         after = self.evaluate(scene, facts, folder, working | (failure_feedback or {}), route)
-        advance = advance_working(working, after, before_key) or (
+        advance = advance_working(working, after, before_key) or self.improves_diagram_l0(working, after) or (
             after["passed"] and not working["passed"] and
             all(after["checks"].get(k) is True for k, v in working["checks"].items() if v is True))
         decision.update(status="COMMITTED" if advance else "ROLLED_BACK",
@@ -487,6 +490,82 @@ class LessonRun:
             errors.append(record)
         return errors
 
+    def improves_diagram_l0(self, before, after):
+        if after.get("diagram_pipeline") != "ir_compiler" or not after.get("video"):
+            return False
+        previous, current = before.get("l0") or {}, after.get("l0") or {}
+        if not previous or not current or previous.get("passed"):
+            return False
+        if any(current["checks"].get(key) is not True for key, passed in previous["checks"].items()
+               if passed is True):
+            return False
+        return len((current.get("in_canvas") or {}).get("issues", [])) < len(
+            (previous.get("in_canvas") or {}).get("issues", []))
+
+    def generate_diagram_ir(self, scene, facts, folder, before):
+        sid = scene["scene_id"]
+        registry_path = self.diagram_registry_path
+        metadata = folder / "diagram_pipeline.json"
+        if load(metadata, {}).get("pipeline") == "fallback_freeform":
+            return None
+        registry = SharedDiagramRegistry(load(registry_path, {}))
+        last = None
+        if before and before.get("attempt"):
+            last = load(self.root / before["attempt"] / "diagram_ir.json")
+        if last is None:
+            candidates = sorted(folder.parent.glob("*/diagram_ir.json"), key=lambda path: path.stat().st_mtime_ns)
+            last = load(candidates[-1]) if candidates else None
+        history = self.prior_repair_errors(folder) if before else []
+        inputs = scene_context(scene, facts) | {
+            "attempt": self.relative(folder), "expected_duration": scene["duration"],
+            "last_valid_ir": last, "repair_feedback": before.get("actionable_fix") if before else None,
+            "prior_repair_errors": history, "prior_repair_errors_sha256": digest(history),
+            "registered_diagrams": registry.entries,
+        }
+        if history:
+            save(folder / "prior_repair_errors.json", history)
+        failures = []
+        valid = False
+        for attempt in (1, 2):
+            proposal_path = folder / f"diagram_ir_candidate_{attempt}.json"
+            proposal = load(proposal_path)
+            if proposal is None:
+                proposal = self.ask("bio_diagram_ir_repair" if before or attempt > 1 else "bio_diagram_ir",
+                                    IR_PROMPT, inputs | {"generation": attempt, "validation_errors": failures})
+                save(proposal_path, proposal)
+            try:
+                ir = validate_diagram_ir(proposal)
+            except ValueError as error:
+                failures.append(str(error))
+                self.state.event("diagram_ir", "REJECTED", {"attempt": self.relative(folder), "reason": str(error)}, sid)
+                continue
+            if ir["archetype"] == "unsupported":
+                failures.append("Model declared unsupported")
+                break
+            valid = True
+            save(folder / "diagram_ir.json", ir)
+            inputs["last_valid_ir"] = ir
+            try:
+                trial = SharedDiagramRegistry(registry.entries)
+                code = compile_diagram_ir_to_manim(ir, trial, scene["duration"],
+                                                   style_guide=scene.get("entity_style_guide", []))
+            except ValueError as error:
+                failures.append(str(error))
+                self.state.event("diagram_ir", "LAYOUT_REJECTED",
+                                 {"attempt": self.relative(folder), "reason": str(error)}, sid)
+                continue
+            save(registry_path, trial.entries)
+            info = {"pipeline": "ir_compiler", "archetype": ir["archetype"], "ir": self.relative(folder / "diagram_ir.json")}
+            save(metadata, info)
+            self.state.event("diagram_ir", "COMPILED", info, sid)
+            return code
+        if valid and failures[-1] != "Model declared unsupported":
+            raise ValueError("Diagram IR could not be compiled: " + " | ".join(failures))
+        info = {"pipeline": "fallback_freeform", "attempt": self.relative(folder), "reasons": failures}
+        save(metadata, info)
+        self.state.event("diagram_ir", "FALLBACK", info, sid)
+        return None
+
     def evaluate(self, scene, facts, folder, before=None, route=None):
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / "evaluation.json"
@@ -527,7 +606,13 @@ class LessonRun:
                             inputs["repair_feedback"] += (
                                 " | Rebuild a simple compact source from the scene contract; "
                                 "do not reuse the previous code or forbidden labels.")
-                    if route == "revalidate_code":
+                    use_ir = "duration" in scene and route != "revalidate_code" and (
+                        not (folder / "lesson.py").is_file() or (folder / "diagram_ir.json").is_file()
+                    )
+                    code = self.generate_diagram_ir(scene, facts, folder, before) if use_ir else None
+                    if code is not None:
+                        pass
+                    elif route == "revalidate_code":
                         code = inputs["previous_code"]
                     elif route is None and (folder / "lesson.py").exists():
                         source = folder / "model_lesson.py"
@@ -841,7 +926,11 @@ class LessonRun:
         return path.relative_to(self.root).as_posix()
 
     def save_candidate(self, scene, folder, record):
+        pipeline = load(folder / "diagram_pipeline.json", {})
         record = record | {"attempt": self.relative(folder), "scene_id": scene["scene_id"]}
+        if pipeline:
+            record.update(diagram_pipeline=pipeline["pipeline"], diagram_archetype=pipeline.get("archetype"),
+                          diagram_ir=pipeline.get("ir"))
         save(folder / "evaluation.json", record)
         self.state.event("scene_evaluation", "PASS" if record["passed"] else "REVISE", record, scene["scene_id"])
         return record

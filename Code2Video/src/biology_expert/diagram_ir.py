@@ -1,0 +1,301 @@
+"""Coordinate-free declarations for audited programmatic diagrams."""
+from collections import Counter
+from copy import deepcopy
+import re
+
+STATES = {"normal", "expanded", "shrunk", "flush_to_parent", "detached_organic"}
+SHAPES = {"rounded_rect", "ellipse", "circle", "triangle", "square", "diamond"}
+EVENT_FIELDS = {
+    "flux": ({"species_id", "from_host", "to_host", "count"}, {"cross_barrier", "through_channel", "waves"}),
+    "compartment_transform": ({"target_id", "to_state"}, set()),
+    "gate_change": ({"channel_id", "to_gate"}, set()),
+    "boundary_forces": ({"target_id", "placement", "direction", "color"}, {"label"}),
+    "interaction_step": ({"actor_id", "target_id", "action"}, set()),
+}
+IR_PROMPT = """Return one coordinate-free JSON diagram for this scene, using the
+frozen facts, observable states, timing, and style guide in the input. Never output
+code, positions, sizes, waits, or undeclared fields. If the mechanism cannot be
+expressed, return {"archetype":"unsupported"}. Keep neutral, short callouts and
+express every required visual action as a timed event. Preserve registered structure
+identity, shapes and colors. Separate events that animate the same object.
+Choose one archetype:
+- nested_compartments: compartments [{id,label,layer_order,shape:rounded_rect|ellipse,
+  color,mechanical_mode:rigid|deformable|scalable,initial_state:normal|expanded|shrunk|
+  flush_to_parent|detached_organic}]. Order outside to inside, consecutive from 1.
+- split_membrane: orientation vertical|horizontal, two compartments with ids side_a
+  and side_b ({id,label,color}), barrier {id,label,color,style:dashed|bilayer}, optional
+  channels [{id,label,color,initial_gate:open|closed}]. The first side is left or top.
+- molecular_interaction: nodes [{id,label,role:catalyst|substrate|regulator|product|
+  complex,shape:rounded_rect|ellipse|circle|triangle|square|diamond,color}].
+Use #RRGGBB colors. Optional particle_populations [{id,label,shape:circle|triangle|
+square|diamond,color,host_id,count:4..16,permeant:bool,bound_to_host:bool}].
+Use exterior or a compartment id. Default binding is true for impermeant interior
+populations. Keep total populations small. Events [{id,type,start_frac,end_frac,...}]
+with fractions in [0,1]. Types and additional fields:
+flux: species_id,from_host,to_host,count,waves (2 or 3), cross_barrier (boundary id)
+or through_channel (channel id). For nested transfer cross one adjacent boundary per
+event. Transport begins with the species in from_host and leaves at least two
+particles there; repeated transfers must conserve particles. Open a channel first.
+compartment_transform: target_id,to_state (non-normal state; never deform rigid layers).
+gate_change: channel_id,to_gate. boundary_forces: target_id,placement:inside_wall|
+outside_wall,direction:outward|inward,color, optional label.
+interaction_step: actor_id,target_id,action:bind|release|conform_change|block.
+Optional callouts [{target_id,text,appear_frac}] for structures, populations or
+force/transition events. Use at most six. Label timed outcomes only once their
+visual change occurs. Use approved diagram labels and short fact-grounded names.
+When revising, edit last_valid_ir to address repair_feedback and prior_repair_errors.
+"""
+
+
+def _fields(value, required, optional, where):
+    if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - optional:
+        raise ValueError(f"{where}: expected fields {sorted(required)} plus optional {sorted(optional)}")
+
+
+def _label(value):
+    if not isinstance(value, str) or not value.strip() or len(value) > 35 or not value.isprintable():
+        raise ValueError("Labels must be printable and have 1–35 characters")
+
+
+def _color(value):
+    if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        raise ValueError("Colors must use #RRGGBB")
+
+
+def _choice(value, choices, field):
+    if not isinstance(value, str) or value not in choices:
+        raise ValueError(f"{field}: expected one of {sorted(choices)}")
+
+
+def _rows(value, low, high, field):
+    if not isinstance(value, list) or not low <= len(value) <= high:
+        raise ValueError(f"{field}: expected {low}–{high} rows")
+    return value
+
+
+def _fraction(value, field):
+    if type(value) not in (int, float) or not 0 <= value <= 1:
+        raise ValueError(f"{field}: expected a fraction from 0 to 1")
+
+
+def validate_diagram_ir(value):
+    """Return a normalized copy suitable for persistence and compilation."""
+    ir = deepcopy(value)
+    if ir == {"archetype": "unsupported"}:
+        return ir
+    if not isinstance(ir, dict):
+        raise ValueError("Expected a diagram object")
+    archetype = ir.get("archetype")
+    _choice(archetype, {"nested_compartments", "split_membrane", "molecular_interaction"}, "archetype")
+    nested = archetype == "nested_compartments"
+    split = archetype == "split_membrane"
+    structural = {"compartments"} if nested else {"compartments", "orientation", "barrier"} if split else {"nodes"}
+    _fields(ir, {"archetype"} | structural,
+            {"particle_populations", "events", "callouts"} | ({"channels"} if split else set()), "diagram")
+    ids = {}
+
+    def register(row):
+        name = row["id"]
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,29}", name) or name in ids or name == "exterior":
+            raise ValueError(f"Invalid or duplicate id: {name!r}")
+        ids[name] = row
+        if "label" in row:
+            _label(row["label"])
+        if "color" in row:
+            _color(row["color"])
+
+    common = {"id", "label", "color"}
+    compartments, nodes, channels = {}, {}, {}
+    if nested or split:
+        rows = _rows(ir["compartments"], 1 if nested else 2, 6 if nested else 2, "compartments")
+        for row in rows:
+            _fields(row, common | ({"layer_order", "shape", "mechanical_mode"} if nested else set()),
+                    {"initial_state"} if nested else set(), "compartment")
+            register(row)
+            compartments[row["id"]] = row
+            if nested:
+                _choice(row["shape"], {"rounded_rect", "ellipse"}, "shape")
+                _choice(row["mechanical_mode"], {"rigid", "deformable", "scalable"}, "mechanical_mode")
+                _choice(row.setdefault("initial_state", "normal"), STATES, "initial_state")
+                if type(row["layer_order"]) is not int:
+                    raise ValueError("layer_order must be an integer")
+        if nested:
+            rows.sort(key=lambda row: row["layer_order"])
+            if [row["layer_order"] for row in rows] != list(range(1, len(rows)+1)):
+                raise ValueError("layer_order must be consecutive from 1")
+            if rows[0]["initial_state"] in {"detached_organic", "flush_to_parent"}:
+                raise ValueError("The outermost layer has no parent")
+    if split:
+        if set(compartments) != {"side_a", "side_b"}:
+            raise ValueError("Split compartments require side_a and side_b")
+        _choice(ir["orientation"], {"vertical", "horizontal"}, "orientation")
+        barrier = ir["barrier"]
+        _fields(barrier, common | {"style"}, set(), "barrier")
+        register(barrier)
+        _choice(barrier["style"], {"dashed", "bilayer"}, "barrier style")
+        for row in _rows(ir.setdefault("channels", []), 0, 3, "channels"):
+            _fields(row, common | {"initial_gate"}, set(), "channel")
+            register(row)
+            _choice(row["initial_gate"], {"open", "closed"}, "initial_gate")
+            channels[row["id"]] = row
+    if not nested and not split:
+        for row in _rows(ir["nodes"], 2, 6, "nodes"):
+            _fields(row, common | {"role", "shape"}, set(), "node")
+            register(row)
+            _choice(row["shape"], SHAPES, "node shape")
+            _choice(row["role"], {"catalyst", "substrate", "regulator", "product", "complex"}, "role")
+            nodes[row["id"]] = row
+
+    species = {}
+    stock = Counter()
+    hosts = set(compartments) | {"exterior"}
+    for row in _rows(ir.setdefault("particle_populations", []), 0, 6, "particle_populations"):
+        _fields(row, common | {"host_id", "shape", "count", "permeant"}, {"bound_to_host"}, "population")
+        register(row)
+        _choice(row["host_id"], hosts, "host_id")
+        _choice(row["shape"], {"circle", "triangle", "square", "diamond"}, "particle shape")
+        if type(row["count"]) is not int or not 4 <= row["count"] <= 16 or type(row["permeant"]) is not bool:
+            raise ValueError("Population count must be 4–16 and permeant must be boolean")
+        row.setdefault("bound_to_host", not row["permeant"] and row["host_id"] != "exterior")
+        if type(row["bound_to_host"]) is not bool:
+            raise ValueError("bound_to_host must be boolean")
+        species[row["id"]] = row
+        stock[row["id"], row["host_id"]] = row["count"]
+    if sum(stock.values()) > 64:
+        raise ValueError("Use no more than 64 total particles")
+
+    events = _rows(ir.setdefault("events", []), 0, 12, "events")
+    event_ids = {}
+    for event in events:
+        if not isinstance(event, dict):
+            raise ValueError("Expected an event object")
+        kind = event.get("type")
+        _choice(kind, EVENT_FIELDS, "event type")
+        required, optional = EVENT_FIELDS[kind]
+        _fields(event, {"id", "type", "start_frac", "end_frac"} | required, optional, kind)
+        register(event)
+        event_ids[event["id"]] = event
+        for field in ("start_frac", "end_frac"):
+            _fraction(event[field], field)
+        if event["start_frac"] >= event["end_frac"]:
+            raise ValueError("Event windows must have positive duration")
+    events.sort(key=lambda row: (row["start_frac"], row["end_frac"], row["id"]))
+    busy, gates = {}, {name: (item["initial_gate"], 0) for name, item in channels.items()}
+    for event in events:
+        kind = event["type"]
+        start, end = event["start_frac"], event["end_frac"]
+        if kind == "flux":
+            _choice(event["species_id"], species, "species_id")
+            row = species[event["species_id"]]
+            source, dest = event["from_host"], event["to_host"]
+            _choice(source, hosts, "from_host")
+            _choice(dest, hosts, "to_host")
+            if not compartments or not row["permeant"] or row["bound_to_host"] or source == dest:
+                raise ValueError("Flux requires a permeant unbound population and distinct compartment hosts")
+            _choice("through_channel" if "through_channel" in event else "cross_barrier",
+                    set(event) & {"cross_barrier", "through_channel"}, "flux crossing")
+            if ("cross_barrier" in event) == ("through_channel" in event):
+                raise ValueError("Flux requires exactly one crossing reference")
+            if "through_channel" in event:
+                channel = event["through_channel"]
+                _choice(channel, channels, "through_channel")
+                if gates[channel][0] != "open" or gates[channel][1] > start:
+                    raise ValueError("Flux channel must already be open")
+                busy[channel] = max(end, busy.get(channel, 0))
+            if split:
+                if {source, dest} != {"side_a", "side_b"} or (
+                    "cross_barrier" in event and event["cross_barrier"] != ir["barrier"]["id"]):
+                    raise ValueError("Split flux must cross the declared divider between the two sides")
+            else:
+                order = {"exterior": 0} | {name: layer["layer_order"] for name, layer in compartments.items()}
+                deeper = max((source, dest), key=order.__getitem__)
+                if abs(order[source]-order[dest]) != 1 or event.get("cross_barrier") != deeper:
+                    raise ValueError("Transfer must cross the boundary of adjacent nested hosts")
+            count = event["count"]
+            key = (row["id"], source)
+            if type(count) is not int or not 1 <= count <= stock[key]-2:
+                raise ValueError("Flux must leave at least two stationary source particles")
+            stock[key] -= count
+            stock[row["id"], dest] += count
+            if type(event.setdefault("waves", 2)) is not int or event["waves"] not in (2, 3):
+                raise ValueError("waves must be two or three")
+            resources = [row["id"]]
+        elif kind == "compartment_transform":
+            target = event["target_id"]
+            _choice(target, compartments if nested else set(), "transform target")
+            if compartments[target]["mechanical_mode"] == "rigid":
+                raise ValueError("Cannot transform a rigid compartment")
+            _choice(event["to_state"], STATES - {"normal"}, "to_state")
+            if compartments[target]["layer_order"] == 1 and event["to_state"] in {"flush_to_parent", "detached_organic"}:
+                raise ValueError("The outermost layer has no parent")
+            resources = [target]
+        elif kind == "gate_change":
+            _choice(event["channel_id"], channels, "channel_id")
+            _choice(event["to_gate"], {"open", "closed"}, "to_gate")
+            resources = [event["channel_id"]]
+            gates[event["channel_id"]] = event["to_gate"], end
+        elif kind == "boundary_forces":
+            _choice(event["target_id"], compartments, "force target")
+            _choice(event["placement"], {"inside_wall", "outside_wall"}, "placement")
+            _choice(event["direction"], {"outward", "inward"}, "direction")
+            resources = []
+        else:
+            _choice(event["actor_id"], nodes, "actor_id")
+            _choice(event["target_id"], nodes, "target_id")
+            if event["actor_id"] == event["target_id"]:
+                raise ValueError("Interaction needs distinct nodes")
+            _choice(event["action"], {"bind", "release", "conform_change", "block"}, "action")
+            resources = [event["actor_id"], event["target_id"]]
+        for key in resources:
+            if busy.get(key, 0) > start:
+                raise ValueError(f"Overlapping events for {key}")
+            busy[key] = end
+
+    for callout in _rows(ir.setdefault("callouts", []), 0, 6, "callouts"):
+        _fields(callout, {"target_id", "text"}, {"appear_frac"}, "callout")
+        target = callout["target_id"]
+        _choice(target, ids, "callout target")
+        _label(callout["text"])
+        appear = callout.setdefault("appear_frac", 0)
+        _fraction(appear, "appear_frac")
+        event = event_ids.get(target)
+        if event:
+            if event["type"] not in {"boundary_forces", "compartment_transform", "gate_change", "interaction_step"}:
+                raise ValueError("Label a moving population by its identity, not its transport event")
+            minimum = event["start_frac"] if event["type"] == "boundary_forces" else event["end_frac"]
+            if appear < minimum:
+                raise ValueError("Callout appear_frac precedes its visible event")
+        if appear >= 1:
+            raise ValueError("Callout must appear before the end of the scene")
+    return ir
+
+
+class SharedDiagramRegistry:
+    """Bind shared style identities to one diagram geometry and palette."""
+
+    def __init__(self, entries=None):
+        self.entries = deepcopy(entries) if entries is not None else {}
+
+    def lock(self, ir, style_guide):
+        key = "|".join(sorted(f"{row.get('layer_order', 0)}:{identity(row['entity'])}"
+                              for row in style_guide))
+        if not key:
+            return
+        match = {identity(row["entity"]): row for row in style_guide}
+        structures = ir.get("compartments", ir.get("nodes", []))
+        if ir.get("barrier"):
+            structures = structures + [ir["barrier"]] + ir["channels"]
+        for row in structures:
+            guide = match.get(identity(row["label"]))
+            if guide and re.fullmatch(r"#[0-9A-Fa-f]{6}", guide.get("color", "")):
+                row["color"] = guide["color"]
+        descriptor = {"archetype": ir["archetype"], "orientation": ir.get("orientation"),
+                      "structure": sorted([[identity(row["label"]), row.get("layer_order", 0),
+                                            row.get("shape", ""), row.get("style", ""), row["color"].upper(),
+                                            row.get("mechanical_mode", "")] for row in structures])}
+        if self.entries.setdefault(key, descriptor) != descriptor:
+            raise ValueError("Shared entities must retain their registered diagram geometry, order and colors")
+
+
+def identity(label):
+    return re.sub(r"[^\w]+", " ", label.casefold()).strip()

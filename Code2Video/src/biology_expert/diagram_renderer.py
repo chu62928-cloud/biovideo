@@ -20,7 +20,7 @@ Arc Arrow DoubleArrow Annulus Triangle VMobject VGroup Group NumberLine Axes Cub
 SurroundingRectangle""".split())
 ANIMATIONS = set("""Create Uncreate FadeIn FadeOut GrowFromCenter GrowArrow Transform
 ReplacementTransform TransformFromCopy MoveAlongPath Indicate AnimationGroup LaggedStart
-MoveToTarget Succession Circumscribe ApplyMethod Write""".split())
+MoveToTarget Wait Succession Circumscribe ApplyMethod Write""".split())
 MATH = {"sqrt", "sin", "cos", "tan", "asin", "acos", "atan2", "hypot", "copysign", "pi"}
 BUILTINS = {"pow", "range", "abs", "min", "max", "round", "len", "enumerate", "zip", "sum",
             "list", "tuple", "dict", "set"}
@@ -495,7 +495,7 @@ def validate_manim(code, labels=(), facts=None):
         if type(node).__name__ in BLOCKED_SYNTAX or not isinstance(node, NODES):
             raise ValueError("Unsupported Manim syntax: " + type(node).__name__)
         if isinstance(node, ast.Name) and (node.id in BLOCKED_CALLS or (
-            node.id.startswith("_") and (node.id not in helper_names or not isinstance(node.ctx, ast.Load))
+            node.id.startswith("_") and node.id != "_" and (node.id not in helper_names or not isinstance(node.ctx, ast.Load))
         )):
             raise ValueError("Unsupported Manim name: " + node.id)
         if isinstance(node, ast.Attribute):

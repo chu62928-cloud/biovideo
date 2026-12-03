@@ -47,6 +47,7 @@ def test_l0_motion_readable_feedback_and_duplicate_code_guard(tmp_path, monkeypa
         (folder / "lesson.py").write_text(code)
         return movie
 
+    monkeypatch.setattr(job, "generate_diagram_ir", lambda *_: None)
     monkeypatch.setattr(job, "ask", ask)
     monkeypatch.setattr(product_v6, "render_diagram", render)
     initial = job.evaluate(SCENE, FACTS, tmp_path / "initial")
