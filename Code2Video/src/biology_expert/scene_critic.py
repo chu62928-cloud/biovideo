@@ -164,6 +164,16 @@ def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=N
             "set mechanism_pass = false and specify the required relative boundary motion."
         )
     )
+    if diagram:
+        clarity_rules += (
+            "\nMandatory annotation checklist at opening, middle and final samples: "
+            "reject any particle shape or arrow touching, obscuring or resting on a label letter; "
+            "reject dangling leaders pointing into empty background, leaders crossing the main drawing "
+            "or non-target particles, and intersecting leaders; reject premature result labels that "
+            "contradict the topology actually visible in that frame. For any checklist failure return "
+            "visual_clarity_pass: false, verdict: REVISE, defect_category: LAYOUT. "
+            "Name the exact label and timestamp."
+        )
     context = scene_context(scene, facts)
     if not diagram and context.get("visual_scale") == MICRO:
         clarity_rules += "\n" + MICRO_GUIDANCE

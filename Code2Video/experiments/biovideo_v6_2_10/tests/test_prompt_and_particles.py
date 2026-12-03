@@ -107,7 +107,7 @@ def test_l0_particle_text_overlap_catches_small_particle_covering_single_letter(
     assert result[0]["type"] == "particle_text_overlap"
     assert result[0]["particle_intersection_fraction"] >= .15 and result[0]["boxes"] == [marker["box"], label["box"]]
     marker["active_transit"] = True
-    assert inspect_particle_text(objects, safe_box, 1.1) == []
+    assert inspect_particle_text(objects, safe_box, 1.1)[0]["type"] == "particle_text_overlap"
     particle.shift(manim.UP)
     assert inspect_particle_text(drawing_objects(scene), safe_box, 1.2) == []
 

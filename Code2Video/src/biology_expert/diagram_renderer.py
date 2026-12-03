@@ -475,36 +475,166 @@ def render_error(stderr):
     return diagnoses[-1] if diagnoses else clear[-1100:]
 
 
+def annotation_primitives(objects, safe_box):
+    from math import hypot
+
+    def contains(box, point, margin=0):
+        x, y = point
+        return box[0]-margin <= x <= box[2]+margin and box[1]-margin <= y <= box[3]+margin
+
+    def distance(point, start, end):
+        dx, dy = end[0]-start[0], end[1]-start[1]
+        length = dx*dx + dy*dy
+        fraction = max(0, min(1, ((point[0]-start[0])*dx + (point[1]-start[1])*dy)/length)) if length else 0
+        return hypot(point[0]-start[0]-fraction*dx, point[1]-start[1]-fraction*dy)
+
+    area = (safe_box[2]-safe_box[0]) * (safe_box[3]-safe_box[1])
+    labels, markers, containers, lines = [], [], [], []
+    for item in objects:
+        obj = item.get("object")
+        classes = {cls.__name__ for cls in type(obj).__mro__}
+        box = item["box"]
+        width, height = box[2]-box[0], box[3]-box[1]
+        if item["kind"] == "text":
+            labels.append(item)
+        elif item["kind"] == "shape" and "Line" in classes and "DashedLine" not in classes:
+            lines.append((item, obj.get_start()[:2].tolist(), obj.get_end()[:2].tolist()))
+        elif item["kind"] == "shape":
+            if (classes & {"Dot", "Circle", "Ellipse", "Polygon", "Rectangle", "RegularPolygram"}
+                and 0 < width * height <= .003 * area and max(width, height) <= .65):
+                markers.append(item)
+            if width * height >= .05 * area and (item.get("closed_outline") or classes & {"RoundedRectangle", "VMobject"}):
+                containers.append(item)
+    return labels, markers, containers, lines, contains, distance
+
+
 def inspect_particle_text(objects, safe_box, time_s):
-    """Check small painted markers against padded label boxes on resting frames."""
+    """Check every sampled frame, including the last resting pose."""
     if __package__:
         from .canvas_geometry import intersection, padded
     else:
         from canvas_geometry import intersection, padded
 
-    canvas_area = intersection(safe_box, safe_box)
-    labels = [(item, padded(item["box"])) for item in objects if item["kind"] == "text"]
+    labels, markers, containers, _, _, _ = annotation_primitives(objects, safe_box)
+    zones = [(label, padded(label["box"])) for label in labels]
+    if containers:
+        main = max(containers, key=lambda item: intersection(item["box"], item["box"]))["box"]
+        for side in (0, 2):
+            rail = [(label, box) for label, box in zones
+                    if (box[2] <= main[0] if side == 0 else box[0] >= main[2])]
+            if len(rail) >= 2:
+                boxes = [box for _, box in rail]
+                bounds = [min(box[0] for box in boxes), min(box[1] for box in boxes),
+                          max(box[2] for box in boxes), max(box[3] for box in boxes)]
+                zones.append(({"name": "left label rail" if side == 0 else "right label rail",
+                               "box": bounds}, bounds))
     issues = []
-    for marker in objects:
-        if marker["kind"] != "shape" or marker.get("active_transit"):
-            continue
-        shape = type(marker.get("object")).__mro__
-        if not any(cls.__name__ in {"Dot", "Circle", "Square", "Polygon"} for cls in shape):
-            continue
+    for marker in markers:
         box = marker["box"]
-        area = intersection(box, box)
-        if not 0 < area <= .003 * canvas_area:
-            continue
-        for label, expanded in labels:
-            coverage = intersection(box, expanded) / area
-            if coverage >= .15:
+        for label, expanded in zones:
+            if label["name"].endswith(" label rail") and marker.get("active_transit"):
+                continue
+            overlap = intersection(box, expanded)
+            if overlap > 1e-9:
                 issues.append({
                     "type": "particle_text_overlap", "time_s": round(time_s, 4),
                     "objects": [marker["name"], label["name"]],
                     "boxes": [box, label["box"]], "padded_text_box": expanded,
-                    "particle_intersection_fraction": round(coverage, 5), "threshold": .15,
-                    "actionable_fix": "Move the resting particle outside the expanded label box.",
+                    "particle_intersection_fraction": round(overlap / intersection(box, box), 5),
+                    "actionable_fix": "Move the particle and its swept path outside the expanded label box or rail.",
                 })
+    return issues
+
+
+def inspect_annotation_layout(objects, safe_box, time_s, base_issues):
+    from itertools import combinations
+    if __package__:
+        from .canvas_geometry import _segment_intersects, intersection
+    else:
+        from canvas_geometry import _segment_intersects, intersection
+
+    labels, markers, containers, lines, contains, distance = annotation_primitives(objects, safe_box)
+    issues = []
+
+    def issue(kind, owner, line, target, advice, obstacle=None):
+        items = [owner, line] + ([obstacle] if obstacle else [])
+        issues.append({"type": kind, "time_s": round(time_s, 4),
+                       "objects": [item["name"] for item in items],
+                       "boxes": [item["box"] for item in items], "target_endpoint": target,
+                       "actionable_fix": advice})
+
+    def is_chamber_fill(item):
+        obj = item.get("object")
+        classes = {cls.__name__ for cls in type(obj).__mro__}
+        return ("Rectangle" in classes and "RoundedRectangle" not in classes
+                and item["kind"] == "shape" and obj.get_fill_opacity() > 0
+                and (obj.get_stroke_width() == 0 or obj.get_stroke_opacity() < .22))
+
+    fills = []
+    for container in containers:
+        box = container["box"]
+        nested = [item for item in objects if is_chamber_fill(item)
+                  and all(box[i] < item["box"][i] if i < 2 else box[i] > item["box"][i] for i in range(4))
+                  and not any(intersection(item["box"], label["box"]) > 0 for label in labels)]
+        for left, right in combinations(nested, 2):
+            if intersection(left["box"], right["box"]) <= 1e-8:
+                fills.extend((container["name"], item["name"]) for item in (left, right))
+    issues.extend(item for item in base_issues
+                  if not (item["type"] == "auxiliary_box_border_overlap" and tuple(item["objects"]) in fills))
+
+    leaders = []
+    line_ids = {id(item) for item, _, _ in lines}
+    marker_ids = {id(item) for item in markers}
+    for line, start, end in lines:
+        matches = []
+        for label in labels:
+            box = label["box"]
+            for near, far in ((start, end), (end, start)):
+                if contains(box, near, .45) and not contains(box, far, .12):
+                    closest = [max(box[0], min(box[2], near[0])), max(box[1], min(box[3], near[1]))]
+                    gap = distance(near, closest, closest)
+                    matches.append((gap, label, near, far))
+        if not matches:
+            continue
+        _, owner, near, far = min(matches, key=lambda match: match[0])
+        leaders.append((line, owner, near, far))
+        targets = []
+        for item in objects:
+            if item["kind"] not in {"shape", "arrow"} or item is line or is_chamber_fill(item):
+                continue
+            if id(item) in line_ids:
+                continue
+            obj = item.get("object")
+            segments = item.get("outline_segments") or item.get("closed_outline")
+            if item["kind"] == "arrow":
+                segments = [(item["start"], item["end"])]
+            elif not segments and obj is not None:
+                points = [obj.point_from_proportion(i / 32)[:2] for i in range(33)]
+                segments = list(zip(points, points[1:]))
+            if ((id(item) in marker_ids and contains(item["box"], far, .25))
+                or any(distance(far, start, end) <= .25 for start, end in segments or [])):
+                targets.append(item)
+        if not targets:
+            issue("dangling_leader_line", owner, line, far, "Attach the target endpoint to visible geometry.")
+        for label in labels:
+            if label is not owner and _segment_intersects(near, far, label["box"], inset=0):
+                issue("leader_line_text_or_cross_overlap", owner, line, far, "Reroute the leader away from other lettering.", label)
+        for marker in markers:
+            if (not marker.get("active_transit") and not contains(marker["box"], far, .04)
+                and _segment_intersects(near, far, marker["box"], inset=0)):
+                issue("leader_line_crosscut_container", owner, line, far, "Place the label on the nearest rail and clear the non-target particle.", marker)
+        for container in containers:
+            box = container["box"]
+            middle = (box[0]+box[2])/2
+            if ((near[0] <= box[0] and far[0] > middle+.08 or near[0] >= box[2] and far[0] < middle-.08)
+                and contains(box, far, .25)):
+                issue("leader_line_crosscut_container", owner, line, far, "Place the label on the nearest exterior rail.", container)
+    for (line, owner, a, b), (other, _, c, d) in combinations(leaders, 2):
+        def turn(p, q, r):
+            return (q[0]-p[0])*(r[1]-p[1]) - (q[1]-p[1])*(r[0]-p[0])
+        if (turn(a,b,c)*turn(a,b,d) <= 0 and turn(c,d,a)*turn(c,d,b) <= 0
+            and all(max(min(a[i],b[i]),min(c[i],d[i])) <= min(max(a[i],b[i]),max(c[i],d[i])) for i in (0,1))):
+            issue("leader_line_text_or_cross_overlap", owner, line, b, "Route leaders independently without intersecting.", other)
     return issues
 
 
@@ -528,12 +658,14 @@ def render_diagram(code, folder, labels=(), facts=None, scene=None):
             shutil.copyfile(Path(__file__).with_name(filename), folder / filename)
         # Extend the trusted sandbox probe before the authored scene is imported.
         with (folder / "canvas_probe.py").open("a", encoding="utf-8") as audit_source:
-            audit_source.write("\n\n" + getsource(inspect_particle_text) + """
+            audit_source.write("\n\n" + "\n\n".join(map(getsource, (
+                annotation_primitives, inspect_particle_text, inspect_annotation_layout,
+            ))) + """
 _base_inspect_frame = inspect_frame
 
 
 def inspect_frame(objects, safe_box, time_s):
-    return (_base_inspect_frame(objects, safe_box, time_s)
+    return (inspect_annotation_layout(objects, safe_box, time_s, _base_inspect_frame(objects, safe_box, time_s))
             + inspect_particle_text(objects, safe_box, time_s))
 """)
         # Trusted executor, not part of any untrusted model response.
@@ -626,8 +758,11 @@ against their true outlines, and verify clearance in poses after deformation.
 Only particles actively crossing may briefly intersect the stroke in transit.
 Preserve explicitly declared contents inside safe interiors.
 External label rail: center the main structure, typically within x=[-3.2,3.2]
-and y=[-1.9,1.9]. Put every structural label on the dark exterior left or right
-rail, typically x <= -4.2 or x >= 4.2 with vertical spacing >= 0.55. Keep the
+and y=[-1.9,1.9]. Use bilateral nearest-side labels: left targets on the left
+exterior rail, right targets on the right exterior rail. Keep vertical spacing
+>= 0.65. Use font_size=22–26 with #F1F5F9 or #FFFFFF, and thin Line leaders
+with stroke_width=2.0 and #CBD5E1. Connect each tip to the visible target edge,
+arrow or reserved anchor particle. Keep particle trajectories out of both rails. Keep the
 entire glyph box inside the safe frame and outside the subject and its stroke.
 Use short thin straight Line leaders to the exact structure. Start leaders beyond
 the glyph box and keep them clear of other text. Never put structural labels inside
@@ -651,6 +786,11 @@ declared outer geometry primitive, baseline aspect ratio, width, height, center
 and palette for the same subject across scenes. Never substitute an ellipse
 for a declared rounded rectangle or vice versa. Match the opening attachment
 and containment to the preceding scene's terminal topology.
+Use neutral structure names for persistent labels at frame zero. Never reveal a
+result label early. FadeIn a later state label and its leader together only when
+their target appears, or leave the label to the synchronized overlay.
+Define pure geometry helpers at module level or inline their calculations in
+construct. Never nest def inside construct.
 If a label changes, use one slot and remove the old label with self.remove,
 FadeOut or ReplacementTransform. Add a result label only at or after its
 declared state starts. Do not fade a future result label into the previous state.
