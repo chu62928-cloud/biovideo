@@ -76,7 +76,11 @@ primitive and baseline aspect ratio explicitly in entity_style_guide.geometry
 along with the exact baseline width and height. Carry the previous end-state
 attachment and containment into the next initial_state of the same sequence.
 A previously appressed boundary starts flush. A new gap must result from
-the declared on-screen transition. Keep geometry and layer
+the declared on-screen transition. For PROGRAMMATIC_DIAGRAM keep
+continuity_from_scene_id null. That field is only for chaining generated footage;
+judge diagram continuity from the shared geometry and the previous end_state and
+next initial_state. Accept a matching inherited opening pose without requiring
+the new shot to replay the transition already shown. Keep geometry and layer
 colors fixed across the sequence; change only the prescribed state, such as flow,
 compartment size, attachment and force direction.
 For every boundary transport shot, explicitly record the following in states and

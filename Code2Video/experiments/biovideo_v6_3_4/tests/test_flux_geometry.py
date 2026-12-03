@@ -27,11 +27,14 @@ def test_plan_prompts_enforce_compartment_localization_solute_contrast_and_geome
                        "solvent source compartment, path through the boundary, and destination compartment",
                        "stationary baseline particles remaining on the source side",
                        "share of interior space", "outer geometry primitive and baseline aspect ratio",
-                       "previous end-state attachment and containment into the next initial_state"):
+                       "previous end-state attachment and containment into the next initial_state",
+                       "For PROGRAMMATIC_DIAGRAM keep continuity_from_scene_id null",
+                       "without requiring the new shot to replay the transition already shown"):
             assert phrase in flattened
         if stage == "scene_plan":
             return {"scenes": [scene] * 3, "entity_style_guide": guide}
         assert context["current_proposal"]["scenes"][1]["entity_style_guide"] == guide
+        assert all(shot["continuity_from_scene_id"] is None for shot in context["current_proposal"]["scenes"])
         return {"decision": "PASS", "blocker_issues": []}
 
     plan({"request": "Explain fluid uptake in a contractile vesicle.", "duration": 18, "backend": "auto"},
