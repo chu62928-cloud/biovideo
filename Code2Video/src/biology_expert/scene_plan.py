@@ -99,6 +99,11 @@ outer edge. Start motion within 0.5 seconds, then show short orthogonal outward
 force arrows after contact. Keep the action and state times inside the exact
 scene duration. Keep required compartments and the mechanism explicit. Use the shared geometry
 and layer identity consistently. Show actual expansion alongside force arrows."""
+DIAGRAM_LABEL_POLICY = """For each diagram, use 2–4 short diagram_labels with
+neutral structure or substance names that remain valid throughout every stage.
+Reject result-state adjectives that only apply after a transition and directional action phrases
+that duplicate the condition bar or captions. Keep such wording in timed overlays."""
+
 PLAN_AUDIT = """Review only the current_proposal against the request and frozen facts.
 Return JSON {decision:PASS|REVISE, blocker_issues:[string], minor_notes:[string]}.
 Identify each real blocker by scene ID or missing required shot. Return PASS when
@@ -125,7 +130,7 @@ literal wording of the 0.4–0.8 s onset window, repeating stationary baseline
 particles remaining on the source side in states, precise styling, and optional
 layout guidance. Assess meaningful causal order, not exact timing phrasing.
 """
-PLAN_AUDIT += "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
+PLAN_AUDIT += "\n" + DIAGRAM_LABEL_POLICY + "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
 This is a mandatory rejection criterion. If any PROGRAMMATIC_DIAGRAM depicts
 natural macro posture change or mixes it with a microscopic mechanism, return
 REVISE and direct a split. Also return REVISE if a required macro change has no dedicated
@@ -864,7 +869,7 @@ duration or position of a scene only when necessary to resolve a blocker, and
 retain the causal sequence when reallocating time.
 The validator permits one to three timed caption cues per scene. Prefer two concise
 captions, and never produce more than three. Merge closely related explanations
-rather than adding cues. Use at most five plain diagram_labels, 1–35 characters
+rather than adding cues. Use plain diagram_labels, 1–35 characters
 each, and an empty list for generated visuals. Use at most four chronological
 non-overlapping states with distinct IDs and condition_label of 1–48 characters.
 Each scene needs at least one state, partitioning all time from zero to full length
@@ -894,7 +899,7 @@ Check these counts and ranges before returning JSON.
 Every frozen claim ID MUST be covered; group compatible claims in a diagram if necessary.
 Before replying, verify that no supplied claim ID was omitted. Each scene
 must visibly change over time.
-Declare short diagram_labels for visible entities and legends. Chemical notation is allowed. Omit measurements. No labels
+Chemical notation is allowed. Omit measurements. No labels
 in generated Wan visuals. For comparison diagrams show both subjects from frame zero,
 use one color and the declared geometry per entity class, and include only structures
 supported by the frozen facts. Include at least one diagram.
@@ -905,7 +910,7 @@ For a qualitative comparison use clearly stated relative conditions and no inven
 axis values. An explanatory caption supplements a visible mechanism. For a genuine
 change of conditions within the scene, declare non-overlapping states and bind any
 state-specific captions to their state_id (omit it for all-scene captions).
-""" + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION + "\n" + CAUSAL_SEQUENCE + "\n" + MICROSCOPIC_STRUCTURE
+""" + "\n" + DIAGRAM_LABEL_POLICY + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION + "\n" + CAUSAL_SEQUENCE + "\n" + MICROSCOPIC_STRUCTURE
     prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide.
 Prefer the immediately preceding compatible generated shot. Set continuity_from_scene_id
 to an earlier generated scene ID when the same physical

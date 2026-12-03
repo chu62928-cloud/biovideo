@@ -83,7 +83,7 @@ def test_canvas_l0_allows_nested_split_chamber_rectangles_inside_main_container(
 def test_diagram_and_critic_prompts_enforce_bilateral_labels_no_spoiler_and_l1_annotation_checklist(tmp_path):
     prompt = diagram_prompt(["Ligand"])
     for term in ("bilateral nearest-side labels", ">= 0.65", "font_size=22–26", "Never reveal a",
-                 "Never nest def inside construct"):
+                 "no captures, external state or object calls"):
         assert term in prompt
     scene = {"scene_id": "scene_01", "modality_route": "PROGRAMMATIC_DIAGRAM",
              "observable_contract": {"claim_ids": [], "initial_state": "An open binding site."}}

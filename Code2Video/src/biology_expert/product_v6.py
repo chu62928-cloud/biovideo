@@ -457,9 +457,19 @@ class LessonRun:
             if path.parent == folder:
                 continue
             candidate = load(path, {})
-            if candidate.get("defect_category") != "CODE":
+            decision = load(path.with_name("decision.json"), {})
+            rolled_back = decision.get("status") == "ROLLED_BACK"
+            if not rolled_back and candidate.get("defect_category") != "CODE":
                 continue
-            record = {"attempt": path.parent.name, "message": candidate.get("actionable_fix", "")[:500]}
+            record = {"attempt": path.parent.name, "message": candidate.get("actionable_fix") or
+                      candidate.get("review_error") or "", "defect_category": candidate.get("defect_category")}
+            for level in ("l0", "l1", "final_review"):
+                if candidate.get(level):
+                    record[level] = candidate[level]
+            if candidate.get("checks"):
+                record["checks"] = candidate["checks"]
+            if rolled_back:
+                record["status"] = "ROLLED_BACK"
             for name in ("render.log", "probe.log"):
                 log = path.with_name(name)
                 if not log.is_file():
@@ -475,7 +485,7 @@ class LessonRun:
                         record["source_line"] = source[0][:300]
                     break
             errors.append(record)
-        return errors[-6:]
+        return errors
 
     def evaluate(self, scene, facts, folder, before=None, route=None):
         folder.mkdir(parents=True, exist_ok=True)
@@ -539,13 +549,13 @@ class LessonRun:
                                 "sizes, and auxiliary panel placement to clear the obstruction. Remove undeclared "
                                 "auxiliary panels while preserving the mechanism."
                             )
-                        if before:
-                            inputs["prior_repair_errors"] = self.prior_repair_errors(folder)
-                            if inputs["prior_repair_errors"]:
-                                save(folder / "prior_repair_errors.json", inputs["prior_repair_errors"])
-                                self.state.event("diagram_repair", "PRIOR_CODE_ERRORS",
-                                                 {"errors": inputs["prior_repair_errors"]}, sid)
-                        if route == "manim" and prior_code is not None:
+                        errors = self.prior_repair_errors(folder) if before else []
+                        inputs.update(attempt=self.relative(folder), prior_repair_errors=errors,
+                                      prior_repair_errors_sha256=digest(errors))
+                        if errors:
+                            save(folder / "prior_repair_errors.json", errors)
+                            self.state.event("diagram_repair", "PRIOR_CODE_ERRORS", {"errors": errors}, sid)
+                        if route == "manim":
                             code = self.generate_distinct_repair(prompt, inputs, prior_code, folder, sid)
                         else:
                             code = self.ask_diagram_code(purpose, prompt, inputs, sid, {"used": False})
@@ -623,19 +633,28 @@ class LessonRun:
             return self.save_candidate(scene, folder, record | {"review_error": str(error)[:1300]})
 
     def generate_distinct_repair(self, prompt, inputs, prior_code, folder, sid):
-        prior_sha = normalized_code_sha256(prior_code)
+        blocked = {}
+        if prior_code is not None:
+            blocked[normalized_code_sha256(prior_code)] = "working_baseline"
+        for previous in sorted(folder.parent.glob("*/evaluation.json")):
+            if previous.parent == folder or load(previous, {}).get("passed") is not False:
+                continue
+            for name in ("lesson.py", "model_lesson.py", "duplicate_code_1.txt", "duplicate_code_2.txt"):
+                source = previous.with_name(name)
+                if source.is_file():
+                    blocked[normalized_code_sha256(source.read_text(encoding="utf-8"))] = previous.parent.name
         guidance = ("Make a substantive change to the animation structure that addresses the repair "
                     "diagnosis. Changing comments or formatting or repeating the old script is insufficient.")
         recovery = {"used": False}
         for attempt in (1, 2):
-            code = self.ask_diagram_code("diagram_repair", prompt, inputs, sid, recovery)
+            code = self.ask_diagram_code("diagram_repair", prompt, inputs | {"generation": attempt}, sid, recovery)
             candidate_sha = normalized_code_sha256(code)
-            if candidate_sha != prior_sha:
+            if candidate_sha not in blocked:
                 return code
             (folder / f"duplicate_code_{attempt}.txt").write_text(code, encoding="utf-8")
             self.state.event("repair_route", "DUPLICATE_CODE_BLOCKED", {
                 "attempt": self.relative(folder), "generation": attempt, "normalized_sha256": candidate_sha,
-                "reason": guidance,
+                "matched_attempt": blocked[candidate_sha], "reason": guidance,
             }, sid)
             inputs = inputs | {"repair_feedback": f"{inputs.get('repair_feedback') or ''} {guidance}"}
         raise ValueError("Duplicate Manim repair blocked before rendering. " + guidance)

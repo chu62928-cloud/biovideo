@@ -138,7 +138,7 @@ def test_planner_contract_names_validation_limits():
         if purpose == "scene_plan_review":
             return {"decision": "PASS"}
         assert "never produce more than three" in prompt
-        assert "at most five plain diagram_labels" in prompt
+        assert "2–4 short diagram_labels" in prompt
         assert "condition_label of 1–48 characters" in prompt
         assert context["timing"]["allowed_scene_counts"] == [4, 5]
         return {"entity_style_guide": STYLE, "scenes": [SCENE] * 4}

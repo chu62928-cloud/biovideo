@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+from subprocess import TimeoutExpired
 import unicodedata
 from pathlib import Path
 
@@ -107,7 +108,7 @@ def _label_allowed(label, labels, facts):
 def _pure_helpers(helpers, *, methods=False):
     pure_calls = (MATH | BUILTINS | NUMPY) - {"set", "dict"}
     for function in helpers:
-        if function.decorator_list or function.returns or any(
+        if function.decorator_list or function.returns or function.args.kwonlyargs or any(
             arg.annotation for arg in function.args.args + function.args.posonlyargs
         ) or function.args.defaults or function.args.kw_defaults or function.args.vararg or function.args.kwarg:
             raise ValueError("Pure helper needs plain parameters and no decorators or defaults")
@@ -310,6 +311,116 @@ def _validate_labels(entry, labels, facts):
         inspect_block(entry.body, {})
 
 
+def _validate_render_complexity(entry, helpers):
+    """Reject statically measurable oversized geometry before launching Manim."""
+    curves = {"set_points_smoothly", "set_points_as_corners"}
+    constructors = SHAPES | {"Text", "MarkupText"}
+    helper_shapes = {}
+
+    def size(node, values):
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return len(node.elts)
+        if isinstance(node, ast.Name):
+            return values.get(node.id)
+        if isinstance(node, ast.ListComp):
+            counts = [size(gen.iter, values) for gen in node.generators]
+            return math_product(counts)
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+            args = [_constant_label_value(arg, {}) for arg in node.args]
+            if name == "range" and 1 <= len(args) <= 3 and all(type(arg) is int for arg in args):
+                try:
+                    return len(range(*args))
+                except (OverflowError, ValueError):
+                    return 121
+            if name == "linspace":
+                count = next((_constant_label_value(kw.value, {}) for kw in node.keywords if kw.arg == "num"),
+                             args[2] if len(args) >= 3 else 50)
+                return count if type(count) is int and count >= 0 else None
+            if name in {"list", "tuple", "enumerate", "array"} and len(node.args) == 1:
+                return size(node.args[0], values)
+            return helper_shapes.get(name)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = size(node.left, values), size(node.right, values)
+            return left + right if left is not None and right is not None else None
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+            for seq, multiplier in ((node.left, node.right), (node.right, node.left)):
+                count = _constant_label_value(multiplier, {})
+                length = size(seq, values)
+                if type(count) is int and length is not None:
+                    return length * max(0, count)
+        return None
+
+    def math_product(counts):
+        result = 1
+        for count in counts:
+            if count is None:
+                return None
+            result *= count
+        return result
+
+    def inspect(node, values, multiplier):
+        if isinstance(node, ast.FunctionDef):
+            return 0
+        if isinstance(node, ast.For):
+            count = size(node.iter, values)
+            loop_values = values.copy()
+            for name in _bound_names(node.target):
+                loop_values.pop(name, None)
+            body = block(node.body, loop_values, multiplier * (count if count is not None else 1))
+            values.update({name: None for name in _bound_names(node)})
+            return inspect(node.iter, values, multiplier) + body + block(node.orelse, values, multiplier)
+        if isinstance(node, ast.If):
+            count = inspect(node.test, values, multiplier)
+            count += max(block(node.body, values.copy(), multiplier), block(node.orelse, values.copy(), multiplier))
+            values.update({name: None for name in _bound_names(node)})
+            return count
+        if isinstance(node, ast.ListComp):
+            count = size(node, values)
+            return inspect(node.elt, values, multiplier * (count if count is not None else 1))
+        count = 0
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in constructors:
+                count += multiplier
+            if isinstance(func, ast.Attribute) and func.attr == "copy":
+                count += multiplier
+            if node.args and isinstance(func, ast.Attribute) and func.attr in curves:
+                vertices = size(node.args[0], values)
+                if vertices is not None and vertices > 64:
+                    raise ValueError(f"Manim curve exceeds 64 vertices at line {node.lineno}: {vertices}")
+        count += sum(inspect(child, values, multiplier) for child in ast.iter_child_nodes(node))
+        if isinstance(node, ast.Assign):
+            length = size(node.value, values)
+            for target in node.targets:
+                for name in _bound_names(target):
+                    values[name] = length if isinstance(target, ast.Name) else None
+        return count
+
+    def block(statements, values, multiplier):
+        return sum(inspect(stmt, values, multiplier) for stmt in statements)
+
+    for function in helpers:
+        for stmt in function.body:
+            if (isinstance(stmt, ast.For) and not stmt.orelse and len(stmt.body) == 1
+                and isinstance(stmt.body[0], ast.Expr) and isinstance(stmt.body[0].value, ast.Call)):
+                call = stmt.body[0].value
+                if isinstance(call.func, ast.Attribute) and call.func.attr == "append" and isinstance(call.func.value, ast.Name):
+                    name = call.func.value.id
+                    count = size(stmt.iter, {})
+                    if count is not None:
+                        helper_shapes[function.name] = (name, count)
+            if isinstance(stmt, ast.Return) and stmt.value is not None:
+                estimate = helper_shapes.pop(function.name, None)
+                helper_shapes[function.name] = (estimate[1] if estimate and isinstance(stmt.value, ast.Name)
+                                                and stmt.value.id == estimate[0] else size(stmt.value, {}))
+    helper_shapes = {name: count for name, count in helper_shapes.items() if type(count) is int}
+    count = block(entry.body, {}, 1)
+    if count > 120:
+        raise ValueError(f"Manim construction exceeds 120 Mobjects: estimated {count}; reuse objects and reduce loops")
+
+
 def validate_manim(code, labels=(), facts=None):
     tree = ast.parse(code)
     for node in ast.walk(tree):
@@ -354,6 +465,17 @@ def validate_manim(code, labels=(), facts=None):
         or ast.unparse(entries[0].args) != "self"):
         raise ValueError("Expected exactly construct(self) without decorators")
     entry = entries[0]
+    nested = [stmt for stmt in entry.body if isinstance(stmt, ast.FunctionDef)]
+    _pure_helpers(nested)
+    nested_names = {node.name for node in nested}
+    if (len(nested_names) != len(nested) or nested_names & helper_names
+        or nested_names & (FUNCTIONS | BLOCKED_CALLS | {"np", "math", "Scene", "self"})
+        or any(name.startswith("__") for name in nested_names)):
+        raise ValueError("Invalid or conflicting nested pure helper name")
+    external_names = (MATH | BUILTINS | NUMPY | {"math", "np"}) & _bound_names(entry)
+    if nested and external_names:
+        raise ValueError("A pure nested helper cannot capture shadowed numeric names")
+    helper_names |= nested_names
     scene_helpers = [method for method in scene.body if method is not entry]
     scene_names = {method.name for method in scene_helpers}
     if len(scene_names) != len(scene_helpers) or any(
@@ -391,8 +513,8 @@ def validate_manim(code, labels=(), facts=None):
             raise ValueError("Unsupported Manim syntax: async comprehension")
         if isinstance(node, (ast.ImportFrom, ast.Import)) and node not in imports:
             raise ValueError("Only top-level imports are allowed")
-        if isinstance(node, ast.FunctionDef) and node is not entry and node not in helpers and node not in scene_helpers:
-            raise ValueError("Nested functions are not supported")
+        if isinstance(node, ast.FunctionDef) and node is not entry and node not in helpers + scene_helpers + nested:
+            raise ValueError("Place pure nested helpers directly inside construct")
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id not in FUNCTIONS | helper_names:
                 raise ValueError("Unsupported Manim call: " + node.func.id)
@@ -410,6 +532,7 @@ def validate_manim(code, labels=(), facts=None):
                     if not isinstance(v, ast.Constant) or v.value is not False:
                         raise ValueError("Unsupported numerical axis labels")
     _validate_labels(entry, labels, facts)
+    _validate_render_complexity(entry, helpers + scene_helpers + nested)
     return scene.name
 
 
@@ -763,11 +886,17 @@ def inspect_frame(objects, safe_box, time_s):
             (folder / "canvas_audit_settings.json").write_text(json.dumps({
                 "phase": phase, "duration": scene["duration"], "states": scene.get("states", []),
             }), encoding="utf-8")
-        output = subprocess.run(
-            [sys.executable, str(sandbox), str(folder), "manim", quality, "--fps", str(fps),
-             "--resolution", dimensions, "--disable_caching", "--media_dir", phase, sandbox_script.name, name],
-            capture_output=True, timeout=150,
-        )
+        try:
+            output = subprocess.run(
+                [sys.executable, str(sandbox), str(folder), "manim", quality, "--fps", str(fps),
+                 "--resolution", dimensions, "--disable_caching", "--media_dir", phase, sandbox_script.name, name],
+                capture_output=True, timeout=30 if phase == "probe" else 150,
+            )
+        except TimeoutExpired as error:
+            (folder / (phase + ".log")).write_bytes((error.stdout or b"") + (error.stderr or b""))
+            raise RuntimeError(f"Manim {phase} timed out after {error.timeout} seconds. "
+                               "Reduce the number of independent objects, curve vertices and concurrent animations. "
+                               "Use standard transforms and reuse visible geometry.") from error
         (folder / (phase + ".log")).write_bytes(output.stdout + output.stderr)
         if output.returncode:
             raise RuntimeError(render_error(output.stderr.decode(errors="replace")))
@@ -803,8 +932,9 @@ Short pure numeric helpers may be top-level or private Scene methods such as _po
 Private methods have self as their first parameter and never access self or outside
 state in their body. A numeric helper may append points to a fresh local list,
 must return its computed value or points, and may use up to 40 statements and
-55 lines. Use bounded loops. Nested functions, lambdas, helper classes,
-file and system operations are blocked. The sandbox preloads pi, sin, cos, tan, sqrt
+55 lines. The same rules allow a pure helper defined directly inside construct
+with no captures, external state or object calls. Use bounded loops. Lambdas,
+helper classes, file and system operations are blocked. The sandbox preloads pi, sin, cos, tan, sqrt
 from math and numpy as np, including sign, clip and linspace from numpy.
 Every point/vector has three numeric coordinates
 [x, y, 0], even in a flat 2D scene. If using an array constructor use np.array only
@@ -857,7 +987,10 @@ leader beyond its glyph box and end it at the actual visible target outline,
 filled region, arrow or particle. Keep leaders clear of other lettering, leaders
 and unrelated particles. If a label names moving particles, reserve a stationary
 anchor particle of the same shape and color at the leader tip throughout the shot,
-outside the label rails. Never put structural labels inside a filled shape or on
+in the particle safety zone with horizontal clearance >= 0.45 canvas units
+between the particle's visible edge and the glyph box. Label only real structures
+or identifiable legend items. Use neutral structure or substance names, without
+result-state adjectives or directional action phrases. Never put structural labels inside a filled shape or on
 a boundary, or move text with the mechanism. Keep comparison identifiers stationary
 in the exterior margin beside their own panels. Put any required compact legend
 within the rails.
@@ -880,8 +1013,10 @@ and containment to the preceding scene's terminal topology.
 Use neutral structure names for persistent labels at frame zero. Never reveal a
 result label early. FadeIn a later state label and its leader together only when
 their target appears, or leave the label to the synchronized overlay.
-Define pure geometry helpers at module level or inline their calculations in
-construct. Never nest def inside construct.
+Define pure geometry helpers at module level or directly inside construct.
+Check observable_contract.end_state and the last visual_state before returning
+code. Show every declared terminal visual element in its corresponding phase
+window, including force indicators that appear after an earlier transition.
 If a label changes, use one slot and remove the old label with self.remove,
 FadeOut or ReplacementTransform. Add a result label only at or after its
 declared state starts. Do not fade a future result label into the previous state.
@@ -972,7 +1107,10 @@ Align any channels, paths and directional arrows with the actual crossing.
 For attached parts, rotate the whole connected group with rotate(..., about_point=anchor).
 Use bounded particle counts and a small number of deterministic self.play calls
 with AnimationGroup or LaggedStart. Do not use always_redraw, add_updater, ValueTracker or large
-nested Transform chains. Prefer mobject.animate.<method>(...) to ApplyMethod.
+nested Transform chains. Construct at most 120 independent Mobjects in total
+and use at most 64 vertices per curve. Keep the 426×240 / 15fps probe under 30
+seconds. Prefer lightweight AnimationGroup or LaggedStart with .animate.move_to,
+Transform and FadeIn or Create. Prefer mobject.animate.<method>(...) to ApplyMethod.
 Use bounded for ... in range(...) loops. While loops are rejected.
 For a target, call obj.generate_target(), update obj.target (or assign a replacement
 target to that same object), then play MoveToTarget(obj).
