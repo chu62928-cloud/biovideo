@@ -100,7 +100,7 @@ def test_plan_prompts_enforce_internal_organelle_completeness_and_cross_scene_lo
 def test_diagram_prompts_enforce_flush_appressed_membrane_and_true_boundary_crossing():
     prompt = " ".join(diagram_prompt(["Mitochondrial inner boundary"]).split())
     for clause in ("zero visible dark gap", "declared detachment or retraction state",
-                   "at least 6–8 distinct persistent particles",
+                   "10–14 distinct persistent particles",
                    "particle.animate.move_to(target_inside_or_outside)",
                    "through the actual boundary", "stationary dots",
                    "core internal compartment and its flexible enclosure visibly expand",

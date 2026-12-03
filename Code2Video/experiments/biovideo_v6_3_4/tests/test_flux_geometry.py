@@ -51,9 +51,9 @@ def test_diagram_prompts_enforce_internal_arrows_stroke_clearance_and_ast_hygien
         prompt = " ".join(diagram_prompt(labels).split())
         for phrase in ("higher and lower impermeant solute concentrations in their declared compartments",
                        "distinct shapes and high-contrast colors", "higher solute density from the opening frame",
-                       "stationary particle at each particle-label leader endpoint",
-                       "arrows remain entirely inside the rigid outer outline",
-                       "stroke clearance >= 0.28", "at time zero and at every landing point",
+                       "stationary anchor particle",
+                       "keep each shaft and tip entirely inside the rigid outline",
+                       "stroke clearance >= 0.28", "Check initial, deformed and final outlines as well as every landing point",
                        "Only particles actively crossing may briefly intersect",
                        "must equal expected_duration", "±0.05 seconds", "do not call ManimColor",
                        "ordinary positional parameters only, without defaults or decorators"):

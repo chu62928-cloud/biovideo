@@ -546,7 +546,60 @@ def inspect_particle_text(objects, safe_box, time_s):
     return issues
 
 
-def inspect_annotation_layout(objects, safe_box, time_s, base_issues):
+def leader_anchor_fills(scene, objects):
+    """Include faint fills for anchoring only, below the base probe's visibility cutoff."""
+    seen = {id(item.get("object")) for item in objects}
+    pending = list(scene.mobjects)
+    while pending:
+        obj = pending.pop()
+        if isinstance(obj, (Text, MarkupText)):
+            continue
+        pending.extend(obj.submobjects)
+        if (id(obj) not in seen and isinstance(obj, VMobject) and obj.has_points()
+                and max(obj.get_fill_opacities(), default=0) > .05):
+            seen.add(id(obj))
+            yield {"kind": "shape", "object": obj, "box": shape_box(obj)}
+
+
+def filled_anchor_segments(obj):
+    """Approximate closed Manim cubic subpaths, retaining their winding directions."""
+    from numpy import allclose
+
+    if max(obj.get_fill_opacities(), default=0) <= .05 or not any(obj.get_fill_color().to_rgb() > .01):
+        return []
+    segments = []
+    for path in obj.get_subpaths():
+        if not allclose(path[0], path[-1], atol=1e-5, rtol=0):
+            continue
+        for a, b, c, d in obj.get_cubic_bezier_tuples_from_points(path):
+            points = [a[:2]]
+            for i in range(1, 8):
+                t = i / 8
+                u = 1 - t
+                points.append((a*u**3 + 3*b*u*u*t + 3*c*u*t*t + d*t**3)[:2])
+            points.append(d[:2])
+            segments.extend(zip(points, points[1:]))
+    return segments
+
+
+def inside_anchor_fill(point, segments, distance):
+    """Nonzero winding, so holes in a compound filled path remain empty."""
+    winding = 0
+    x, y = point
+    for start, end in segments:
+        if distance(point, start, end) <= 1e-6:
+            return False
+        x0, y0 = start
+        x1, y1 = end
+        side = (x1-x0)*(y-y0) - (y1-y0)*(x-x0)
+        if y0 <= y < y1 and side > 0:
+            winding += 1
+        elif y1 <= y < y0 and side < 0:
+            winding -= 1
+    return winding != 0
+
+
+def inspect_annotation_layout(objects, safe_box, time_s, base_issues, faint_fills=()):
     from itertools import combinations
     if __package__:
         from .canvas_geometry import _segment_intersects, intersection
@@ -583,8 +636,10 @@ def inspect_annotation_layout(objects, safe_box, time_s, base_issues):
                   if not (item["type"] == "auxiliary_box_border_overlap" and tuple(item["objects"]) in fills))
 
     leaders = []
+    anchor_objects = [*objects, *faint_fills]
+    faint_ids = {id(item) for item in faint_fills}
+    fill_segments = {}
     line_ids = {id(item) for item, _, _ in lines}
-    marker_ids = {id(item) for item in markers}
     for line, start, end in lines:
         matches = []
         for label in labels:
@@ -598,23 +653,34 @@ def inspect_annotation_layout(objects, safe_box, time_s, base_issues):
             continue
         _, owner, near, far = min(matches, key=lambda match: match[0])
         leaders.append((line, owner, near, far))
-        targets = []
-        for item in objects:
-            if item["kind"] not in {"shape", "arrow"} or item is line or is_chamber_fill(item):
+        anchored = False
+        for item in anchor_objects:
+            if item["kind"] not in {"shape", "arrow"} or id(item) in line_ids:
                 continue
-            if id(item) in line_ids:
+            box = item["box"]
+            if not contains(box, far, .25):
                 continue
             obj = item.get("object")
-            segments = item.get("outline_segments") or item.get("closed_outline")
             if item["kind"] == "arrow":
-                segments = [(item["start"], item["end"])]
-            elif not segments and obj is not None:
+                if distance(far, item["start"], item["end"]) <= .25:
+                    anchored = True
+                    break
+                continue
+            # A canvas-covering backdrop is not a target.
+            if box[0] <= safe_box[0] and box[1] <= safe_box[1] and box[2] >= safe_box[2] and box[3] >= safe_box[3]:
+                continue
+            if id(item) not in fill_segments:
+                fill_segments[id(item)] = filled_anchor_segments(obj) if obj is not None else []
+            fill_outline = fill_segments[id(item)]
+            segments = item.get("outline_segments") or fill_outline or item.get("closed_outline")
+            if not segments and obj is not None and id(item) not in faint_ids:
                 points = [obj.point_from_proportion(i / 32)[:2] for i in range(33)]
                 segments = list(zip(points, points[1:]))
-            if ((id(item) in marker_ids and contains(item["box"], far, .25))
-                or any(distance(far, start, end) <= .25 for start, end in segments or [])):
-                targets.append(item)
-        if not targets:
+            if (any(distance(far, start, end) <= .25 for start, end in segments or [])
+                or (contains(box, far) and inside_anchor_fill(far, fill_outline, distance))):
+                anchored = True
+                break
+        if not anchored:
             issue("dangling_leader_line", owner, line, far, "Attach the target endpoint to visible geometry.")
         for label in labels:
             if label is not owner and _segment_intersects(near, far, label["box"], inset=0):
@@ -659,13 +725,28 @@ def render_diagram(code, folder, labels=(), facts=None, scene=None):
         # Extend the trusted sandbox probe before the authored scene is imported.
         with (folder / "canvas_probe.py").open("a", encoding="utf-8") as audit_source:
             audit_source.write("\n\n" + "\n\n".join(map(getsource, (
-                annotation_primitives, inspect_particle_text, inspect_annotation_layout,
+                annotation_primitives, inspect_particle_text, leader_anchor_fills,
+                filled_anchor_segments, inside_anchor_fill, inspect_annotation_layout,
             ))) + """
 _base_inspect_frame = inspect_frame
 
 
+_base_drawing_objects = drawing_objects
+
+
+class AnnotationObjects(list):
+    pass
+
+
+def drawing_objects(scene):
+    objects = AnnotationObjects(_base_drawing_objects(scene))
+    objects.faint_anchor_fills = list(leader_anchor_fills(scene, objects))
+    return objects
+
+
 def inspect_frame(objects, safe_box, time_s):
-    return (inspect_annotation_layout(objects, safe_box, time_s, _base_inspect_frame(objects, safe_box, time_s))
+    base = _base_inspect_frame(objects, safe_box, time_s)
+    return (inspect_annotation_layout(objects, safe_box, time_s, base, objects.faint_anchor_fills)
             + inspect_particle_text(objects, safe_box, time_s))
 """)
         # Trusted executor, not part of any untrusted model response.
@@ -727,8 +808,9 @@ file and system operations are blocked. The sandbox preloads pi, sin, cos, tan, 
 from math and numpy as np, including sign, clip and linspace from numpy.
 Every point/vector has three numeric coordinates
 [x, y, 0], even in a flat 2D scene. If using an array constructor use np.array only
-after import numpy as np, or explicitly import the allowed function. Do not include
-a trailing token or extra brace.
+after import numpy as np, or explicitly import the allowed function. Never unpack
+**kwargs or *args in a function, method or constructor call. Pass all values as
+explicit positional or named arguments. Do not include a trailing token or extra brace.
 Optionally use from math import {', '.join(sorted(MATH))} (choose needed names);
 numpy may be imported as np or with from numpy import <name> using only
 {', '.join(sorted(NUMPY))}. All other imports are blocked.
@@ -748,8 +830,9 @@ Filter particle positions deterministically against every region title and label
 bounding box, expanded by the particle radius and a safety margin. No particle
 may touch or cover any character, including the first and last letters.
 Use a deterministic exclusion zone. Reserve stroke clearance >= 0.28 scene units between the visible edge of every
-resting particle and every container or internal layer stroke, including at time
-zero and at every landing point. Apply this to stationary label-anchor particles
+resting particle and all outer container borders, internal dividers and
+all internal substructure contours. Check initial, deformed and final outlines
+as well as every landing point. Apply this to stationary label-anchor particles
 as well. For a centered rectangular outline of width W and height H, set
 pad = max(0.32, 0.28 + particle radius + half stroke extent in scene units).
 Place outside points beyond a straight edge by pad and inside points within
@@ -757,28 +840,36 @@ the inset outline by pad. Check rounded corners and nested contours separately
 against their true outlines, and verify clearance in poses after deformation.
 Only particles actively crossing may briefly intersect the stroke in transit.
 Preserve explicitly declared contents inside safe interiors.
-External label rail: center the main structure, typically within x=[-3.2,3.2]
-and y=[-1.9,1.9]. Use bilateral nearest-side labels: left targets on the left
-exterior rail, right targets on the right exterior rail. Keep vertical spacing
->= 0.65. Use font_size=22–26 with #F1F5F9 or #FFFFFF, and thin Line leaders
-with stroke_width=2.0 and #CBD5E1. Connect each tip to the visible target edge,
-arrow or reserved anchor particle. Keep particle trajectories out of both rails. Keep the
-entire glyph box inside the safe frame and outside the subject and its stroke.
-Use short thin straight Line leaders to the exact structure. Start leaders beyond
-the glyph box and keep them clear of other text. Never put structural labels inside
-a filled shape or on a boundary, or move text with the mechanism. Keep comparison
-identifiers stationary in a dark margin outside their own panels, and put a
-compact legend in exterior space. Route particle paths and endpoints clear of
-both rails and their padded label boxes.
-Boundary flux or force arrows are short, equal-length and orthogonal to the local
+Three-zone layout for 16:9 diagrams:
+1. Center the main container within |x| <= 2.35, |y| <= 1.45. A side-by-side
+   two-compartment comparison may extend to |x| <= 2.8, |y| <= 1.35.
+2. Confine exterior particles to the top or bottom bands, y in [1.65, 2.35] or
+   [-2.35, -1.65], with |x| <= 3.1, or to a narrow corridor alongside the subject
+   within |x| <= 3.25, clear of leaders and glyphs. Every particle, including its
+   visible extent and swept path from start to finish, must stay out of |x| >= 3.55.
+3. External label rail: use bilateral nearest-side labels. Put all left glyphs
+   with their right edge <= -3.85 and all right glyphs with their left edge >= 3.85
+   (typical centers x ≈ -5.0 and x ≈ +5.0). Keep vertical spacing >= 0.65.
+   Use font_size=22–26 with #F1F5F9 or #FFFFFF. Keep the entire glyph box within the
+   safe frame. Use a concise declared label that fits the rail.
+Use short thin straight Line leaders with stroke_width=2.0 and #CBD5E1. Start each
+leader beyond its glyph box and end it at the actual visible target outline,
+filled region, arrow or particle. Keep leaders clear of other lettering, leaders
+and unrelated particles. If a label names moving particles, reserve a stationary
+anchor particle of the same shape and color at the leader tip throughout the shot,
+outside the label rails. Never put structural labels inside a filled shape or on
+a boundary, or move text with the mechanism. Keep comparison identifiers stationary
+in the exterior margin beside their own panels. Put any required compact legend
+within the rails.
+Boundary flux arrows are short, equal-length and orthogonal to the local
 boundary: horizontal or vertical, length 0.7–1.4, stroke_width=3–4 and
-max_tip_length_to_length_ratio=0.22. Keep them near the boundary and away from text
-and its leaders. Never draw long diagonal arrows across the frame. Internal force
-arrows remain entirely inside the rigid outer outline, including the shaft and
-tip. Start at the interior reservoir or inside the flexible enclosure and aim
-outward toward the rigid inner face. End the tip on or just short of that inner
-face. Never place any part of an internal pressure arrow outside the outline. Do not
-draw whole-organism or whole-organ silhouettes or icons in a mechanism diagram.
+max_tip_length_to_length_ratio=0.22. Keep them near the boundary and clear of text
+and leaders. Never draw long diagonal arrows across the frame. For internal
+pressure against a rigid outline, use four high-contrast bright, short orthogonal
+outward arrows at all four wall midpoints, with length 0.45–0.65 and
+stroke_width >= 4. Aim the tips at the rigid inner face or just short of it and
+keep each shaft and tip entirely inside the rigid outline. Do not draw
+whole-organism or whole-organ silhouettes or icons in a mechanism diagram.
 Preserve the specified outline even in summaries and comparisons; a straight-sided
 subject must retain straight sides rather than being redrawn as concentric circles.
 Match the guide's exact geometry and single/double outline count. Reuse the
@@ -852,11 +943,12 @@ exterior drives outward flux, show its higher solute density from the opening
 frame. Distribute solvent along the declared exterior-to-interior or reverse
 path. When the path leads into a main reservoir, show entry into the interior
 matrix then the substantial reservoir; distribute particles across available
-space. Reserve at least one stationary particle at each particle-label leader
-endpoint throughout the shot, with the same stroke clearance as other resting
-particles. Keep source-side baseline particles after transport.
-For declared boundary transport, animate at least 6–8 distinct persistent
-particles with particle.animate.move_to(target_inside_or_outside) along continuous
+space. Keep source-side baseline particles after transport.
+When boundary transport is the main action, use 2–3 staggered waves with
+10–14 distinct persistent particles in total (radius or size 0.09–0.12). Spread
+visible displacement from 0.4 s to expected_duration - 0.6 s across the scene,
+within declared phase windows, to sustain the 0.00065 pixel motion floor. Animate
+each wave with particle.animate.move_to(target_inside_or_outside) along continuous
 paths from source coordinates through the actual boundary into destination
 coordinates. A fade-out on the source side paired with stationary dots on the
 destination side is not transport. Leave a visible remainder on the source side.
