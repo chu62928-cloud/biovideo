@@ -615,10 +615,16 @@ safe area throughout the animation. Use qualitative values only when declared.
 Filter particle positions deterministically against every region title and label
 bounding box, expanded by the particle radius and a safety margin. No particle
 may touch or cover any character, including the first and last letters.
-Filter candidate particle coordinates using a deterministic exclusion zone around
-each internal closed structure, expanding its bounding box by the marker radius
-and a visual margin. Preserve explicitly declared contents inside their safe
-interiors and staged boundary-crossing actions.
+Use a deterministic exclusion zone. Reserve stroke clearance >= 0.28 scene units between the visible edge of every
+resting particle and every container or internal layer stroke, including at time
+zero and at every landing point. Apply this to stationary label-anchor particles
+as well. For a centered rectangular outline of width W and height H, set
+pad = max(0.32, 0.28 + particle radius + half stroke extent in scene units).
+Place outside points beyond a straight edge by pad and inside points within
+the inset outline by pad. Check rounded corners and nested contours separately
+against their true outlines, and verify clearance in poses after deformation.
+Only particles actively crossing may briefly intersect the stroke in transit.
+Preserve explicitly declared contents inside safe interiors.
 External label rail: center the main structure, typically within x=[-3.2,3.2]
 and y=[-1.9,1.9]. Put every structural label on the dark exterior left or right
 rail, typically x <= -4.2 or x >= 4.2 with vertical spacing >= 0.55. Keep the
@@ -633,11 +639,18 @@ Boundary flux or force arrows are short, equal-length and orthogonal to the loca
 boundary: horizontal or vertical, length 0.7–1.4, stroke_width=3–4 and
 max_tip_length_to_length_ratio=0.22. Keep them near the boundary and away from text
 and its leaders. Never draw long diagonal arrows across the frame. Internal force
-arrows remain inside or on the inner face of the outer boundary. Do not
+arrows remain entirely inside the rigid outer outline, including the shaft and
+tip. Start at the interior reservoir or inside the flexible enclosure and aim
+outward toward the rigid inner face. End the tip on or just short of that inner
+face. Never place any part of an internal pressure arrow outside the outline. Do not
 draw whole-organism or whole-organ silhouettes or icons in a mechanism diagram.
 Preserve the specified outline even in summaries and comparisons; a straight-sided
 subject must retain straight sides rather than being redrawn as concentric circles.
-Match the guide's exact geometry and single/double outline count.
+Match the guide's exact geometry and single/double outline count. Reuse the
+declared outer geometry primitive, baseline aspect ratio, width, height, center
+and palette for the same subject across scenes. Never substitute an ellipse
+for a declared rounded rectangle or vice versa. Match the opening attachment
+and containment to the preceding scene's terminal topology.
 If a label changes, use one slot and remove the old label with self.remove,
 FadeOut or ReplacementTransform. Add a result label only at or after its
 declared state starts. Do not fade a future result label into the previous state.
@@ -654,8 +667,10 @@ driver. Start sustained physical motion within the first 0.4–0.8 seconds. A sh
 opening hold is enough; never wait through the first half of the scene.
 Write an explicit time budget before coding. The sum of top-level self.play
 run_time and self.wait durations must equal expected_duration (the scene duration)
-to within ±0.1 seconds. Concurrent animations count once using the enclosing play
-duration. Calculate the final hold from the remaining time and omit zero waits.
+to within ±0.05 seconds. Concurrent animations count once using the enclosing play
+duration. Sum each duration before returning code. Calculate the final hold from
+the remaining time and omit zero waits. If the actions already overrun the
+budget, shorten them within the declared phase windows before rendering.
 Show the actual mechanism in geometry. Make boundary crossings, expansions,
 contractions and force changes visibly large enough to follow at normal playback.
 Use clear displacement, measurable-on-screen shape changes or visibly moving
@@ -690,6 +705,16 @@ move the same persistent particles with move_to or shift along aligned crossings
 Never replace the original particles with a fade-out and a newly spawned group.
 Use .animate.move_to(target_point) or .animate.shift(vector) on existing particle
 Mobjects and leave them across the boundary so both sides visibly change counts.
+Show the higher and lower impermeant solute concentrations in their declared
+compartments using visibly different particle densities. Use distinct shapes and
+high-contrast colors for solute and solvent, with clear external labels. If the
+exterior drives outward flux, show its higher solute density from the opening
+frame. Distribute solvent along the declared exterior-to-interior or reverse
+path. When the path leads into a main reservoir, show entry into the interior
+matrix then the substantial reservoir; distribute particles across available
+space. Reserve at least one stationary particle at each particle-label leader
+endpoint throughout the shot, with the same stroke clearance as other resting
+particles. Keep source-side baseline particles after transport.
 For declared boundary transport, animate at least 6–8 distinct persistent
 particles with particle.animate.move_to(target_inside_or_outside) along continuous
 paths from source coordinates through the actual boundary into destination
@@ -706,6 +731,8 @@ the source side. A transfer of roughly 40–65% can illustrate a qualitative
 net increase when consistent with the contract; do not empty the source side
 or report those illustrative proportions as measured data.
 Never mutate an indexed group with .remove(group[i]) while iterating its indices.
+Use direct HEX strings for colors; do not call ManimColor. Declare geometry helpers
+with ordinary positional parameters only, without defaults or decorators.
 Coordinate helpers accept and return only numeric data and must never access or
 mutate external scene objects. If prior_repair_errors is supplied, avoid each
 reported failure pattern even when previous_code has been rolled back.

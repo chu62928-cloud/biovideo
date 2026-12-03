@@ -41,7 +41,7 @@ def test_ast_label_validator_resolves_constant_loops_and_lists():
 def test_diagram_prompt_enforces_causal_order_external_labels_and_orthogonal_arrows():
     prompt = diagram_prompt(["Synaptic cleft"])
     for words in ("starts before the downstream contour response", "first 0.4–0.8 seconds",
-                  "must equal expected_duration", "±0.1 seconds", "External label rail",
+                  "must equal expected_duration", "±0.05 seconds", "External label rail",
                   "Never put structural labels inside", "or move text with the mechanism",
                   "orthogonal to the local", "length 0.7–1.4", "max_tip_length_to_length_ratio=0.22",
                   "set_points_smoothly(start_pts)", "Transform(outline, target)"):

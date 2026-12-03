@@ -71,16 +71,31 @@ illustrations of a different or simpler subject never override the frozen facts.
 For successive diagram shots showing the same microscopic individual, explicitly
 name every structural layer in each scene's design or observable_contract so the
 scoped style guide retains the full set. Repeat exactly the same baseline rigid
-outline dimensions and frame center in each design. Keep geometry and layer
+outline dimensions and frame center in each design. Lock the outer geometry
+primitive and baseline aspect ratio explicitly in entity_style_guide.geometry
+along with the exact baseline width and height. Carry the previous end-state
+attachment and containment into the next initial_state of the same sequence.
+A previously appressed boundary starts flush. A new gap must result from
+the declared on-screen transition. Keep geometry and layer
 colors fixed across the sequence; change only the prescribed state, such as flow,
 compartment size, attachment and force direction.
+For every boundary transport shot, explicitly record the following in states and
+observable_contract: which compartment has the higher concentration of impermeant
+solute, and how the contrasted concentrations drive net flow; the solvent source
+compartment, path through the boundary, and destination compartment or main
+reservoir; and stationary baseline particles remaining on the source side.
+When a core reservoir drives storage, pressure or volume change, state its share
+of interior space as a readable qualitative proportion, grounded in the facts.
+A dominant reservoir must occupy a substantial share of the interior rather than
+an incidental spot. Distinguish the solute and solvent by contrasting shape and color.
 For intake-driven pressure against a rigid limit, require sustained visible
 particle movement through the boundary and clear outward expansion of the core
 internal compartment and flexible enclosure to flush contact with the unchanged
 outer edge. Start motion within 0.5 seconds, then show short orthogonal outward
 force arrows after contact. Keep the action and state times inside the exact
 scene duration. The audit must reject a missing required compartment, inconsistent
-baseline or layer identity, or an arrow-only substitute for visible expansion."""
+baseline geometry or layer identity, absent source and destination compartments,
+unclear solute contrast, or an arrow-only substitute for visible expansion."""
 PLAN_AUDIT = """Review only the current_proposal. Give concrete issues keyed to a
 current scene ID or a missing required shot, grounded in the supplied current text.
 Return JSON {decision:PASS|REVISE, blocker_issues:[string], minor_notes:[string]}.
