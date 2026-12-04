@@ -1,6 +1,7 @@
 """Deterministic video checks and one-image reviews grounded in frozen claims."""
 import io
 import json
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -84,7 +85,14 @@ def l0_feedback(report):
     if checks.get("layout") is False:
         notes.append("Fit the caption and condition tracks within their measured safe zones.")
     if checks.get("in_canvas_layout") is False:
-        for issue in report["in_canvas"].get("issues", [])[:10]:
+        issues = report["in_canvas"].get("issues", [])
+        # Give every distinct failure a slot before repeating examples of one kind.
+        first = {}
+        for pos, issue in enumerate(issues):
+            first.setdefault(issue["type"], pos)
+        order = list(first.values()) + [pos for pos in range(len(issues)) if pos not in first.values()]
+        for pos in order[:max(10, len(first))]:
+            issue = issues[pos]
             where = " at " + str(issue["time_s"]) + " seconds" if "time_s" in issue else ""
             objects = ", ".join(issue.get("objects", []))
             advice = {
@@ -108,20 +116,31 @@ def l0_feedback(report):
                                "otherwise reverse those directions. Keep at least 0.12 horizontal or 0.08 vertical clearance.")
                 elif issue["type"] == "text_border_overlap":
                     advice += " Move the label inward or outward perpendicular to the intersecting edge."
-                elif issue["type"] not in {"auxiliary_box_border_overlap", "particle_substructure_overlap"}:
+                elif issue["type"] == "text_shape_overlap":
                     advice += " Move the label above or below the swept path, clear of both bounding boxes."
+            kind = issue["type"]
+            if kind == "particle_border_overlap":
+                advice = ("Change the resting particle positions in their placement rule. Keep the full marker "
+                          "box clear of the actual outer stroke by more than 0.02 scene units on its assigned "
+                          "side at every resting sample. Preserve intentional crossings during transit.")
+            if "target_endpoint" in issue:
+                advice += f" Measured target endpoint {issue['target_endpoint']}. Verify attachment to the intended object and clear intervening objects throughout motion."
+            if "padded_text_box" in issue:
+                advice += f" Keep the particle path clear of the padded text box {issue['padded_text_box']}."
             notes.append(f"Canvas {issue['type']}{where}{' (' + objects + ')' if objects else ''}. {advice}")
     return " ".join(notes + ([report["error"]] if report.get("error") else []))
 
 
-def contact_sheet(items, target, columns=2, *, crop=None):
+def contact_sheet(items, target, columns=2, *, crop=None, frame_indices=None):
     tile_w, tile_h, label_h = 480, 270, 32
     rows = (len(items)+columns-1)//columns
     board = Image.new("RGB", (tile_w*columns, (tile_h+label_h)*rows), "#080d15")
     draw = ImageDraw.Draw(board)
     for index, (video, time, label) in enumerate(items):
-        raw = ffmpeg("-ss", f"{time:.4f}", "-i", video, "-frames:v", 1,
-                     "-vf", (crop + "," if crop else "") + "scale=480:-2",
+        seek = ("-ss", f"{time:.4f}") if frame_indices is None else ()
+        select = "" if frame_indices is None else f"select=eq(n\\,{frame_indices[index]}),"
+        raw = ffmpeg(*seek, "-i", video, "-frames:v", 1,
+                     "-vf", select + (crop + "," if crop else "") + "scale=480:-2",
                      "-threads", 1, "-f", "image2pipe", "-vcodec", "png", "-")
         with Image.open(io.BytesIO(raw)) as actual:
             image = ImageOps.pad(actual.convert("RGB"), (tile_w, tile_h), color="#080d15")
@@ -136,9 +155,21 @@ def contact_sheet(items, target, columns=2, *, crop=None):
 def sample_sheet(video, scene, target, window=None):
     start, end = window or (0, scene["duration"])
     times = [start + (end-start)*part for part in (.025, .34, .66, .986)]
+    # Read presentation times from the video stream, including variable-rate and short final frames.
+    data = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames",
+                                    "-show_entries", "frame=best_effort_timestamp_time", "-of", "json",
+                                    str(video)], timeout=30)
+    frames = [(i, float(row["best_effort_timestamp_time"])) for i, row in enumerate(json.loads(data)["frames"])
+              if row.get("best_effort_timestamp_time") not in (None, "N/A")]
+    if not frames:
+        raise ValueError("Review video has no timestamped frames")
+    origin = frames[0][1]
+    frames = [(i, pts - origin) for i, pts in frames]
+    selected = [min(frames, key=lambda frame: abs(frame[1] - t)) for t in times]
+    indices, times = zip(*selected)
     tiles = [{"id": f"FULL {i}", "view": "full", "time_s": round(t, 4)} for i,t in enumerate(times, 1)]
     result = contact_sheet([(video, t, f"{row['id']} | {scene['scene_id']} | {t:.2f} s")
-                            for row,t in zip(tiles,times)], target)
+                            for row,t in zip(tiles,times)], target, frame_indices=indices)
     Path(target).with_suffix(".tiles.json").write_text(json.dumps(tiles))
     return result
 

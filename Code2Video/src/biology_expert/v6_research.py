@@ -6,6 +6,7 @@ from .retrieval_quality import source_quality
 from .state import digest
 from .textbook_discovery import (SOURCE_ERRORS, STOP_WORDS, TEXTBOOK_CANDIDATE_LIMIT,
                                  chapter_groups, expand_textbook_gap)
+from .v6_models import BudgetExhausted
 from .v6_state import load, save
 
 TEXTBOOK = "TEXTBOOK"
@@ -351,44 +352,78 @@ def _complete_fact_review(raw, draft, task, ask, event, index):
                 invalid.add(key)
         return {key: row for key, row in checks.items() if key not in invalid}
 
-    checks = decisions(raw, by_id)
+    def consistent_checks(reply, subset):
+        rows = decisions(reply, subset)
+        passed = {_claim_id(key) for key in reply.get("passed_ids") or [] if isinstance(key, str)}
+        for key, row in list(rows.items()):
+            supported = row["status"] == "supported"
+            if ((not supported and reply.get("decision") == "PASS")
+                    or ("passed_ids" in reply and supported != (_claim_id(key) in passed))
+                    or (len(subset) == 1 and supported and reply.get("decision") != "PASS")):
+                del rows[key]
+        return rows
+
+    checks = consistent_checks(raw, by_id)
     # Older cached reviews certify individual IDs against the already bound passages.
     if "claim_checks" not in raw:
         checks.update({key: {"id": key, "status": "supported", "quote": by_id[key]["support"],
                              "source": "legacy_passed_id"} for key in review["passed_ids"]})
     missing = [key for key in by_id if key not in checks]
-    completion = None
+    replies = []
+    evidence_gaps = {key: raw.get("research_gap") or {} for key in checks}
+    instruction = """Independently review only the submitted IDs against each bound passage and task scope.
+Return decision, passed_ids, claim_checks and research_gap. For each ID provide exactly one
+status (supported, insufficient or contradicted), reason, and verbatim quote from its own support.
+Include only supported IDs in passed_ids. PASS requires every submitted claim to be supported.
+For a rejection name the exact unsupported phrase, the needed change and whether existing
+evidence suffices for repair. List missing mechanisms only if new evidence is needed."""
+
+    def complete(ids, attempt):
+        context = {"task": task, "review_scope": "omitted_claims", "requested_ids": ids,
+                   "attempt": attempt, "facts": draft | {"claims": [by_id[key] for key in ids]}}
+        reply = ask("fact_review", instruction, context)
+        rows = consistent_checks(reply, ids)
+        checks.update(rows)
+        evidence_gaps.update({key: reply.get("research_gap") or {} for key in rows})
+        replies.append(reply)
+        event("fact_review", "CLAIM_COMPLETION", {"round": index, "requested_ids": ids,
+              "resolved_ids": list(rows), "attempt": attempt})
+
     if missing and (raw.get("decision") == "PASS" or "claim_checks" in raw):
-        completion = ask("fact_review", FACT_REVIEW, {
-            "task": task, "review_scope": "omitted_claims",
-            "facts": draft | {"claims": [by_id[key] for key in missing]},
-        })
-        checks.update(decisions(completion, missing))
-        event("fact_review", "CLAIM_COMPLETION", {"round": index, "requested_ids": missing,
-              "resolved_ids": [key for key in missing if key in checks]})
+        try:
+            complete(missing, "batch")
+            # Isolate ambiguous IDs once each. The provider ledger enforces the overall call cap.
+            for key in missing:
+                if key not in checks:
+                    complete([key], "individual")
+        except BudgetExhausted:
+            event("fact_review", "BUDGET_EXHAUSTED", {"round": index})
     unresolved = [key for key in by_id if key not in checks]
     rejected = [key for key in checks if checks[key]["status"] != "supported"]
     passed = [key for key in by_id if key in checks and checks[key]["status"] == "supported"]
     review = review | {"claim_checks": list(checks.values()), "passed_ids": passed}
-    if completion is not None:
-        review["completion_review"] = completion
-    if completion is not None and completion.get("decision") != "PASS" and not rejected and not unresolved:
-        return review | {"decision": "BLOCKED", "unresolved_review_ids": missing,
-                         "blocking_reason": "Conflicting claim completion verdict"}
-    if unresolved and completion is not None:
+    if replies:
+        review.update(completion_review=replies[0], completion_reviews=replies)
+    if unresolved and missing and (raw.get("decision") == "PASS" or "claim_checks" in raw):
         return review | {"decision": "BLOCKED", "unresolved_review_ids": unresolved,
                          "blocking_reason": "Not all claim IDs passed: " + ", ".join(unresolved)}
     if rejected:
         reason = " | ".join(key + ": " + str(checks[key]["reason"]) for key in rejected)
         gap = dict(raw.get("research_gap") or {})
-        gap["source_mismatch_reason"] = reason
-        if completion is not None or not gap.get("evidence_sufficient_for_repair"):
-            gap.update(missing_mechanisms=list(dict.fromkeys([*(gap.get("missing_mechanisms") or []),
-                       *(by_id[key]["statement"] for key in rejected)])), evidence_sufficient_for_repair=False)
+        missing_mechanisms = list(gap.get("missing_mechanisms") or [])
+        actions = []
+        for key in rejected:
+            finding = evidence_gaps[key]
+            if finding.get("evidence_sufficient_for_repair") is not True or finding.get("missing_mechanisms"):
+                missing_mechanisms.extend(finding.get("missing_mechanisms") or [by_id[key]["statement"]])
+            actions.append(finding.get("suggested_action") or checks[key]["reason"])
+        gap.update(source_mismatch_reason=reason, missing_mechanisms=list(dict.fromkeys(missing_mechanisms)),
+                   suggested_action=" | ".join(dict.fromkeys(actions)),
+                   evidence_sufficient_for_repair=not missing_mechanisms)
         return review | {"decision": "REVISE", "blocking_reason": reason, "research_gap": gap}
-    if (completion is not None and not unresolved and raw.get("decision") == "PASS"
-            and not raw.get("blocking_reason") and not (raw.get("research_gap") or {}).get("missing_mechanisms")
-            and completion.get("decision") == "PASS"):
+    if (replies and raw.get("decision") == "PASS" and not raw.get("blocking_reason")
+            and not (raw.get("research_gap") or {}).get("missing_mechanisms")
+            and (replies[-1].get("decision") == "PASS")):
         review.update(decision="PASS", blocking_reason="")
     return review
 

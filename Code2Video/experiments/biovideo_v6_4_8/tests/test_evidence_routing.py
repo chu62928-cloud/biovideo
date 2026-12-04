@@ -71,6 +71,6 @@ def test_replay_previous_review_and_presentation():
         selected.extend(row["id"] for row in ctx["facts"]["claims"])
         return {}
     result = _complete_fact_review(old["raw_review"], old["facts"], {}, incomplete, lambda *args: None, 0)
-    assert selected == ["c5"] and result["decision"] == "BLOCKED"
+    assert selected == ["c5", "c5"] and result["decision"] == "BLOCKED"
     storyboard = json.loads((root/"D03/run/storyboard.json").read_text())
     assert diagram_presentation(storyboard["scenes"][-1])[0]["simultaneous_panels"] == 3
