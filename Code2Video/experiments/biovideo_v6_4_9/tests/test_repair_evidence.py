@@ -71,3 +71,27 @@ def test_visual_review_schema_requests_located_observation(tmp_path):
         return {"verdict": "PASS", "morphology_pass": True, "mechanism_pass": True,
                 "no_embedded_text_pass": True}
     assert critic(SimpleNamespace(vision=vision), scene, {"claims": []}, plate, plate)["verdict"] == "PASS"
+
+
+def test_plain_text_evidence_gap_remains_a_rejection():
+    claim = {"id": "a", "statement": "The aperture widens.", "support": "A spot is visible."}
+    raw = {"decision": "PASS", "passed_ids": [], "research_gap": []}
+    def ask(*args):
+        return {"decision":"REVISE", "passed_ids": [], "claim_checks":[
+            {"id":"a","status":"insufficient","reason":"No support for widening."}],
+            "research_gap":"A different passage is needed."}
+    result = _complete_fact_review(raw, {"claims":[claim]}, {}, ask, lambda *args: None, 0)
+    assert result["decision"] == "REVISE"
+    assert result["research_gap"]["missing_mechanisms"] == [claim["statement"]]
+
+
+def test_label_only_repair_preserves_candidate_and_enforces_length():
+    from biology_expert.scene_plan import _apply_label_repairs, _label_repair_targets
+    scene = {"states":[{"condition_label": "Long label " * 5, "visual_state":"Open."}]}
+    proposal = {"scenes":[scene]}
+    targets = _label_repair_targets(proposal, [{"scene_id":"scene_01","field":"states[0].condition_label"}])
+    assert targets[0]["current"] == "Long label " * 5
+    assert _apply_label_repairs(proposal, targets, {"labels":["x"*49]}) == proposal
+    fixed = _apply_label_repairs(proposal, targets, {"labels":["Open"]})
+    assert fixed["scenes"][0]["states"] == [{"condition_label":"Open", "visual_state":"Open."}]
+    assert proposal["scenes"][0]["states"][0]["condition_label"] == "Long label " * 5

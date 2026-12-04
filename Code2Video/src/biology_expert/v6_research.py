@@ -85,8 +85,21 @@ Escalate only after viable repair and retrieval options are exhausted.
 Choose only a tier absent from unreachable_tiers."""
 
 
+def _review_gap(reply):
+    value = reply.get("research_gap")
+    if not isinstance(value, dict):
+        return {"source_mismatch_reason": str(value), "evidence_sufficient_for_repair": False} if value else {}
+    result = dict(value)
+    missing = result.get("missing_mechanisms")
+    if missing is not None:
+        result["missing_mechanisms"] = [str(item) for item in (missing if isinstance(missing, list) else [missing]) if item]
+    if result.get("suggested_action"):
+        result["suggested_action"] = str(result["suggested_action"])
+    return result
+
+
 def _gap(review, default):
-    raw = review.get("research_gap") or {}
+    raw = _review_gap(review)
     missing = raw.get("missing_mechanisms", [default])
     if not isinstance(missing, list):
         missing = [str(missing)]
@@ -370,9 +383,10 @@ def _complete_fact_review(raw, draft, task, ask, event, index):
                              "source": "legacy_passed_id"} for key in review["passed_ids"]})
     missing = [key for key in by_id if key not in checks]
     replies = []
-    evidence_gaps = {key: raw.get("research_gap") or {} for key in checks}
+    evidence_gaps = {key: _review_gap(raw) for key in checks}
     instruction = """Independently review only the submitted IDs against each bound passage and task scope.
-Return decision, passed_ids, claim_checks and research_gap. For each ID provide exactly one
+Return decision, passed_ids, claim_checks and research_gap as an object with missing_mechanisms (list),
+source_mismatch_reason (string), suggested_action (string), and evidence_sufficient_for_repair (boolean). For each ID provide exactly one
 status (supported, insufficient or contradicted), reason, and verbatim quote from its own support.
 Include only supported IDs in passed_ids. PASS requires every submitted claim to be supported.
 For a rejection name the exact unsupported phrase, the needed change and whether existing
@@ -384,7 +398,7 @@ evidence suffices for repair. List missing mechanisms only if new evidence is ne
         reply = ask("fact_review", instruction, context)
         rows = consistent_checks(reply, ids)
         checks.update(rows)
-        evidence_gaps.update({key: reply.get("research_gap") or {} for key in rows})
+        evidence_gaps.update({key: _review_gap(reply) for key in rows})
         replies.append(reply)
         event("fact_review", "CLAIM_COMPLETION", {"round": index, "requested_ids": ids,
               "resolved_ids": list(rows), "attempt": attempt})
@@ -409,7 +423,7 @@ evidence suffices for repair. List missing mechanisms only if new evidence is ne
                          "blocking_reason": "Not all claim IDs passed: " + ", ".join(unresolved)}
     if rejected:
         reason = " | ".join(key + ": " + str(checks[key]["reason"]) for key in rejected)
-        gap = dict(raw.get("research_gap") or {})
+        gap = dict(_review_gap(raw))
         missing_mechanisms = list(gap.get("missing_mechanisms") or [])
         actions = []
         for key in rejected:
@@ -422,7 +436,7 @@ evidence suffices for repair. List missing mechanisms only if new evidence is ne
                    evidence_sufficient_for_repair=not missing_mechanisms)
         return review | {"decision": "REVISE", "blocking_reason": reason, "research_gap": gap}
     if (replies and raw.get("decision") == "PASS" and not raw.get("blocking_reason")
-            and not (raw.get("research_gap") or {}).get("missing_mechanisms")
+            and not (_review_gap(raw)).get("missing_mechanisms")
             and (replies[-1].get("decision") == "PASS")):
         review.update(decision="PASS", blocking_reason="")
     return review

@@ -1,4 +1,5 @@
 """Validated, claim-bound plans for independently rendered short scenes."""
+from copy import deepcopy
 from colorsys import hls_to_rgb, rgb_to_hls
 from math import isfinite
 import re
@@ -518,6 +519,37 @@ def _normalize_palette(guide, scenes):
     return items, records
 
 
+def _label_repair_targets(proposal, errors):
+    if not isinstance(proposal, dict) or not errors:
+        return []
+    targets = []
+    for error in errors:
+        match = re.fullmatch(r"scene_(\d+)", error["scene_id"])
+        field = re.fullmatch(r"states\[(\d+)\]\.condition_label", error["field"])
+        if not match or not field:
+            return []
+        scene_index, state_index = int(match[1]) - 1, int(field[1])
+        states = proposal["scenes"][scene_index].get("states", [])
+        label = states[state_index].get("condition_label")
+        if not isinstance(label, str) or len(label) <= 48:
+            return []
+        targets.append({"scene_index": scene_index, "state_index": state_index, "current": label,
+                        "max_chars": 48})
+    return targets
+
+
+def _apply_label_repairs(proposal, targets, reply):
+    labels = reply.get("labels") if isinstance(reply, dict) else None
+    if not isinstance(labels, list) or len(labels) != len(targets):
+        return proposal
+    updated = deepcopy(proposal)
+    for target, label in zip(targets, labels):
+        if isinstance(label, str) and 0 < len(label.strip()) <= 48:
+            state = updated["scenes"][target["scene_index"]]["states"][target["state_index"]]
+            state["condition_label"] = label.strip()
+    return updated
+
+
 def _normalize_plan(value, bounds=None, ceiling=10):
     if not isinstance(value, dict) or not isinstance(value.get("scenes"), list):
         return value, []
@@ -961,7 +993,16 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         baseline = last_valid_proposal if last_valid_proposal is not None else last_invalid_proposal
         if baseline is not None:
             context["previous_proposal"] = baseline
-        proposal = ask("scene_plan", prompt, context)
+        targets = _label_repair_targets(baseline, feedback.get("errors", [])) if feedback and baseline is last_invalid_proposal and baseline is not None else []
+        if targets:
+            reply = ask("scene_plan_label_repair",
+                        'Return {"labels":[string]} in target order. Write concise condition labels of 1–48 '
+                        'characters (aim for 30), preserving the relevant state, direction and qualifier. '
+                        'Use the supplied old labels. Other scene fields are already present.',
+                        {"task": task, "targets": targets, "attempt": attempt})
+            proposal = _apply_label_repairs(baseline, targets, reply)
+        else:
+            proposal = ask("scene_plan", prompt, context)
         normalized, normalizations = _normalize_plan(proposal, duration_range, ceiling)
         proposal_hash = digest(normalized)
         if normalizations and event:
