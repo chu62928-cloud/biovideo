@@ -11,7 +11,7 @@ from openai import APIError
 from .code2video_adapter import probe
 from .diagram_compiler import compile_diagram_ir_to_manim
 from .diagram_ir import IR_PROMPT, SharedDiagramRegistry, validate_diagram_ir
-from .diagram_renderer import (diagram_prompt, normalized_code_sha256, render_diagram,
+from .diagram_renderer import (diagram_prompt, normalized_code_sha256, preflight_diagram_contract, render_diagram,
                                unwrap_code_fence, validate_manim)
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg
 from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet
@@ -534,7 +534,7 @@ class LessonRun:
                                     IR_PROMPT, inputs | {"generation": attempt, "validation_errors": failures})
                 save(proposal_path, proposal)
             try:
-                ir = validate_diagram_ir(proposal)
+                ir = preflight_diagram_contract(validate_diagram_ir(proposal), scene, complete_labels=attempt == 2)
             except ValueError as error:
                 failures.append(str(error))
                 self.state.event("diagram_ir", "REJECTED", {"attempt": self.relative(folder), "reason": str(error)}, sid)

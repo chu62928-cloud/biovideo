@@ -609,6 +609,9 @@ class DiagramCompiler:
         # Reserve a separate top strip, outside the mechanism and both label rails.
         def xy(t, level):
             return point(-1.35 + 3.75*t, 2.64 + .52*level)
+
+        def progress(t, level):
+            return xy(.12 + .88*t, level)
         color = norm_color(trace["color"])
         self.add_shape("trace_panel", "RoundedRectangle(width=5.5, height=1.25, corner_radius=.12)"
                        ".move_to([0,3.12,0]).set_fill('#17283C', .55).set_stroke('#647B94', 1)")
@@ -618,7 +621,10 @@ class DiagramCompiler:
                        ".move_to([0,3.52,0])")
         self.emit("if trace_title.get_width() > 4.8:")
         self.emit("    trace_title.scale_to_fit_width(4.8)")
-        self.add_shape("trace_dot", f"Dot({xy(0, trace['segments'][0]['start_level'])}, "
+        opening = trace["segments"][0]["start_level"]
+        self.add_shape("trace_opening", f"VMobject().set_points_as_corners([{xy(0, opening)}, "
+                       f"{progress(0, opening)}]).set_stroke({color}, 4)")
+        self.add_shape("trace_dot", f"Dot({progress(0, opening)}, "
                        f"radius=.055, color={color}).set_z_index(14)")
         for index, level in enumerate([trace["baseline_level"], *trace["reference_levels"]]):
             self.add_shape(f"reference_{index}", f"DashedLine({xy(0,level)}, {xy(1,level)}, "
@@ -627,14 +633,14 @@ class DiagramCompiler:
         for i, seg in enumerate(trace["segments"]):
             start, end = self.timing(dict(seg, id="state_trace"))
             if seg["start_frac"] > cursor:
-                self.trace_segment(f"hold_{i}", xy(cursor, seg["start_level"]), xy(seg["start_frac"], seg["start_level"]),
+                self.trace_segment(f"hold_{i}", progress(cursor, seg["start_level"]), progress(seg["start_frac"], seg["start_level"]),
                                    round(cursor*self.frames), start, color)
-            self.trace_segment(f"trend_{i}", xy(seg["start_frac"], seg["start_level"]),
-                               xy(seg["end_frac"], seg["end_level"]), start, end, color)
+            self.trace_segment(f"trend_{i}", progress(seg["start_frac"], seg["start_level"]),
+                               progress(seg["end_frac"], seg["end_level"]), start, end, color)
             cursor = seg["end_frac"]
         if cursor < 1:
             level = trace["segments"][-1]["end_level"]
-            self.trace_segment("hold_final", xy(cursor, level), xy(1, level), round(cursor*self.frames),
+            self.trace_segment("hold_final", progress(cursor, level), progress(1, level), round(cursor*self.frames),
                                self.frames, color)
 
     def rail_text(self, name, text, side, y, size=22):
@@ -764,13 +770,14 @@ def _build_callouts(compiler):
             options = [(1, (x,y), None, 0)]
         elif target in compiler.initial_shapes:
             shape = compiler.initial_shapes[target]
-            options = [(side, _shape_anchor(shape, side, fraction), target, fraction)
+            options = [(side, _shape_anchor(shape, side, fraction),
+                         None if ir["archetype"] == "split_membrane" else target, fraction)
                        for fraction in (.54, -.54, .0, .77, -.77, .27, -.27)
                        for side in (-1,1) if side*shape.x >= 0]
         elif target in compiler.slots:
             slot = compiler.slots[target]
             options = [(side, _on_divider(ir, side*.04 if ir["orientation"] == "vertical" else offset,
-                                         slot+(offset if ir["orientation"] == "vertical" else side*.32)), None, 0)
+                                         slot+(offset if ir["orientation"] == "vertical" else side*.30)), None, 0)
                        for side in (-1,1) if ir["orientation"] == "vertical" or side*slot >= 0
                        for offset in (.30, -.30)]
         elif ir.get("barrier", {}).get("id") == target:
@@ -790,9 +797,18 @@ def _build_callouts(compiler):
     solution = None
     from itertools import islice
     compiler.representatives = set()
-    for choices in islice(product(*(options for _,_,options in rows)), 20000):
-        if any(sum(choice[0] == side for choice in choices) > 6 for side in (-1,1)):
-            continue
+    if ir["archetype"] == "split_membrane":
+        # Enumerate rail assignments by load before exploring anchor heights.
+        sides = [tuple(dict.fromkeys(option[0] for option in options)) for _,_,options in rows]
+        assignments = sorted(product(*sides), key=lambda pins: abs(sum(pins)))
+        candidates = (choices for pins in assignments
+                      if len(rows) < 4 or abs(sum(pins)) < len(rows)
+                      for choices in islice(product(*(
+                          [option for option in options if option[0] == side]
+                          for (_,_,options), side in zip(rows,pins))), 1500))
+    else:
+        candidates = product(*(options for _,_,options in rows))
+    for choices in islice(candidates, 20000):
         located = []
         for side in (-1,1):
             group = sorted([(index,label,choice) for (index,label,_),choice in zip(rows, choices)
@@ -837,6 +853,9 @@ def _emit_callouts(compiler, solution):
         if appear >= compiler.frames and event:
             # An endpoint-only result cannot be drawn before it exists.
             continue
+        latest_bright = math.floor(.85*compiler.frames)
+        if not event:
+            appear = min(appear, max(0, latest_bright-5))
         initial = appear == 0
         if key and appear:
             stage_states = compiler.states_at(appear)
@@ -850,6 +869,8 @@ def _emit_callouts(compiler, solution):
                  if other["target_id"] == label["target_id"] and other["appear_frac"] > label["appear_frac"]]
         stop = min(later, default=compiler.frames)
         fade = min(5, (stop-appear-12)//(int(not initial)+int(bool(later)) or 1))
+        if not initial and appear < latest_bright:
+            fade = min(fade, latest_bright-appear)
         if stop-appear < 12 or (not initial or later) and fade < 1:
             raise DiagramLayoutError("Callout lacks 0.4 seconds of fully visible time")
         group = f"callout_{index}"

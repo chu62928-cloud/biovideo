@@ -830,6 +830,42 @@ def inspect_annotation_layout(objects, safe_box, time_s, base_issues, faint_fill
     return issues
 
 
+def preflight_diagram_contract(ir, scene, *, complete_labels=False):
+    """Compare declarations before the existing compiler and model retry."""
+    from .diagram_ir import identity
+
+    if ir["archetype"] == "unsupported":
+        return ir
+    clauses = []
+    for row in (scene.get("observable_contract", {}), *scene.get("states", [])):
+        if isinstance(row, dict):
+            clauses.extend(value for key, value in row.items() if isinstance(value, str) and key not in {"id", "state_id"})
+    required_trace = any(re.search(r"\b(?:trace|curve|axes|line graph|plot)\b", clause, re.I)
+                         and not re.search(r"\b(?:no|without)\s+(?:a |any )?(?:trace|curve|axes|line graph|plot)\b", clause, re.I)
+                         for clause in clauses)
+    structures = [*ir.get("compartments", []), *ir.get("channels", [])]
+    if "barrier" in ir:
+        structures.append(ir["barrier"])
+    declared = {identity(row["label"]): row["id"] for row in structures}
+    callouts = ir["callouts"]
+    visible = {(row["target_id"], identity(row["text"])) for row in callouts}
+    missing = [(declared[name], label) for label in dict.fromkeys(scene.get("diagram_labels", ()))
+               if (name := identity(label)) in declared and (declared[name], name) not in visible]
+    errors = []
+    if required_trace and "state_trace" not in ir:
+        errors.append("missing state_trace required by observable contract")
+    if missing:
+        if complete_labels and len(callouts)+len(missing) <= 5:
+            from .diagram_ir import validate_diagram_ir
+            ir = validate_diagram_ir(ir | {"callouts": [*callouts, *(
+                {"target_id": key, "text": label, "appear_frac": 0} for key, label in missing)]})
+        else:
+            errors.append("missing structure callouts: " + ", ".join(label for _, label in missing))
+    if errors:
+        raise ValueError("IR contract preflight: " + " | ".join(errors))
+    return ir
+
+
 def render_diagram(code, folder, labels=(), facts=None, scene=None):
     folder.mkdir(parents=True, exist_ok=True)
     script = folder / "lesson.py"

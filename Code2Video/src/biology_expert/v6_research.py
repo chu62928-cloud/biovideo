@@ -58,7 +58,8 @@ Titles and URLs are discovery metadata, not evidence."""
 REPLAN = """Choose the next authorized action with the structured evidence gap and history.
 Return JSON {action:switch_source_tier|rewrite_query|partial_fact_repair|escalate_human,
 source_route:__AVAILABLE_TIERS__,search_queries:[string],parent_chapter_ids:[string],reason:string}.
-Use 2–5 words per query. When textbook_parent_chapters is supplied for a missing
+Use 2–5 words per query. If detailed terms missed, use the full parent catalog
+to select unfamiliar chapters by foundational subject. Never reuse exhausted IDs. When textbook_parent_chapters is supplied for a missing
 mechanism, select 2 or 3 parent IDs likely to cover the gap from that directory.
 Consider adjacent_textbook_candidates and the parent chapter subject even when the
 exact missing term is absent from section titles. Return no invented IDs.
@@ -172,20 +173,33 @@ def textbook_gap_queries(proposal, gap):
     return list(by_key.values())[:4]
 
 
-def _textbook_gap_groups(retriever, excluded):
+def _textbook_gap_groups(retriever, excluded, history=()):
     catalog = getattr(retriever, "textbook_catalog", None)
     if catalog is None:
-        return {}, []
+        return {}, [], [], set()
     try:
         rows, _ = catalog()
     except SOURCE_ERRORS:
-        return {}, []
-    groups = {key: rows for key, rows in chapter_groups(rows).items()
-              if any(row["canonical_url"] not in excluded for row in rows)}
-    directory = [{"parent_id": key, "book_title": rows[0]["book_title"],
-                  "parent_chapter_title": rows[0]["parent_chapter_title"]}
-                 for key, rows in groups.items()]
-    return groups, directory[:100]
+        return {}, [], [], set()
+    groups = chapter_groups(rows)
+    exhausted = {key for item in history for key in item.get("exhausted_parent_ids", [])}
+    if history:
+        last = next((row for row in reversed(history) if row["source_route"] == TEXTBOOK
+                     and row.get("action") != "partial_fact_repair"), {})
+        results = {row["url"]: row.get("accepted", False) for row in last.get("filters", []) if row.get("url")}
+        for key, chapters in groups.items():
+            urls = {row["canonical_url"] for row in chapters}
+            reviewed = [results[url] for url in urls & results.keys()]
+            if urls <= excluded or (reviewed and not any(reviewed)):
+                exhausted.add(key)
+    excluded_urls = {row["canonical_url"] for key, chapters in groups.items() if key in exhausted
+                     for row in chapters}
+    groups = {key: chapters for key, chapters in groups.items() if key not in exhausted}
+    directory = [{"parent_id": key, "book_title": chapters[0]["book_title"],
+                  "parent_chapter_title": chapters[0]["parent_chapter_title"],
+                  "untried_sections": sum(row["canonical_url"] not in excluded for row in chapters)}
+                 for key, chapters in groups.items()]
+    return groups, directory, sorted(exhausted), excluded_urls
 
 
 def _retrieve(retriever, scope, route, proposal, excluded, tried_queries, ask, gap=None,
@@ -467,9 +481,11 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
     for index in range(len(history), 5):
         groups, directory, siblings = {}, [], []
         preferred = []
-        selected_parents = []
+        selected_parents, exhausted = [], []
+        excluded_parent_urls = set()
         if index and route == TEXTBOOK and TEXTBOOK not in unreachable and (gap or {}).get("missing_mechanisms"):
-            groups, directory = _textbook_gap_groups(retriever, attempted_urls | rejected_urls)
+            groups, directory, exhausted, excluded_parent_urls = _textbook_gap_groups(
+                retriever, attempted_urls | rejected_urls, history)
             siblings, _ = expand_textbook_gap(groups, attempted_urls | rejected_urls, ())
         can_repair = bool((gap or {}).get("evidence_sufficient_for_repair") is True
                           and not (gap or {}).get("missing_mechanisms")
@@ -489,11 +505,13 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 break
             textbook_gap = (textbook_partial_gap_candidates(retriever, history, gap, attempted_urls | rejected_urls)
                             if route == TEXTBOOK and TEXTBOOK in available else [])
+            textbook_gap = [row for row in textbook_gap if row["canonical_url"] not in excluded_parent_urls]
             proposal = ask("research_replan", REPLAN.replace("__AVAILABLE_TIERS__", "|".join(available)), {"task": task, "source_route": route,
                 "research_gap": gap, "history": history, "attempted_targets": sorted(attempted_urls | tried_queries),
                 "rejected_urls": sorted(rejected_urls), "unreachable_tiers": sorted(unreachable),
                 "available_tiers": available, "textbook_partial_gap_candidates": (siblings + textbook_gap)[:6],
-                "textbook_parent_chapters": directory, "adjacent_textbook_candidates": siblings[:8]})
+                "textbook_parent_chapters": directory, "exhausted_parent_ids": exhausted,
+                "adjacent_textbook_candidates": siblings[:8]})
             ids = proposal.get("parent_chapter_ids")
             usable = {entry["parent_id"] for entry in directory}
             if isinstance(ids, list):
@@ -512,7 +530,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                     event("research_replan", "NORMALIZED", {"round": index, "source_route": route,
                           "original_action": "escalate_human", "action": "rewrite_query",
                           "available_candidates": len(candidates), "search_queries": queries})
-            elif textbook_gap or (retrieval_count == 1 and (siblings or children)):
+            elif children or textbook_gap or (retrieval_count == 1 and siblings):
                 original = proposal.get("action")
                 candidates = textbook_gap or siblings or children
                 proposal = prioritize_textbook_gap(proposal, candidates, gap)
@@ -544,13 +562,15 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 route = proposed_tier
             if route == TEXTBOOK and action != "partial_fact_repair":
                 proposal = proposal | {"search_queries": textbook_gap_queries(proposal, gap)}
+                child_urls = {row["canonical_url"] for row in children}
                 sibling_urls = {row["canonical_url"] for row in siblings}
-                preferred = [row | {"gap_recall": "adjacent_sibling"} for row in siblings] + [
-                    row | {"gap_recall": "selected_parent"} for row in children
-                    if row["canonical_url"] not in sibling_urls]
+                preferred = [row | {"gap_recall": "adjacent_sibling" if row["canonical_url"] in sibling_urls
+                                    else "selected_parent"} for row in children] + [
+                    row | {"gap_recall": "adjacent_sibling"} for row in siblings
+                    if row["canonical_url"] not in child_urls]
                 if groups:
                     event("research_evidence", "TEXTBOOK_GAP_EXPANDED", {
-                        "round": index, "parent_chapter_ids": selected_parents,
+                        "round": index, "parent_chapter_ids": selected_parents, "exhausted_parent_ids": exhausted,
                         "parent_chapters": [row for row in directory if row["parent_id"] in selected_parents],
                         "adjacent_urls": [row["canonical_url"] for row in siblings],
                         "parent_child_urls": [row["canonical_url"] for row in children],
@@ -569,7 +589,8 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 if tier in unreachable:
                     continue
                 new, failures, urls, searches, candidates_found = _retrieve(
-                    retriever, scope, tier, proposal, attempted_urls | rejected_urls, tried_queries,
+                    retriever, scope, tier, proposal, attempted_urls | rejected_urls |
+                    (excluded_parent_urls if tier == TEXTBOOK else set()), tried_queries,
                     ask, gap, preferred=preferred if tier == TEXTBOOK else ())
                 for failure in failures:
                     if failure.get("status") == "EPMC_FULLTEXT_CIRCUIT_OPEN":
@@ -615,7 +636,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                   "attempts": attempts, "attempted_urls": attempts, "literature_queries": queries,
                   "discovery": discovery, "filters": filters, "errors": errors,
                   "unreachable_tiers": sorted(unreachable),
-                  "input_research_gap": gap, "reviewed": False}
+                  "input_research_gap": gap, "reviewed": False, "exhausted_parent_ids": exhausted}
         partial = action == "partial_fact_repair"
         permit_partial = partial and can_repair and bool(passages)
         if partial and not permit_partial:
