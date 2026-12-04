@@ -55,3 +55,19 @@ def test_review_reasks_only_disputed_or_missing_items():
     assert result["passed_ids"] == ["a","b","d"] and result["decision"] == "REVISE"
     assert result["research_gap"]["evidence_sufficient_for_repair"] is True
     assert result["research_gap"]["missing_mechanisms"] == []
+
+
+def test_visual_review_schema_requests_located_observation(tmp_path):
+    from types import SimpleNamespace
+    from biology_expert.scene_critic import critic
+
+    plate = tmp_path / "plate.jpg"
+    plate.write_bytes(b"fixture")
+    plate.with_suffix(".tiles.json").write_text('[{"id":"FULL 1","time_s":0.1,"view":"full"}]')
+    scene = {"scene_id": "s", "observable_contract": {"claim_ids": []}}
+    def vision(stage, prompt, *args):
+        schema = prompt.split("no renamed or prefixed keys:", 1)[1].split("EVIDENCE is reserved", 1)[0]
+        assert "visual_finding" in schema and "tile_id" in schema
+        return {"verdict": "PASS", "morphology_pass": True, "mechanism_pass": True,
+                "no_embedded_text_pass": True}
+    assert critic(SimpleNamespace(vision=vision), scene, {"claims": []}, plate, plate)["verdict"] == "PASS"

@@ -352,12 +352,16 @@ An abstract comparison may depict compartments without drawing a complete organi
 Return one JSON object with these exact keys and no renamed or prefixed keys:
 {morphology_pass:bool,mechanism_pass:bool,VISUAL_FLAG:bool,
 verdict:PASS|REVISE|UNCERTAIN,defect_category:LAYOUT|CODE|MORPHOLOGY|MOTION|EVIDENCE|null,
-actionable_fix:string,time_range:[relative start,relative end],evidence_issue:null|{claim_id:string,problem:string}}.
+actionable_fix:string,time_range:[relative start,relative end],
+visual_finding:null|{tile_id:string,time_s:number,object:string,kind:frame_edge|reference_timing|other,
+reference_id:string|null,reference_y:number|null},evidence_issue:null|{claim_id:string,problem:string}}.
 EVIDENCE is reserved for a specific frozen claim that is scientifically wrong
 or unsupported by its cited source. Supply that claim ID and a concrete evidence
 problem. If motion, particle flow, arrows, geometry, labels or timing differ
 from the intended contract, report MOTION, MORPHOLOGY or LAYOUT. A missing or
 incorrect depiction is a visual defect.
+For a revision, identify the observed state of the named object, the expected state at the
+same time and the smallest change whose success can be verified in a new render.
 Assess only the scene's frozen claims. Require causal conditions to be visible before function where declared.
 A caption or condition label must match the current biological state, and stale state labels fail.
 For a quantitative diagram, also check that

@@ -927,7 +927,8 @@ colors and boundary definitions across generated views of the same subject."""
     prompt += "\n" + DIAGRAM_CAPABILITIES + """
 For every diagram supply observable_contract.presentation with simultaneous_panels,
 renderer (compiled or freeform), and spanning_entities (exact visible labels for
-structures required to physically span a divider)."""
+structures required to physically span a separate divider). The divider and its enclosing
+outline are boundaries. List only a distinct structure crossing the boundary; use [] if none is required."""
     prompt += "\n" + MODALITY_BUDGET_GUIDANCE
     limits = _wan_limits(task.get("budget_overrides"))
     ceiling = task.get("scene_max_duration", 10)
