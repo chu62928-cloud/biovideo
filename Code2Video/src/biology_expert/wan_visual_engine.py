@@ -364,6 +364,7 @@ def review_keyframe(models, scene, spec, keyframe, *, references=()):
     from .scene_plan import MICRO, infer_visual_scale, locked_layer_palette, scope_entity_style_guide
     from .visual_spec import MACRO_GUIDANCE, MICRO_GUIDANCE, MORPHOLOGY_FIDELITY
 
+    contract = scene["observable_contract"]
     guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
     scale = infer_visual_scale(scene, guide)
     palette = locked_layer_palette(scene, guide) if scale == MICRO else []
@@ -371,11 +372,12 @@ def review_keyframe(models, scene, spec, keyframe, *, references=()):
                "visual_morphology_reference": scope_entity_style_guide(
                    scene, scene.get("visual_morphology_reference", [])),
                "entity_visual_anchor": scene.get("entity_visual_anchor", {}), "entity_morphology": spec["entity_morphology"],
-               "forbidden_errors": scene["observable_contract"]["forbidden_errors"],
-               "initial_state": scene["observable_contract"]["initial_state"]}
+               "forbidden_errors": contract["forbidden_errors"],
+               "initial_state": contract["initial_state"], "visible_action": contract.get("visible_action"),
+               "end_state": contract.get("end_state")}
     prompt = """Inspect this actual no-text biomedical image.
 Return JSON {morphology_pass:bool,no_embedded_text_pass:bool,spatial_topology_pass:bool,
-actionable_fix:string,entity_appearances:[{entity,outline_geometry,layer_order,material,layer_palette:[HEX]}]}.
+initial_state_pass:bool,actionable_fix:string,entity_appearances:[{entity,outline_geometry,layer_order,material,layer_palette:[HEX]}]}.
 For approved core subjects visible in the scoped style guide, describe their observed
 invariant appearance in entity_appearances. List exact declared HEX colors by layer,
 outermost first. Describe the outer contour, layer order and material without current
@@ -386,6 +388,13 @@ must visibly demonstrate the specified spatial relationship. Reject separated bo
 missing contacts, or subjects in front of or outside their required enclosing space. Ambiguous or uninspectable containment must fail.
 On a topology failure, name the concrete composition change needed. Isolated subjects with
 no container must still have coherent spatial relationships.
+Hard blocker: compare initial_state, visible_action and end_state. The actual opening
+image must show the pre-transition baseline pose, geometry, integrity and declared
+baseline hue. If it already shows the resulting deformation, collapse, loss of
+integrity or degraded color that should develop during the action, or the baseline
+cannot be verified, set initial_state_pass and morphology_pass to false. In
+actionable_fix, specify the baseline pose, geometry and hue to restore. If the
+contract declares a steady state, verify that baseline with no required change.
 Context: """ + json.dumps(context, ensure_ascii=False)
     prompt += "\n" + MORPHOLOGY_FIDELITY + (
         " Set morphology_pass = false if the actual image violates that geometry, topology or appearance."
@@ -409,6 +418,10 @@ Context: """ + json.dumps(context, ensure_ascii=False)
     review = models.vision("keyframe_review", prompt, keyframe, scene["scene_id"],
                            **({"references": references} if references else {}))
     flags = ("morphology_pass", "no_embedded_text_pass", "spatial_topology_pass")
+    if contract.get("visible_action") and contract.get("end_state"):
+        flags += ("initial_state_pass",)
+    if review.get("initial_state_pass") is False:
+        review["morphology_pass"] = False
     if context["entity_visual_anchor"]:
         review["entity_visual_anchor"] = context["entity_visual_anchor"]
     return review | {"visual_scale": scale, "locked_layer_palette": palette, "keyframe_sha256": digest(keyframe), "textbook_reference_sha256": [digest(path) for path in references],

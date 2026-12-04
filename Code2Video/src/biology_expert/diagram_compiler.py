@@ -7,6 +7,10 @@ import re
 
 from .diagram_ir import validate_diagram_ir
 
+SAFE_X_MAX = 6.72
+RAIL_INNER_X = 3.95
+MAX_RAIL_WIDTH = SAFE_X_MAX - RAIL_INNER_X
+
 
 class DiagramLayoutError(ValueError):
     """A valid declaration cannot fit the current deterministic layout."""
@@ -74,10 +78,14 @@ def geometry(ir, states):
                 clearance = .54 if previous["id"] in occupied else .10
                 margin = clearance + {"normal": 0, "expanded": -.02, "flush_to_parent": 0,
                                       "shrunk": .13, "detached_organic": .22}[state]
+                flush = (state == "flush_to_parent" or (state in {"normal", "expanded"}
+                         and states[previous["id"]] == "flush_to_parent" and previous["id"] not in occupied))
+                if flush:
+                    margin = .035
                 width, height = parent.width-2*margin, parent.height-2*margin
                 if min(width, height) < .35:
                     raise DiagramLayoutError("Nested layers exceed the available radial capacity")
-                if state == "flush_to_parent":
+                if flush:
                     kind = parent.kind
                 elif state == "detached_organic":
                     kind = state
@@ -195,7 +203,11 @@ class DiagramCompiler:
         for key in {e["through_channel"] for e in ir["events"] if "through_channel" in e}:
             extent = 2.7 if ir["orientation"] == "vertical" else 1.6
             self.corridors.append(tuple(_on_divider(ir, x, self.slots[key]) for x in (-extent, extent)))
-        self.radius = .08
+        self.radius = .105 if ir["archetype"] == "split_membrane" and any(
+            e["type"] == "flux" for e in ir["events"]) else .08
+        self.retired = []
+        self.shades = {}
+        self.representatives = set()
         self.fixed = {}
         self.destinations = {}
         self.movers = set()
@@ -226,10 +238,13 @@ class DiagramCompiler:
         return start, end
 
     def shape(self, key, shape):
+        base_color = self.rows[key]["color"]
+        color, opacity = self.shades.get(key, (base_color, None))
         if self.ir["archetype"] == "split_membrane":
             fill = Shape(shape.kind, shape.x, shape.y, shape.width-.045, shape.height-.045)
-            return shape_expr(fill, self.rows[key]["color"], fill=.36, stroke=0, z=0)
-        return shape_expr(shape, self.rows[key]["color"], fill=.54, stroke=4, z=self.rows[key].get("layer_order", 1))
+            return shape_expr(fill, color, fill=.36 if opacity is None else opacity, stroke=0, z=0)
+        return (shape_expr(shape, base_color, fill=.54, stroke=4, z=self.rows[key].get("layer_order", 1))
+                + (f".set_fill({norm_color(color)}, {opacity})" if opacity is not None else ""))
 
     def build_structures(self):
         for key, shape in self.shapes.items():
@@ -457,6 +472,20 @@ class DiagramCompiler:
                 states[event["target_id"]] = event["to_state"]
         return states
 
+    def tint(self, event, start, end):
+        key, shade = event["target_id"], event["to_shade"]
+        base = self.rows[key]["color"]
+        opacity = .36 if self.ir["archetype"] == "split_membrane" else .54
+        if shade in {"lighter", "darker"}:
+            blend = 255 if shade == "lighter" else 0
+            color = "#" + "".join(f"{round(.52*int(base[i:i+2],16)+.48*blend):02X}"
+                                  for i in (1, 3, 5))
+            opacity += .14 if shade == "lighter" else -.08
+        else:
+            color = base if shade == "neutral" else shade
+        self.shades[key] = color, opacity
+        self.schedule(start, end, f"Transform({self.names[key]}, {self.shape(key, self.shapes[key])})")
+
     def build_events(self):
         for event in self.ir["events"]:
             start, end = self.timing(event)
@@ -465,6 +494,8 @@ class DiagramCompiler:
                 self.flux(event, start, end)
             elif kind == "compartment_transform":
                 self.transform(event, start, end)
+            elif kind == "compartment_tint":
+                self.tint(event, start, end)
             elif kind == "boundary_forces":
                 self.forces(event, start, end)
             elif kind == "gate_change":
@@ -487,6 +518,7 @@ class DiagramCompiler:
             final.leaders = self.leaders.copy()
             final.fixed = {p.name: (p.position, p.radius) for p in self.opening_particles
                            if p.name in self.movers or p.position in self.representatives}
+            final.representatives = self.representatives.copy()
             final.destinations = self.destinations.copy()
             final.prepare()
             _emit_callouts(final, self.solution)
@@ -494,18 +526,72 @@ class DiagramCompiler:
         return self.finish()
 
     def finish(self):
+        self.build_ambient_drift()
         if "state_trace" in self.ir:
             self.build_trace(self.ir["state_trace"])
         self.emit(f"self.add({', '.join(self.initial)})")
         self.emit_timeline()
+        if self.retired:
+            self.emit(f"self.remove({', '.join(self.retired)})")
         return "\n".join(self.lines) + "\n"
+
+    def build_ambient_drift(self):
+        active = sorted((self.timing(e) for e in self.ir["events"]
+                         if e["type"] in {"flux", "compartment_transform"}))
+        cursor = 0
+        gaps = []
+        for start, end in active:
+            gaps.append(start-cursor)
+            cursor = max(cursor, end)
+        gaps.append(self.frames-cursor)
+        moving = sum(bool(self.actions.get(p.name)) for p in self.opening_particles)
+        if moving >= 8 and max(gaps) <= 45:
+            return
+        for i, particle in enumerate(self.opening_particles):
+            if self.actions.get(particle.name) or particle.position in self.representatives:
+                continue
+            direction = self.drift_direction(particle, i)
+            if direction is None:
+                continue
+            x, y = particle.position
+            dx, dy = direction
+            cycles = min(7, max(1, round(self.frames / 21)))
+            # Sample a sinusoidal displacement into one bounded path per particle.
+            samples = [point(x+dx*math.sin(step*math.tau/8), y+dy*math.sin(step*math.tau/8))
+                       for step in range(8*cycles+1)]
+            name = f"drift_{i}"
+            self.add_shape(name, f"VMobject().set_points_as_corners([{', '.join(samples)}])", False)
+            self.actions[particle.name].append(
+                (0, self.frames, f"MoveAlongPath({particle.name}, {name}, rate_func=linear)"))
+
+    def drift_direction(self, particle, index):
+        x, y = particle.position
+        barriers = [*self.leaders, *self.corridors]
+        for profile in self.profiles:
+            barriers.extend(edge for outline in profile.values() for edge in outline)
+        padding = particle.radius + .075
+        for distance in (.30, .26, .22, .16):
+            for offset in range(8):
+                angle = (index*3+offset)*math.pi/8
+                dx, dy = distance*math.cos(angle), distance*math.sin(angle)
+                a, b = (x-dx,y-dy), (x+dx,y+dy)
+                if any(_crosses(a,b,c,d) or min(segment_distance(q,c,d) for q in (a,b)) < padding
+                       or min(segment_distance(q,a,b) for q in (c,d)) < padding for c,d in barriers):
+                    continue
+                if any(other.position in self.representatives and
+                       segment_distance(other.position,a,b) < padding + other.radius
+                       for other in self.opening_particles):
+                    continue
+                return dx, dy
+        return None
 
     def build_trace(self, trace):
         # Reserve a separate top strip, outside the mechanism and both label rails.
         def xy(t, level):
             return point(-1.3 + 3.8*t, 2.62 + .45*level)
         color = norm_color(trace["color"])
-        self.add_shape("trace_title", f"Text({trace['label']!r}, font_size=18).next_to({xy(0, .5)}, LEFT)")
+        self.rail_text("trace_title", trace["label"], -1, 2.85, size=18)
+        self.initial.append("trace_title")
         for index, level in enumerate([trace["baseline_level"], *trace["reference_levels"]]):
             self.add_shape(f"reference_{index}", f"DashedLine({xy(0,level)}, {xy(1,level)}, "
                            f"stroke_width=1, color='#8092A6')")
@@ -522,6 +608,15 @@ class DiagramCompiler:
             level = trace["segments"][-1]["end_level"]
             self.trace_segment("hold_final", xy(cursor, level), xy(1, level), round(cursor*self.frames),
                                self.frames, color)
+
+    def rail_text(self, name, text, side, y, size=22):
+        # Fit actual glyph bounds before aligning the text to its rail.
+        self.add_shape(name, f"Text({text!r}, font_size={size}, color='#F8FAFC').set_z_index(20)", False)
+        self.emit(f"if {name}.get_width() > {MAX_RAIL_WIDTH:.4f}:")
+        self.emit(f"    {name}.scale_to_fit_width({MAX_RAIL_WIDTH:.4f})")
+        self.emit(f"{name}.next_to({point(side*RAIL_INNER_X, y)}, {'RIGHT' if side > 0 else 'LEFT'}, buff=0)")
+        self.emit(f"{name}.shift(RIGHT * (max(0, -{SAFE_X_MAX} - {name}.get_left()[0])"
+                  f" - max(0, {name}.get_right()[0] - {SAFE_X_MAX})))")
 
     def trace_segment(self, name, a, b, start, end, color):
         if end <= start:
@@ -546,7 +641,9 @@ class DiagramCompiler:
                 cursor = end
             if cursor < self.frames:
                 parts.append(f"Wait({(self.frames-cursor)/30:.8f})")
-            tracks.append(f"Succession({', '.join(parts)})" if len(parts) > 1 else parts[0])
+            # Delayed callouts enter the scene only when their FadeIn is set up.
+            group = ", group=Group()" if target.startswith("callout_") else ""
+            tracks.append(f"Succession({', '.join(parts)}{group})" if len(parts) > 1 else parts[0])
         if not tracks:
             self.emit(f"self.wait({self.frames/30:.8f})")
             return
@@ -718,31 +815,38 @@ def _emit_callouts(compiler, solution):
                     shape = changed
             far = _shape_anchor(shape, side, fraction)
             compiler.leaders.append((near,far))
-        compiler.add_shape(label_name, f"Text({label['text']!r}, font_size=22, color='#F8FAFC')"
-                           f".next_to({point(side*3.95, near[1])}, {'RIGHT' if side>0 else 'LEFT'}, buff=0).set_z_index(20)", initial)
-        compiler.add_shape(leader, _leader(near,far), initial)
+        later = [round(other["appear_frac"]*compiler.frames) for _,other,*_ in solution
+                 if other["target_id"] == label["target_id"] and other["appear_frac"] > label["appear_frac"]]
+        stop = min(later, default=compiler.frames)
+        fade = min(5, (stop-appear-12)//(int(not initial)+int(bool(later)) or 1))
+        if stop-appear < 12 or (not initial or later) and fade < 1:
+            raise DiagramLayoutError("Callout lacks 0.4 seconds of fully visible time")
+        group = f"callout_{index}"
+        compiler.rail_text(label_name, label["text"], side, near[1])
+        compiler.add_shape(leader, _leader(near,far), False)
+        compiler.add_shape(group, f"VGroup({leader}, {label_name})", initial)
         if not initial:
-            if appear >= compiler.frames:
-                raise DiagramLayoutError("Callout has no visible interval")
-            compiler.schedule(appear, min(appear+5,compiler.frames), f"FadeIn({label_name})")
-            compiler.schedule(appear, min(appear+5,compiler.frames), f"FadeIn({leader})")
+            compiler.actions[group].append((appear, appear+fade, f"FadeIn({group})"))
+        if later:
+            compiler.actions[group].append((stop-fade, stop, f"FadeOut({group})"))
+            compiler.retired.append(group)
         if key:
             for start, end, updated in compiler.node_changes[key]:
-                if start >= appear:
-                    compiler.schedule(start, end, f"Transform({leader}, {_leader(near, _shape_anchor(updated, side, fraction))})")
+                if start >= appear + (0 if initial else fade) and end <= stop - (fade if later else 0):
+                    compiler.actions[group].append((start, end, f"Transform({leader}, {_leader(near, _shape_anchor(updated, side, fraction))})"))
             states = compiler.states_at(appear)
             old = geometry(ir, states)[key]
             for change in ir["events"]:
                 if change["type"] != "compartment_transform":
                     continue
                 start,end = compiler.timing(change)
-                if start < appear:
+                if start < appear + (0 if initial else fade) or end > stop - (fade if later else 0):
                     continue
                 states[change["target_id"]] = change["to_state"]
                 updated = geometry(ir, states)[key]
                 if updated != old:
                     compiler.leaders.append((near, _shape_anchor(updated, side, fraction)))
-                    compiler.schedule(start,end,f"Transform({leader}, {_leader(near, _shape_anchor(updated, side, fraction))})")
+                    compiler.actions[group].append((start,end,f"Transform({leader}, {_leader(near, _shape_anchor(updated, side, fraction))})"))
                     old = updated
 
 

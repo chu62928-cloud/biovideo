@@ -8,6 +8,7 @@ SHAPES = {"rounded_rect", "ellipse", "circle", "triangle", "square", "diamond"}
 EVENT_FIELDS = {
     "flux": ({"species_id", "from_host", "to_host", "count"}, {"cross_barrier", "through_channel", "waves"}),
     "compartment_transform": ({"target_id", "to_state"}, set()),
+    "compartment_tint": ({"target_id", "to_shade"}, set()),
     "gate_change": ({"channel_id", "to_gate"}, set()),
     "boundary_forces": ({"target_id", "placement", "direction", "color"}, {"label"}),
     "interaction_step": ({"actor_id", "target_id", "action"}, set()),
@@ -39,6 +40,8 @@ in particle_populations. Use the reserved host exterior for outside medium and
 never draw the outside medium as a compartment. Transport begins with the species in from_host and leaves at least two
 particles there; repeated transfers must conserve particles. Open a channel first.
 compartment_transform: target_id,to_state (non-normal state; never deform rigid layers).
+compartment_tint: target_id,to_shade (lighter|darker|neutral|#RRGGBB). Use when the
+scene states or observable_contract require a filled region to change shade.
 gate_change: channel_id,to_gate. boundary_forces: target_id,placement:inside_wall|
 outside_wall,direction:outward|inward,color, optional label.
 interaction_step: actor_id,target_id,action:bind|release|conform_change|block.
@@ -378,6 +381,12 @@ def validate_diagram_ir(value, *, style_guide=()):
             if compartments[target]["layer_order"] == 1 and event["to_state"] in {"flush_to_parent", "detached_organic"}:
                 raise ValueError("The outermost layer has no parent")
             resources = [target]
+        elif kind == "compartment_tint":
+            _choice(event["target_id"], compartments, "tint target")
+            shade = event["to_shade"]
+            if not isinstance(shade, str) or shade not in {"lighter", "darker", "neutral"}:
+                _color(shade)
+            resources = [("tint", event["target_id"])]
         elif kind == "gate_change":
             _choice(event["channel_id"], channels, "channel_id")
             _choice(event["to_gate"], {"open", "closed"}, "to_gate")
@@ -416,7 +425,7 @@ def validate_diagram_ir(value, *, style_guide=()):
         _fraction(appear, "appear_frac")
         event = event_ids.get(target)
         if event:
-            if event["type"] not in {"boundary_forces", "compartment_transform", "gate_change", "interaction_step"}:
+            if event["type"] not in {"boundary_forces", "compartment_transform", "compartment_tint", "gate_change", "interaction_step"}:
                 raise ValueError("Label a moving population by its identity, not its transport event")
             minimum = event["start_frac"] if event["type"] == "boundary_forces" else event["end_frac"]
             if appear < minimum:
