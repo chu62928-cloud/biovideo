@@ -422,6 +422,9 @@ def _validate_render_complexity(entry, helpers):
 
 
 def validate_manim(code, labels=(), facts=None):
+    from .diagram_compiler import CompiledDiagram
+    if isinstance(code, CompiledDiagram):
+        labels = (*labels, *code.labels)
     tree = ast.parse(code)
     for node in ast.walk(tree):
         names = ([node.id] if isinstance(node, ast.Name) else [node.attr] if isinstance(node, ast.Attribute)
@@ -835,7 +838,8 @@ def render_diagram(code, folder, labels=(), facts=None, scene=None):
     if original.strip() != code.strip():
         (folder / "lesson_transport.txt").write_text(original, encoding="utf-8")
     script.write_text(code, encoding="utf-8")
-    name = validate_manim(code, labels, facts)
+    from .diagram_compiler import CompiledDiagram
+    name = validate_manim(original if isinstance(original, CompiledDiagram) else code, labels, facts)
     sandbox = Path(os.environ.get("BIOVIDEO_SANDBOX", "/autodl-tmp/code2biovideo/sandbox_exec.py"))
     if not sandbox.is_file():
         raise RuntimeError("The existing Manim sandbox launcher is required")

@@ -45,6 +45,11 @@ interaction_step: actor_id,target_id,action:bind|release|conform_change|block.
 Optional callouts [{target_id,text,appear_frac}] for structures, populations or
 force/transition events. Use at most six. Label timed outcomes only once their
 visual change occurs. Use approved diagram labels and short fact-grounded names.
+Prefer scene.diagram_labels for structures and one to three words for state callouts.
+Optional state_trace: {label,color,baseline_level,reference_levels,segments}.
+Each segment has start_frac,end_frac,start_level,end_level in [0,1], continuous
+in level, ordered without overlap. Use only for a supported qualitative trend;
+never invent numeric axis labels or a measured scale.
 Minimal nested example:
 {"archetype":"nested_compartments","compartments":[{"id":"layer_1","label":"Boundary","layer_order":1,"shape":"rounded_rect","color":"#81CFFF","mechanical_mode":"rigid"},{"id":"layer_2","label":"Core","layer_order":2,"shape":"ellipse","color":"#DDAAFF","mechanical_mode":"deformable"}],"particle_populations":[{"id":"species_a","label":"Tracer","shape":"circle","color":"#FFDD77","host_id":"exterior","count":10,"permeant":true}],"events":[{"id":"transfer","type":"flux","species_id":"species_a","from_host":"exterior","to_host":"layer_2","count":8,"start_frac":0.08,"end_frac":0.88}]}
 Minimal split example:
@@ -84,8 +89,61 @@ def _fraction(value, field):
         raise ValueError(f"{field}: expected a fraction from 0 to 1")
 
 
+def _without_nulls(value):
+    if isinstance(value, dict):
+        return {k: _without_nulls(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [_without_nulls(item) for item in value]
+    return value
+
+
+def _serialize_transforms(events):
+    # All layers of a nested chain share the geometry tracks of their descendants.
+    valid = [e for e in events if isinstance(e, dict) and e.get("type") == "compartment_transform"
+             and all(type(e.get(k)) in (float, int) for k in ("start_frac", "end_frac"))
+             and 0 <= e["start_frac"] < e["end_frac"] <= 1]
+    ordered = sorted(valid, key=lambda e: e["start_frac"])
+    if not any(a["end_frac"] > b["start_frac"] for a, b in zip(ordered, ordered[1:])):
+        return
+    cursor = 0.
+    for i, event in enumerate(ordered):
+        remaining = len(ordered) - i
+        start = min(max(cursor, event["start_frac"]), 1 - remaining * .08)
+        next_start = ordered[i+1]["start_frac"] if remaining > 1 else 1.
+        end = min(1 - (remaining-1)*.08, max(start+.08, min(event["end_frac"], next_start)))
+        event.update(start_frac=round(start, 9), end_frac=round(end, 9))
+        cursor = end
+
+
+def _short_label(text, declared):
+    _label(text)
+    words = re.findall(r"[A-Za-z]+", text)
+    if (len(text) > 32 or not 1 <= len(words) <= 4
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9 +/'’−-]*", text)
+            or (any(c.isdigit() for c in text) and text not in declared)):
+        raise ValueError("Expected a declared short phrase without numerical scales")
+
+
+def _validate_trace(trace, declared):
+    _fields(trace, {"label", "color", "baseline_level", "segments"}, {"reference_levels"}, "state_trace")
+    _short_label(trace["label"], declared)
+    _color(trace["color"])
+    level = trace["baseline_level"]
+    _fraction(level, "baseline_level")
+    for ref in _rows(trace.setdefault("reference_levels", []), 0, 4, "reference_levels"):
+        _fraction(ref, "reference level")
+    end = 0
+    for seg in _rows(trace["segments"], 1, 12, "segments"):
+        _fields(seg, {"start_frac", "end_frac", "start_level", "end_level"}, set(), "trace segment")
+        for key, val in seg.items():
+            _fraction(val, key)
+        if not end <= seg["start_frac"] < seg["end_frac"] or seg["start_level"] != level:
+            raise ValueError("Trace segments must be ordered and continuous in level")
+        end, level = seg["end_frac"], seg["end_level"]
+
+
 def normalize_diagram_ir(value, style_guide=()):
-    ir = deepcopy(value)
+    ir = _without_nulls(value)
     if not isinstance(ir, dict):
         return ir
     archetype = ir.get("archetype")
@@ -104,6 +162,20 @@ def normalize_diagram_ir(value, style_guide=()):
     ir.setdefault("particle_populations", [])
     layers = ir.get("compartments")
     events = ir.get("events", [])
+    if split and isinstance(layers, list) and len(layers) == 2 and all(
+            isinstance(r, dict) and isinstance(r.get("id"), str) and
+            re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,29}", r["id"]) and r["id"] != "exterior" for r in layers):
+        names = [r["id"] for r in layers]
+        if len(set(names)) == 2 and set(names) != {"side_a", "side_b"}:
+            aliases = dict(zip(names, ("side_a", "side_b")))
+            for row in layers:
+                row["id"] = aliases[row["id"]]
+            for group, fields in (("particle_populations", ("host_id",)), ("events", ("from_host", "to_host",
+                                  "target_id")), ("callouts", ("target_id",))):
+                for row in ir.get(group, []) if isinstance(ir.get(group), list) else []:
+                    for field in fields:
+                        if isinstance(row, dict) and isinstance(row.get(field), str) and row[field] in aliases:
+                            row[field] = aliases[row[field]]
     if nested and isinstance(layers, list) and all(isinstance(row, dict) and
             type(row.get("layer_order")) is int for row in layers):
         layers.sort(key=lambda row: row["layer_order"])
@@ -151,6 +223,8 @@ def normalize_diagram_ir(value, style_guide=()):
                     if (isinstance(pop, dict) and pop.get("id") == event.get("species_id")
                         and pop.get("bound_to_host") is False and pop.get("permeant") is False):
                         pop["permeant"] = True
+    if nested and isinstance(events, list):
+        _serialize_transforms(events)
     return ir
 
 
@@ -167,7 +241,7 @@ def validate_diagram_ir(value, *, style_guide=()):
     split = archetype == "split_membrane"
     structural = {"compartments"} if nested else {"compartments", "orientation", "barrier"} if split else {"nodes"}
     _fields(ir, {"archetype"} | structural,
-            {"particle_populations", "events", "callouts"} | ({"channels"} if split else set()), "diagram")
+            {"particle_populations", "events", "callouts", "state_trace"} | ({"channels"} if split else set()), "diagram")
     ids = {}
 
     def register(row):
@@ -327,11 +401,17 @@ def validate_diagram_ir(value, *, style_guide=()):
                 raise ValueError(f"Overlapping events for {key}")
             busy[key] = end
 
+    declared = {row.get("label") for row in ids.values()}
+    for event in events:
+        if event.get("label"):
+            _short_label(event["label"], ())
+    if "state_trace" in ir:
+        _validate_trace(ir["state_trace"], declared)
     for callout in _rows(ir.setdefault("callouts", []), 0, 6, "callouts"):
         _fields(callout, {"target_id", "text"}, {"appear_frac"}, "callout")
         target = callout["target_id"]
         _choice(target, ids, "callout target")
-        _label(callout["text"])
+        _short_label(callout["text"], declared)
         appear = callout.setdefault("appear_frac", 0)
         _fraction(appear, "appear_frac")
         event = event_ids.get(target)
