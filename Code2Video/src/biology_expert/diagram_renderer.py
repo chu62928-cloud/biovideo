@@ -885,7 +885,7 @@ def preflight_diagram_contract(ir, scene, *, complete_labels=False, facts=None):
     if required_trace and "state_trace" not in ir:
         errors.append("missing state_trace required by observable contract")
     if missing:
-        if complete_labels and len(callouts)+len(missing) <= 6:
+        if complete_labels and not errors and len(callouts)+len(missing) <= 6:
             ir = validate_diagram_ir(ir | {"callouts": [*callouts, *(
                 {"target_id": key, "text": label, "appear_frac": 0} for key, label in missing)]}, numbers=numbers)
         else:
