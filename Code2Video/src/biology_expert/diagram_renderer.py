@@ -81,10 +81,12 @@ BIOCHEMICAL_ABBREVIATIONS = frozenset({"ATP", "ADP", "AMP", "NAD", "NADH", "NADP
 FORMULA = re.compile(r"(?:[A-Z][a-z]?(?:[1-9][0-9]*)?)+(?:[+-])?")
 
 
-def _label_allowed(label, labels, facts):
+def _label_allowed(label, labels, facts, compiled_labels=()):
     if not isinstance(label, str) or len(label.strip()) > 60 or any(c in label for c in "<>\n\r"):
         return False
     text = unicodedata.normalize("NFKC", label.strip()).replace("−", "-")
+    if label in compiled_labels:
+        return True
     if text in BIOCHEMICAL_ABBREVIATIONS:
         return True
     if len(text) <= 16 and FORMULA.fullmatch(text) and set(re.findall(r"[A-Z][a-z]?", text)) <= ELEMENTS:
@@ -216,7 +218,7 @@ def _bind_label_value(target, value, values, unsafe_sequences):
             _bind_label_value(child, item, values, unsafe_sequences)
 
 
-def _validate_labels(entry, labels, facts):
+def _validate_labels(entry, labels, facts, compiled_labels=()):
     parents = {child: parent for parent in ast.walk(entry) for child in ast.iter_child_nodes(parent)}
     builtins = {"Text", "MarkupText"}
     unsafe_sequences = set()
@@ -263,7 +265,7 @@ def _validate_labels(entry, labels, facts):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in builtins:
             arg = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "text"), None)
             value = _constant_label_value(arg, values)
-            if not _label_allowed(value, labels, facts):
+            if not _label_allowed(value, labels, facts, compiled_labels):
                 expr = ast.unparse(arg) if arg is not None else "(missing text)"
                 detail = expr if value is UNKNOWN_LABEL_VALUE else f"{value!r} from {expr}"
                 raise ValueError(f"Unsupported Manim label at line {node.lineno}: {detail}. "
@@ -534,7 +536,7 @@ def validate_manim(code, labels=(), facts=None):
                 if isinstance(k, ast.Constant) and k.value in numeric:
                     if not isinstance(v, ast.Constant) or v.value is not False:
                         raise ValueError("Unsupported numerical axis labels")
-    _validate_labels(entry, labels, facts)
+    _validate_labels(entry, labels, facts, code.numeric_labels if isinstance(code, CompiledDiagram) else ())
     _validate_render_complexity(entry, helpers + scene_helpers + nested)
     return scene.name
 
@@ -830,19 +832,42 @@ def inspect_annotation_layout(objects, safe_box, time_s, base_issues, faint_fill
     return issues
 
 
-def preflight_diagram_contract(ir, scene, *, complete_labels=False):
-    """Compare declarations before the existing compiler and model retry."""
-    from .diagram_ir import identity
+def preflight_diagram_contract(ir, scene, *, complete_labels=False, facts=None):
+    """Bind verified scene declarations before generation reaches the renderer."""
+    from .diagram_ir import identity, numeric_phrases, validate_diagram_ir
 
+    contract = scene.get("observable_contract", {})
+    declarations = [contract, scene.get("states", []), scene.get("entity_style_guide", [])]
+    rows = [contract, *scene.get("states", []), *scene.get("entity_style_guide", [])]
+    clauses = [value for row in rows if isinstance(row, dict) for key, value in row.items()
+               if isinstance(value, str) and key not in {"id", "state_id"}]
+    signals = r"\b(?:trace|curve|axes|line graph|plot|indicator|bar|meter|gauge|scale|ticks?)\b"
+    positive = [clause for clause in clauses if re.search(signals, clause, re.I)
+                and not re.search(r"\b(?:no|without)\s+(?:a |any )?" + signals, clause, re.I)]
+    required_trace = bool(positive)
+    indicator = any(re.search(r"\b(?:indicator|bar|meter|gauge)\b", clause, re.I) for clause in positive)
+    claim_ids = set(contract.get("claim_ids", ()))
+    claims = [row for row in (facts or {}).get("claims", []) if row.get("id") in claim_ids]
+    def texts(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, list):
+            for item in value:
+                yield from texts(item)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if key not in {"id", "state_id", "claim_ids", "color", "forbidden_errors"}:
+                    yield from texts(item)
+
+    strings = texts([*declarations, scene.get("title", ""), scene.get("diagram_labels", []), claims])
+    numbers = set().union(*(numeric_phrases(item) for item in strings))
+    if isinstance(ir, dict) and clauses and not required_trace and "state_trace" in ir:
+        ir = {key: value for key, value in ir.items() if key != "state_trace"}
+    ir = validate_diagram_ir(ir, numbers=numbers)
     if ir["archetype"] == "unsupported":
         return ir
-    clauses = []
-    for row in (scene.get("observable_contract", {}), *scene.get("states", [])):
-        if isinstance(row, dict):
-            clauses.extend(value for key, value in row.items() if isinstance(value, str) and key not in {"id", "state_id"})
-    required_trace = any(re.search(r"\b(?:trace|curve|axes|line graph|plot)\b", clause, re.I)
-                         and not re.search(r"\b(?:no|without)\s+(?:a |any )?(?:trace|curve|axes|line graph|plot)\b", clause, re.I)
-                         for clause in clauses)
+    if indicator and "state_trace" in ir:
+        ir["state_trace"]["display"] = "indicator"
     structures = [*ir.get("compartments", []), *ir.get("channels", [])]
     if "barrier" in ir:
         structures.append(ir["barrier"])
@@ -856,11 +881,16 @@ def preflight_diagram_contract(ir, scene, *, complete_labels=False):
         errors.append("missing state_trace required by observable contract")
     if missing:
         if complete_labels and len(callouts)+len(missing) <= 5:
-            from .diagram_ir import validate_diagram_ir
             ir = validate_diagram_ir(ir | {"callouts": [*callouts, *(
-                {"target_id": key, "text": label, "appear_frac": 0} for key, label in missing)]})
+                {"target_id": key, "text": label, "appear_frac": 0} for key, label in missing)]}, numbers=numbers)
         else:
             errors.append("missing structure callouts: " + ", ".join(label for _, label in missing))
+    scene_labels = {identity(label) for label in scene.get("diagram_labels", ())}
+    structural_ids = set(declared.values())
+    for callout in ir["callouts"]:
+        if (callout["target_id"] in structural_ids and callout["appear_frac"] <= .12
+            and identity(callout["text"]) in scene_labels):
+            callout["appear_frac"] = 0.
     if errors:
         raise ValueError("IR contract preflight: " + " | ".join(errors))
     return ir

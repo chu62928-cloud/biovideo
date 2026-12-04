@@ -114,8 +114,7 @@ def test_shared_diagram_registry_locks_cross_scene_geometry_and_auto_callout_nev
     assert next(line for line in first.splitlines() if "shape_0 =" in line) == next(
         line for line in third.splitlines() if "shape_0 =" in line)
     ir["compartments"][0]["shape"] = "ellipse"
-    with pytest.raises(ValueError, match="registered"):
-        compile_diagram_ir_to_manim(ir, registry, 4, style_guide=shared)
+    assert compile_diagram_ir_to_manim(ir, registry, 4, style_guide=shared) == third
 
 
 def test_no_topic_hardcoding_in_prompts_and_code():

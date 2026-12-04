@@ -5,7 +5,7 @@ from itertools import product
 import math
 import re
 
-from .diagram_ir import validate_diagram_ir
+from .diagram_ir import numeric_phrases, validate_diagram_ir
 
 SAFE_X_MAX = 6.72
 RAIL_INNER_X = 3.95
@@ -56,6 +56,35 @@ def point(x, y):
 
 def norm_color(color):
     return repr(color.upper())
+
+
+def rgb(color):
+    return tuple(int(color[i:i+2], 16)/255 for i in (1, 3, 5))
+
+
+def luminance(color):
+    return sum(weight * (value/12.92 if value <= .04045 else ((value+.055)/1.055)**2.4)
+               for value, weight in zip(rgb(color), (.2126, .7152, .0722)))
+
+
+def bright_outline(color):
+    if luminance(color) >= .24:
+        return color
+    for step in range(1, 21):
+        blend = step/20
+        candidate = "#" + "".join(f"{round(255*(v+(1-v)*blend)):02X}" for v in rgb(color))
+        if luminance(candidate) >= .24:
+            return candidate
+    return "#FFFFFF"
+
+
+def force_color(requested, neighbors):
+    def clearance(color):
+        return min(math.dist(rgb(color), rgb(other)) for other in neighbors)
+
+    if luminance(requested) >= .30 and clearance(requested) >= .24:
+        return requested
+    return max(("#FFB347", "#F8FAFF", "#9AF9FF", "#FF8DE0"), key=clearance)
 
 
 def geometry(ir, states):
@@ -218,15 +247,31 @@ class DiagramCompiler:
         self.destinations = {}
         self.movers = set()
         self.force_anchors = {}
+        self.reserved = set()
+        self.geometry_tracks = defaultdict(list)
         self.positions = {key: (shape.x, shape.y) for key, shape in self.shapes.items()}
         self.node_changes = defaultdict(list)
         self.initial_shapes = self.shapes.copy()
         self.future = [self.shapes]
         future_states = self.states.copy()
+        previous = self.shapes
         for event in ir["events"]:
-            if event["type"] == "compartment_transform":
-                future_states[event["target_id"]] = event["to_state"]
-                self.future.append(geometry(ir, future_states))
+            if event["type"] != "compartment_transform":
+                continue
+            future_states[event["target_id"]] = event["to_state"]
+            updated = geometry(ir, future_states)
+            self.future.append(updated)
+            start, end = self.timing(event)
+            for key, shape in updated.items():
+                if previous[key] == shape:
+                    continue
+                track = self.geometry_tracks[key]
+                if track and start < track[-1][1]:
+                    first, stop, _ = track.pop()
+                    track.append((first, max(stop, end), shape))
+                else:
+                    track.append((start, end, shape))
+            previous = updated
         self.profiles = [{key: boundary(shape) for key, shape in stage.items()} for stage in self.future]
 
     def emit(self, line):
@@ -254,8 +299,10 @@ class DiagramCompiler:
 
     def outline(self, key, shape):
         row = self.rows[key]
-        return shape_expr(shape, row["color"], fill=0,
-                          stroke=4 if row["mechanical_mode"] == "rigid" else 3,
+        outer_rigid = row["mechanical_mode"] == "rigid" and row["layer_order"] == 1
+        color = bright_outline(row["color"]) if outer_rigid else row["color"]
+        return shape_expr(shape, color, fill=0,
+                          stroke=5.5 if outer_rigid else 3,
                           z=7 + (len(self.states)-row["layer_order"])/10)
 
     def build_structures(self):
@@ -379,11 +426,16 @@ class DiagramCompiler:
         self.actions[target].append((start, end, expression))
 
     def flux(self, event, start, end):
-        matches = [p for p in self.particles if p.row["id"] == event["species_id"] and p.host == event["from_host"]]
+        matches = [p for p in self.particles if p.row["id"] == event["species_id"] and p.host == event["from_host"]
+                   and p.name not in self.reserved]
         if self.ir["archetype"] == "split_membrane":
             slot = self.slots.get(event.get("through_channel"), 0)
             matches = sorted(matches, key=lambda p: abs(_on_divider(self.ir, *p.position)[1]-slot), reverse=True)
-        selected = matches[-event["count"]:] if self.ir["archetype"] == "split_membrane" else matches[2:2+event["count"]]
+        count = event["count"]
+        if self.ir["archetype"] == "split_membrane":
+            selected = matches[-count:]
+        else:
+            selected = matches[min(2, len(matches)-count):][:count]
         planned = [p for p in matches if (event["id"], p.name) in self.destinations]
         if planned:
             selected = sorted(planned, key=lambda p: list(self.destinations).index((event["id"], p.name)))
@@ -419,20 +471,15 @@ class DiagramCompiler:
                               f"{item.name}.animate.move_to({point(*b)})")
             item.host, item.position = dest, target
 
-    def transform(self, event, start, end):
-        self.states[event["target_id"]] = event["to_state"]
-        target = geometry(self.ir, self.states)
-        for key, updated in target.items():
-            old = self.shapes[key]
-            if old == updated:
-                continue
-            self.schedule(start, end, f"Transform({self.names[key]}, {self.shape(key, updated)})")
-            self.schedule(start, end, f"Transform(outline_{self.names[key]}, {self.outline(key, updated)})")
-            for item in self.particles:
-                if item.host == key and item.row["bound_to_host"]:
-                    item.position = self.map_particle(item.position, old, updated)
-                    self.schedule(start, end, f"{item.name}.animate.move_to({point(*item.position)})")
-        self.shapes = target
+    def transform(self, start, end, key, updated):
+        old = self.shapes[key]
+        self.schedule(start, end, f"Transform({self.names[key]}, {self.shape(key, updated)})")
+        self.schedule(start, end, f"Transform(outline_{self.names[key]}, {self.outline(key, updated)})")
+        for item in self.particles:
+            if item.host == key and item.row["bound_to_host"]:
+                item.position = self.map_particle(item.position, old, updated)
+                self.schedule(start, end, f"{item.name}.animate.move_to({point(*item.position)})")
+        self.shapes = self.shapes | {key: updated}
 
     def forces(self, event, start, end):
         target = event["target_id"]
@@ -445,17 +492,24 @@ class DiagramCompiler:
             normals = ((-1, 0), (1, 0), (0, 1), (0, -1))
         inside_wall = event["placement"] == "inside_wall"
         outward = event["direction"] == "outward"
+        row = self.rows.get(target) or self.ir["barrier"]
+        neighbors = [row["color"]]
+        neighbors.extend(layer["color"] for layer in self.ir.get("compartments", []))
+        color = force_color(event["color"], neighbors)
         for i, (ux, uy) in enumerate(normals):
             edge = (shape.x + ux*(shape.width/2), shape.y + uy*(shape.height/2))
-            tip = (edge[0]+ux*(-.055 if inside_wall else .055), edge[1]+uy*(-.055 if inside_wall else .055))
-            foot = (tip[0]+ux*(-.48 if inside_wall else .48), tip[1]+uy*(-.48 if inside_wall else .48))
+            tip = (edge[0]+ux*(-.10 if inside_wall else .10), edge[1]+uy*(-.10 if inside_wall else .10))
+            foot = (tip[0]+ux*(-.52 if inside_wall else .52), tip[1]+uy*(-.52 if inside_wall else .52))
             a,b = (foot, tip) if inside_wall == outward else (tip, foot)
             name = f"force_{start}_{i}_{len(self.actions)}"
             self.add_shape(name, f"Arrow({point(*a)}, {point(*b)}, buff=0, stroke_width=4.5, "
-                                 f"color={norm_color(event['color'])}, max_tip_length_to_length_ratio=.28).set_z_index(11)", False)
+                                 f"color={norm_color(color)}, tip_length=.17, max_tip_length_to_length_ratio=.35).set_z_index(14)", False)
             self.schedule(start, min(end, start+5), f"FadeIn({name})")
-            if i == 1:
-                self.force_anchors[event["id"]] = ((a[0]+b[0])/2, (a[1]+b[1])/2)
+            if ux:
+                self.force_anchors.setdefault(event["id"], []).append((ux, ((a[0]+b[0])/2, (a[1]+b[1])/2), None, 0))
+            elif not any(nx for nx, _ in normals):
+                self.force_anchors.setdefault(event["id"], []).extend(
+                    (side, ((a[0]+b[0])/2, (a[1]+b[1])/2), None, 0) for side in (-1, 1))
 
     def interact(self, event, start, end):
         actor, target = event["actor_id"], event["target_id"]
@@ -500,18 +554,31 @@ class DiagramCompiler:
         else:
             color = base if shade == "neutral" else shade
         self.shades[key] = color, opacity
-        self.schedule(start, end, f"Transform({self.names[key]}, {self.shape(key, self.shapes[key])})")
+        self.schedule(start, end, f"{self.names[key]}.animate.set_fill({norm_color(color)}, {opacity})")
 
     def build_events(self):
-        for event in self.ir["events"]:
-            start, end = self.timing(event)
-            kind = event["type"]
-            if kind == "flux":
+        operations = []
+        for key, track in self.geometry_tracks.items():
+            operations.extend((start, end, "geometry", (key, shape)) for start, end, shape in track)
+        operations.extend((*self.timing(event), event["type"], event) for event in self.ir["events"]
+                          if event["type"] != "compartment_transform")
+        tint_end = {}
+        for start, end, kind, event in sorted(operations, key=lambda row: row[0]):
+            if kind == "geometry":
+                self.transform(start, end, *event)
+            elif kind == "flux":
                 self.flux(event, start, end)
-            elif kind == "compartment_transform":
-                self.transform(event, start, end)
             elif kind == "compartment_tint":
-                self.tint(event, start, end)
+                key = event["target_id"]
+                start = max(start, tint_end.get(key, 0))
+                # A fill transform already owns the geometry track during these windows.
+                for first, stop, _ in self.geometry_tracks[key]:
+                    if start < stop and end > first:
+                        start = stop
+                if start < self.frames:
+                    stop = min(self.frames, max(start+1, end))
+                    self.tint(event, start, stop)
+                    tint_end[key] = stop
             elif kind == "boundary_forces":
                 self.forces(event, start, end)
             elif kind == "gate_change":
@@ -523,6 +590,11 @@ class DiagramCompiler:
     def prepare(self):
         self.build_structures()
         self.build_particles()
+        labelled = {callout["target_id"] for callout in self.ir["callouts"]}
+        transported = {event["species_id"] for event in self.ir["events"] if event["type"] == "flux"}
+        for species in labelled & transported:
+            pool = [p for p in self.particles if p.row["id"] == species]
+            self.reserved.add(pool[0].name)
         self.opening_particles = [Particle(p.name, p.row, p.host, p.position, p.radius) for p in self.particles]
         self.build_events()
 
@@ -533,7 +605,7 @@ class DiagramCompiler:
             final = DiagramCompiler(self.ir, self.frames/30)
             final.leaders = self.leaders.copy()
             final.fixed = {p.name: (p.position, p.radius) for p in self.opening_particles
-                           if p.name in self.movers or p.position in self.representatives}
+                           if p.name in self.movers or p.name in self.reserved or p.position in self.representatives}
             final.representatives = self.representatives.copy()
             final.destinations = self.destinations.copy()
             final.prepare()
@@ -605,6 +677,24 @@ class DiagramCompiler:
         path = f"VMobject().set_points_as_corners([{', '.join(samples)}]).shift({name}.get_center())"
         self.actions[name].append((0, self.frames, f"MoveAlongPath({name}, {path}, rate_func=linear)"))
 
+    def build_indicator(self, trace):
+        def level_y(level):
+            return 2.63 + .58*level
+
+        color = norm_color(trace["color"])
+        self.add_shape("indicator_rail", "VMobject().set_points_as_corners([[0,2.6,0],[0,3.25,0]]).set_stroke('#AFC1D4', 5)")
+        for i, level in enumerate([trace["baseline_level"], *trace["reference_levels"]]):
+            y = level_y(level)
+            tick = [point(x,y) for x in (-.21,.21)]
+            self.add_shape(f"indicator_tick_{i}", f"VMobject().set_points_as_corners([{tick[0]}, {tick[1]}]).set_stroke('#AFC1D4', 2)")
+        opening = level_y(trace["segments"][0]["start_level"])
+        self.add_shape("indicator_marker", "Rectangle(width=.55, height=.10)"
+                       f".move_to({point(0,opening)}).set_fill({color}, 1).set_stroke({color}, 0).set_z_index(14)")
+        for segment in trace["segments"]:
+            start, end = self.timing(dict(segment, id="state indicator"))
+            dest = point(0, level_y(segment["end_level"]))
+            self.schedule(start, end, f"indicator_marker.animate(rate_func=linear).move_to({dest})")
+
     def build_trace(self, trace):
         # Reserve a separate top strip, outside the mechanism and both label rails.
         def xy(t, level):
@@ -615,12 +705,15 @@ class DiagramCompiler:
         color = norm_color(trace["color"])
         self.add_shape("trace_panel", "RoundedRectangle(width=5.5, height=1.25, corner_radius=.12)"
                        ".move_to([0,3.12,0]).set_fill('#17283C', .55).set_stroke('#647B94', 1)")
-        self.add_shape("trace_axes", "VMobject().set_points_as_corners([[-1.5,3.24,0],"
-                       "[-1.5,2.56,0],[2.45,2.56,0]]).set_stroke('#D1DEEF', 2)")
         self.add_shape("trace_title", f"Text({trace['label']!r}, font_size=17, color='#F8FAFC')"
                        ".move_to([0,3.52,0])")
         self.emit("if trace_title.get_width() > 4.8:")
         self.emit("    trace_title.scale_to_fit_width(4.8)")
+        if trace.get("display") == "indicator":
+            self.build_indicator(trace)
+            return
+        self.add_shape("trace_axes", "VMobject().set_points_as_corners([[-1.5,3.24,0],"
+                       "[-1.5,2.56,0],[2.45,2.56,0]]).set_stroke('#D1DEEF', 2)")
         opening = trace["segments"][0]["start_level"]
         self.add_shape("trace_opening", f"VMobject().set_points_as_corners([{xy(0, opening)}, "
                        f"{progress(0, opening)}]).set_stroke({color}, 4)")
@@ -701,13 +794,16 @@ def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=
     for field in ("barrier", "state_trace"):
         if field in normalized:
             labels.append(normalized[field]["label"])
-    return CompiledDiagram(DiagramCompiler(normalized, expected_duration).compile(), labels)
+    numeric_labels = [label for label in labels if (phrases := numeric_phrases(label))
+                      and phrases <= normalized.numbers]
+    return CompiledDiagram(DiagramCompiler(normalized, expected_duration).compile(), labels, numeric_labels)
 
 
 class CompiledDiagram(str):
-    def __new__(cls, source, labels):
+    def __new__(cls, source, labels, numeric_labels=()):
         value = super().__new__(cls, source)
         value.labels = tuple(labels)
+        value.numeric_labels = frozenset(numeric_labels)
         return value
 
 
@@ -743,8 +839,9 @@ def _build_callouts(compiler):
     events = {event["id"]: event for event in ir["events"]}
     callouts = list(ir["callouts"])
     labelled = {label["target_id"] for label in callouts}
+    text_labels = {label["text"].casefold() for label in callouts}
     for event in events.values():
-        if event["type"] == "boundary_forces" and event.get("label") and event["id"] not in labelled:
+        if event["type"] == "boundary_forces" and event.get("label") and event["id"] not in labelled and event["label"].casefold() not in text_labels:
             callouts.append({"target_id": event["id"], "text": event["label"], "appear_frac": event["start_frac"]})
     merged = {}
     for label in sorted(callouts, key=lambda row: (row["appear_frac"], row["text"])):
@@ -766,8 +863,7 @@ def _build_callouts(compiler):
         target = (event.get("target_id", event.get("channel_id", key))
                   if event and event["type"] != "boundary_forces" else key)
         if key in compiler.force_anchors:
-            x,y = compiler.force_anchors[key]
-            options = [(1, (x,y), None, 0)]
+            options = compiler.force_anchors[key]
         elif target in compiler.initial_shapes:
             shape = compiler.initial_shapes[target]
             options = [(side, _shape_anchor(shape, side, fraction),
@@ -789,7 +885,8 @@ def _build_callouts(compiler):
         else:
             options = [(1 if p.position[0]>=0 else -1, p.position, None, 0)
                        for p in compiler.opening_particles if p.row["id"] == target
-                       and p.name not in compiler.movers and p.position == positions[p.name]]
+                       and p.name not in compiler.movers and p.position == positions[p.name]
+                       and not compiler.actions.get(p.name)]
             options.sort(key=lambda choice: -abs(choice[1][0]))
         if not options:
             raise DiagramLayoutError(f"No stationary callout anchor for {key}")
@@ -886,20 +983,12 @@ def _emit_callouts(compiler, solution):
             for start, end, updated in compiler.node_changes[key]:
                 if start >= appear + (0 if initial else fade) and end <= stop - (fade if later else 0):
                     compiler.actions[group].append((start, end, f"Transform({leader}, {_leader(near, _shape_anchor(updated, side, fraction))})"))
-            states = compiler.states_at(appear)
-            old = geometry(ir, states)[key]
-            for change in ir["events"]:
-                if change["type"] != "compartment_transform":
-                    continue
-                start,end = compiler.timing(change)
+            for start, end, updated in compiler.geometry_tracks[key]:
                 if start < appear + (0 if initial else fade) or end > stop - (fade if later else 0):
                     continue
-                states[change["target_id"]] = change["to_state"]
-                updated = geometry(ir, states)[key]
-                if updated != old:
-                    compiler.leaders.append((near, _shape_anchor(updated, side, fraction)))
-                    compiler.actions[group].append((start,end,f"Transform({leader}, {_leader(near, _shape_anchor(updated, side, fraction))})"))
-                    old = updated
+                anchor = _shape_anchor(updated, side, fraction)
+                compiler.leaders.append((near, anchor))
+                compiler.actions[group].append((start, end, f"Transform({leader}, {_leader(near, anchor)})"))
 
 
 def _leader(near, far):

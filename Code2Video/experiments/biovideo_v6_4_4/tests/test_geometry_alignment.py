@@ -111,5 +111,5 @@ def test_nested_flush_preserves_outer_rigid_stroke_and_no_overlapping_animation_
          "start_frac":.35,"end_frac":.95}]
     with audit(ir) as (code, report, _):
         outer = next(line for line in code.splitlines() if "outline_shape_0 =" in line)
-        assert "set_stroke('#D0ABE8', 4)" in outer and "set_fill('#D0ABE8', 0)" in outer
+        assert "set_stroke('#D0ABE8', 5.5)" in outer and "set_fill('#D0ABE8', 0)" in outer
         assert report["passed"], report

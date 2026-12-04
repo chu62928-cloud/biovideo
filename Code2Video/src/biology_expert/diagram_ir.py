@@ -1,5 +1,5 @@
 """Coordinate-free declarations for audited programmatic diagrams."""
-from collections import Counter
+from collections import Counter, defaultdict
 from copy import deepcopy
 import re
 
@@ -49,6 +49,7 @@ Optional callouts [{target_id,text,appear_frac}] for structures, populations or
 force/transition events. Use at most six. Label timed outcomes only once their
 visual change occurs. Use approved diagram labels and short fact-grounded names.
 Prefer scene.diagram_labels for structures and one to three words for state callouts.
+Use state_trace only when the scene requires a plotted trace or state indicator.
 Optional state_trace: {label,color,baseline_level,reference_levels,segments}.
 Each segment has start_frac,end_frac,start_level,end_level in [0,1], continuous
 in level, ordered without overlap. Use only for a supported qualitative trend;
@@ -101,8 +102,7 @@ def _without_nulls(value):
 
 
 def _serialize_transforms(events):
-    # All layers of a nested chain share the geometry tracks of their descendants.
-    valid = [e for e in events if isinstance(e, dict) and e.get("type") in {"compartment_transform", "compartment_tint"}
+    valid = [e for e in events if isinstance(e, dict)
              and all(type(e.get(k)) in (float, int) for k in ("start_frac", "end_frac"))
              and 0 <= e["start_frac"] < e["end_frac"] <= 1]
     ordered = sorted(valid, key=lambda e: e["start_frac"])
@@ -118,18 +118,37 @@ def _serialize_transforms(events):
         cursor = end
 
 
-def _short_label(text, declared):
+NUMBER = re.compile(r"(?<![\w.])[+−-]?\d+(?:[.]\d+)?(?:\s+(?:[%°]+|[a-zA-Z]+))?")
+
+
+def numeric_phrases(text):
+    return {re.sub(r"\s+", " ", match).replace("−", "-").casefold()
+            for match in NUMBER.findall(text)}
+
+
+class ValidatedDiagram(dict):
+    """Validated declaration plus non-serialized scene authorization for numbers."""
+
+    def __init__(self, value, numbers):
+        super().__init__(value)
+        self.numbers = frozenset(numbers)
+
+
+def _short_label(text, declared, numbers=()):
     _label(text)
     words = re.findall(r"[A-Za-z]+", text)
+    phrases = numeric_phrases(text)
     if (len(text) > 32 or not 1 <= len(words) <= 4
-            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9 +/'’−-]*", text)
-            or (any(c.isdigit() for c in text) and text not in declared)):
+            or not re.fullmatch(r"[A-Za-z0-9+−-][A-Za-z0-9 .%°+/'’−-]*", text)
+            or (any(c.isdigit() for c in text) and text not in declared and not (phrases and phrases <= set(numbers) and not re.search(r"\d", NUMBER.sub("", text))))):
         raise ValueError("Expected a declared short phrase without numerical scales")
 
 
-def _validate_trace(trace, declared):
-    _fields(trace, {"label", "color", "baseline_level", "segments"}, {"reference_levels"}, "state_trace")
-    _short_label(trace["label"], declared)
+def _validate_trace(trace, declared, numbers):
+    _fields(trace, {"label", "color", "baseline_level", "segments"}, {"reference_levels", "display"}, "state_trace")
+    if "display" in trace:
+        _choice(trace["display"], {"indicator", "trace"}, "trace display")
+    _short_label(trace["label"], declared, numbers)
     _color(trace["color"])
     _fraction(trace["baseline_level"], "baseline_level")
     level = None
@@ -151,8 +170,10 @@ def _normalize_trace(trace):
     references = trace.get("reference_levels")
     if isinstance(references, list):
         for i, ref in enumerate(references):
-            if isinstance(ref, dict) and type(ref.get("level")) in (int, float):
-                references[i] = max(0., min(1., ref["level"]))
+            if isinstance(ref, dict):
+                level = ref.get("level", ref.get("value"))
+                if type(level) in (int, float):
+                    references[i] = max(0., min(1., level))
     segments = trace.get("segments")
     if isinstance(segments, list):
         for before, after in zip(segments, segments[1:]):
@@ -280,6 +301,13 @@ def normalize_diagram_ir(value, style_guide=()):
         for order, row in enumerate(layers, 1):
             row["layer_order"] = order
     populations = ir["particle_populations"]
+    if split and isinstance(events, list) and isinstance(ir.get("barrier"), dict) and ir["barrier"].get("id"):
+        removed = {e.get("id") for e in events if isinstance(e, dict) and isinstance(e.get("id"), str)
+                   and e.get("type") == "compartment_tint" and e.get("target_id") == ir["barrier"]["id"]}
+        if removed:
+            events = ir["events"] = [e for e in events if not isinstance(e, dict) or e.get("id") not in removed]
+            if isinstance(ir.get("callouts"), list):
+                ir["callouts"] = [c for c in ir["callouts"] if not isinstance(c, dict) or c.get("target_id") not in removed]
     if isinstance(events, list):
         for index, event in enumerate(events):
             if not isinstance(event, dict):
@@ -292,21 +320,31 @@ def normalize_diagram_ir(value, style_guide=()):
             if event.get("type") == "flux" and isinstance(populations, list):
                 for pop in populations:
                     if (isinstance(pop, dict) and pop.get("id") == event.get("species_id")
-                        and pop.get("bound_to_host") is False and pop.get("permeant") is False):
-                        pop["permeant"] = True
+                        and type(event.get("count")) is int and event["count"] > 0
+                        and event.get("from_host") != event.get("to_host")):
+                        pop.update(permeant=True, bound_to_host=False)
     if isinstance(events, list):
+        tracks = defaultdict(list)
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            key = event.get("species_id" if kind == "flux" else "target_id")
+            if kind in ("flux", "compartment_transform", "compartment_tint") and isinstance(key, str):
+                tracks[(kind == "flux", key)].append(event)
+        for track in tracks.values():
+            _serialize_transforms(track)
         ordered = sorted((e for e in events if isinstance(e, dict)
                           and type(e.get("start_frac")) in (int, float)), key=lambda e: e["start_frac"])
         _reserve_source_particles(ordered, populations)
-        if nested:
-            _serialize_transforms(events)
     _normalize_trace(ir.get("state_trace"))
     _apply_style(ir, style_guide)
     return ir
 
 
-def validate_diagram_ir(value, *, style_guide=()):
+def validate_diagram_ir(value, *, style_guide=(), numbers=()):
     """Return a normalized copy suitable for persistence and compilation."""
+    numbers = frozenset(numbers) | getattr(value, "numbers", frozenset())
     ir = normalize_diagram_ir(value, style_guide)
     if ir == {"archetype": "unsupported"}:
         return ir
@@ -487,14 +525,14 @@ def validate_diagram_ir(value, *, style_guide=()):
     declared = {row.get("label") for row in ids.values()}
     for event in events:
         if event.get("label"):
-            _short_label(event["label"], ())
+            _short_label(event["label"], (), numbers)
     if "state_trace" in ir:
-        _validate_trace(ir["state_trace"], declared)
+        _validate_trace(ir["state_trace"], declared, numbers)
     for callout in _rows(ir.setdefault("callouts", []), 0, 6, "callouts"):
         _fields(callout, {"target_id", "text"}, {"appear_frac"}, "callout")
         target = callout["target_id"]
         _choice(target, ids, "callout target")
-        _short_label(callout["text"], declared)
+        _short_label(callout["text"], declared, numbers)
         appear = callout.setdefault("appear_frac", 0)
         _fraction(appear, "appear_frac")
         event = event_ids.get(target)
@@ -505,10 +543,12 @@ def validate_diagram_ir(value, *, style_guide=()):
             if appear < minimum:
                 raise ValueError("Callout appear_frac precedes its visible event")
         if not event:
-            callout["appear_frac"] = min(appear, .82)
+            structural = target in compartments or target in channels or target == ir.get("barrier", {}).get("id")
+            same_name = structural and identity(ids[target]["label"]) == identity(callout["text"])
+            callout["appear_frac"] = 0. if same_name and appear <= .12 else min(appear, .82)
         else:
             callout["appear_frac"] = max(minimum, min(appear, .82))
-    return ir
+    return ValidatedDiagram(ir, numbers)
 
 
 class SharedDiagramRegistry:
@@ -518,24 +558,45 @@ class SharedDiagramRegistry:
         self.entries = deepcopy(entries) if entries is not None else {}
 
     def lock(self, ir, style_guide):
-        key = "|".join(sorted(f"{row.get('layer_order', 0)}:{identity(row['entity'])}"
-                              for row in style_guide))
-        if not key:
+        guides = {identity(row["entity"]): row for row in style_guide if row.get("entity")}
+        if not guides:
             return
-        match = {identity(row["entity"]): row for row in style_guide}
-        structures = ir.get("compartments", ir.get("nodes", []))
-        if ir.get("barrier"):
-            structures = structures + [ir["barrier"]] + ir["channels"]
-        for row in structures:
-            guide = match.get(identity(row["label"]))
-            if guide and re.fullmatch(r"#[0-9A-Fa-f]{6}", guide.get("color", "")):
-                row["color"] = guide["color"]
-        descriptor = {"archetype": ir["archetype"], "orientation": ir.get("orientation"),
-                      "structure": sorted([[identity(row["label"]), row.get("layer_order", 0),
-                                            row.get("shape", ""), row.get("style", ""), row["color"].upper(),
-                                            row.get("mechanical_mode", "")] for row in structures])}
-        if self.entries.setdefault(key, descriptor) != descriptor:
-            raise ValueError("Shared entities must retain their registered diagram geometry, order and colors")
+        catalog = self.entries.setdefault("entities_v2", {})
+        for field in ("compartments", "barrier", "channels", "nodes", "particle_populations"):
+            rows = [ir[field]] if field == "barrier" and field in ir else ir.get(field, [])
+            counts = Counter(identity(row["label"]) for row in rows)
+            registered = catalog.setdefault(field, {})
+            ranks = {}
+            for index, row in enumerate(rows):
+                label, entity_id = identity(row["label"]), identity(row["id"])
+                canonical = next((key for key in (entity_id, label) if key in guides
+                                  and (key == entity_id or counts[label] == 1)), None)
+                if canonical is None and field == "compartments" and ir["archetype"] == "split_membrane":
+                    canonical = entity_id
+                key = canonical or (label if counts[label] == 1 and label in registered else entity_id)
+                entry = registered.get(key)
+                if entry is None:
+                    entry = {name: row[name] for name in ("shape", "color", "layer_order", "style",
+                                                           "mechanical_mode") if name in row}
+                    entry.update(rank=index, archetype=ir["archetype"])
+                    registered[key] = entry
+                for name in ("shape", "color", "style"):
+                    if name in entry and name in row:
+                        row[name] = entry[name]
+                if canonical in guides:
+                    row["label"] = guides[canonical]["entity"]
+                    color = guides[canonical].get("color")
+                    if isinstance(color, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", color):
+                        row["color"] = color
+                if "mechanical_mode" in entry and "mechanical_mode" in row and entry["mechanical_mode"] != row["mechanical_mode"]:
+                    raise ValueError(f"Shared entity {row['id']}: mechanical_mode expected "
+                                     f"{entry['mechanical_mode']!r}, got {row['mechanical_mode']!r}")
+                ranks[row["id"]] = entry.get("layer_order", entry["rank"])
+            if field in {"compartments", "channels"}:
+                rows.sort(key=lambda row: ranks[row["id"]])
+            if field == "compartments" and ir["archetype"] == "nested_compartments":
+                for order, row in enumerate(rows, 1):
+                    row["layer_order"] = order
 
 
 def identity(label):
