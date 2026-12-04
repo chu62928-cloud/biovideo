@@ -103,7 +103,7 @@ def test_compartment_tint_event_changes_compartment_luminance_and_passes_real_l0
     ir["events"] = [{"id":"tint", "type":"compartment_tint", "target_id":"side_b",
                     "to_shade":"darker", "start_frac":.2, "end_frac":.8}]
     with rendered(ir) as (code, video, report):
-        assert "Transform(shape_1," in code
+        assert "shape_1.animate.set_fill(" in code
         region = np.s_[280:420, 725:855]
         assert np.median(frame(video, 3.6)[region]) <= .7*np.median(frame(video, .1)[region])
         assert report["passed"], report["in_canvas"]["issues"]

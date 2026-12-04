@@ -80,7 +80,8 @@ def test_multilayer_envelope_transform_and_annular_host():
                        "to_state": "shrunk", "start_frac": .4, "end_frac": .92} for i in (2, 3)]}
     ir = validate_diagram_ir(raw)
     a, b = ir["events"]
-    assert a["end_frac"] <= b["start_frac"] and a["end_frac"]-a["start_frac"] >= .08-1e-8
+    assert a["start_frac"] == b["start_frac"] == .4
+    assert a["end_frac"] == b["end_frac"] == .92
     assert validate_diagram_ir(ir) == ir
     compiler = DiagramCompiler(ir, 4)
     shapes = geometry(ir, compiler.states)
