@@ -13,12 +13,48 @@ EVENT_FIELDS = {
     "boundary_forces": ({"target_id", "placement", "direction", "color"}, {"label"}),
     "interaction_step": ({"actor_id", "target_id", "action"}, set()),
 }
+DIAGRAM_CAPABILITIES = """A compiled shot has one mechanism panel and optionally one
+trace. Two regions of the same divider are one panel. For an optional recap prefer
+one mechanism progressing through time. If independent simultaneous panels are
+essential, declare their count and use the freeform renderer. Preserve every
+required spatial relation, including spanning a divider, throughout the shot.
+A stationary closed passage requires neither a transfer nor an opening event."""
+
+def diagram_presentation(scene):
+    contract = scene.get("observable_contract") or {}
+    if not isinstance(contract, dict):
+        return {}, None
+    spec = contract.get("presentation", {})
+    if not isinstance(spec, dict):
+        return {}, "expected a presentation object"
+    count = spec.get("simultaneous_panels", 1)
+    if type(count) is not int or count < 1:
+        return {}, "simultaneous_panels must be a positive integer"
+    text = " ".join(str(contract.get(key, "")) for key in ("initial_state", "visible_action", "end_state"))
+    counts = {"two": 2, "three": 3, "four": 4, "five": 5}
+    # Recover explicit independent panel counts from older frozen scene contracts.
+    matches = re.findall(r"\b(two|three|four|five|[2-9]) (?:[\w-]+ ){0,3}panels?\b", text.casefold())
+    observed = max([int(word) if word.isdigit() else counts[word] for word in matches], default=1)
+    if "simultaneous_panels" in spec and count < observed:
+        return {}, "panel count conflicts with the explicit simultaneous layout"
+    count = max(count, observed)
+    renderer = spec.get("renderer", "freeform" if count > 1 else "compiled")
+    if renderer not in ("freeform", "compiled") or (count > 1 and renderer == "compiled"):
+        return {}, "independent panels require freeform or a scientifically equivalent revised composition"
+    relations = spec.get("spanning_entities", [])
+    if not isinstance(relations, list) or any(not isinstance(label, str) or not label.strip() for label in relations):
+        return {}, "spanning_entities must list entity labels"
+    return {"simultaneous_panels": count, "renderer": renderer, "spanning_entities": relations}, None
+
+
 IR_PROMPT = """Return one coordinate-free JSON diagram for this scene, using the
 frozen facts, observable states, timing, and style guide in the input. Never output
 code, positions, sizes, waits, or undeclared fields. If the mechanism cannot be
 expressed, return {"archetype":"unsupported"}. Keep neutral, short callouts and
 express every required visual action as a timed event. Preserve registered structure
 identity, shapes and colors. Separate events that animate the same object.
+For declared spanning_entities use matching labeled channels across the barrier.
+A closed steady baseline uses declared closed channels and no flux events.
 Choose one archetype:
 - nested_compartments: compartments [{id,label,layer_order,shape:rounded_rect|ellipse,
   color,mechanical_mode:rigid|deformable|scalable,initial_state:normal|expanded|shrunk|

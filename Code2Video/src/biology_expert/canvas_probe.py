@@ -151,9 +151,13 @@ class CanvasAuditMixin:
         observed = {}
         for obj in self.mobjects:
             for member in obj.get_family():
-                if id(member) in bound and (isinstance(member, Text) or visible_paint(member)):
+                if id(member) in bound and (isinstance(member, Text) or visible_paint(member)
+                        or any(visible_paint(child) for child in member.submobjects)):
                     key, kind, label = bound[id(member)]
                     observed[key] = {"kind": kind, "id": label, "box": shape_box(member)}
+                    if kind == "gate" and len(member.submobjects) == 2:
+                        a, b = [shape_box(part) for part in member.submobjects]
+                        observed[key]["opening"] = max(0., a[0]-b[2], b[0]-a[2], a[1]-b[3], b[1]-a[3])
         if bound:
             self._audit_evidence.append({"time_s": round(timestamp, 4), "objects": observed})
         for item in objects:
@@ -229,6 +233,6 @@ class CanvasAuditMixin:
             "sampling_times": sorted({round(t, 4) for t in self._audit_frames}),
             "critical_times": [round(t, 4) for t in critical], "issues": issues,
             "object_motion": geometry_motion(tracks),
-            "visual_samples": self._audit_evidence,
+            "safe_box": self._audit_safe_box, "visual_samples": self._audit_evidence,
             "checks": {"text_padding": TEXT_PADDING, "shape_overlap_fraction": .08, "min_text_luminance": .35, "frame_margin": .12},
         }, ensure_ascii=False, indent=2), encoding="utf-8")

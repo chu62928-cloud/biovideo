@@ -11,11 +11,11 @@ from openai import APIError
 
 from .code2video_adapter import probe
 from .diagram_compiler import compile_diagram_ir_to_manim
-from .diagram_ir import IR_PROMPT, SharedDiagramRegistry
+from .diagram_ir import IR_PROMPT, SharedDiagramRegistry, diagram_presentation
 from .diagram_renderer import (diagram_prompt, normalized_code_sha256, preflight_diagram_contract, render_diagram,
                                unwrap_code_fence, validate_manim)
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg
-from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet, visual_measurements, repair_sheet
+from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet, visual_measurements, repair_sheet, full_review_sheet
 from .scene_plan import MACRO, GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
 from .state import digest
 from .transport import http_status
@@ -516,6 +516,15 @@ class LessonRun:
         metadata = folder / "diagram_pipeline.json"
         if load(metadata, {}).get("pipeline") == "fallback_freeform":
             return None
+        presentation, problem = diagram_presentation(scene)
+        if problem:
+            raise ValueError(problem)
+        if presentation.get("renderer") == "freeform":
+            info = {"pipeline": "fallback_freeform", "attempt": self.relative(folder),
+                    "presentation": presentation, "reasons": ["Frozen presentation requires freeform"]}
+            save(metadata, info)
+            self.state.event("diagram_ir", "PRESENTATION_ROUTED", info, sid)
+            return None
         registry = SharedDiagramRegistry(load(registry_path, {}))
         last = None
         if before and before.get("attempt"):
@@ -760,6 +769,21 @@ class LessonRun:
                                             folder / "contact_sheet_repair.jpg", window)
                 record["repair_contact_sheet"] = self.relative(review_image)
             review = critic(self.models, current, facts, review_image, movie, supplement=supplement, **kwargs)
+            if review.get("evidence_conflict"):
+                save(folder / "l1_disputed.json", review)
+                record["disputed_review"] = review
+                if self.models.ledger.remaining("qwen", sid, "l1_review"):
+                    window = review.get("time_range")
+                    if not (isinstance(window, list) and len(window) == 2
+                            and all(type(v) in (int, float) for v in window)
+                            and 0 <= window[0] < window[1] <= scene["duration"]):
+                        window = None
+                    detail = sample_sheet(movie, scene, folder / "disputed_detail.jpg", window)
+                    board = full_review_sheet(sheet, detail, folder / "contact_sheet_independent.jpg")
+                    recheck = critic(self.models, current, facts, board, movie, supplement=supplement, **kwargs)
+                    if recheck.get("video_sha256") != record["video_sha256"]:
+                        raise ValueError("Independent review did not use the working video")
+                    review = recheck
             save(folder / "l1.json", review)
             result = review
             if review["verdict"] == "UNCERTAIN" and self.models.ledger.remaining("qwen", sid, "l2_review"):

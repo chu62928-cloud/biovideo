@@ -630,6 +630,12 @@ class DiagramCompiler:
         if "state_trace" in self.ir:
             name = "indicator_marker" if self.ir["state_trace"].get("display") == "indicator" else "trace_dot"
             self.audit_targets[name] = ["trace", self.ir["state_trace"]["label"]]
+        for channel in self.ir.get("channels", []):
+            self.audit_targets[self.names[channel["id"]]] = ["gate", channel["id"]]
+        if "state_trace" in self.ir:
+            prefix = "indicator_tick" if name == "indicator_marker" else "reference"
+            for index in range(1 + len(self.ir["state_trace"]["reference_levels"])):
+                self.audit_targets[f"{prefix}_{index}"] = ["reference", f"level_{index}"]
         self.emit(f"self.add({', '.join(self.initial)})")
         self.emit_timeline()
         if self.retired:

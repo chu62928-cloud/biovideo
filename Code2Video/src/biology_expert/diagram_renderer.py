@@ -866,6 +866,11 @@ def preflight_diagram_contract(ir, scene, *, complete_labels=False, facts=None):
     ir = validate_diagram_ir(ir, numbers=numbers)
     if ir["archetype"] == "unsupported":
         return ir
+    required_spans = (contract.get("presentation") or {}).get("spanning_entities", [])
+    channels = {identity(row["label"]) for row in ir.get("channels", [])}
+    missing_spans = [label for label in required_spans if identity(label) not in channels]
+    if missing_spans:
+        raise ValueError("IR contract preflight: missing divider-spanning channels: " + ", ".join(missing_spans))
     if indicator and "state_trace" in ir:
         ir["state_trace"]["display"] = "indicator"
     structures = [*ir.get("compartments", []), *ir.get("channels", [])]

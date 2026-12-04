@@ -32,6 +32,11 @@ FACT_REVIEW = """Independently verify the actual evidence and the requested high
 Return JSON {decision:PASS|REVISE|BLOCKED,passed_ids:[string],blocking_reason:string,
 research_gap:{missing_mechanisms:[string],source_mismatch_reason:string,
 suggested_action:string,evidence_sufficient_for_repair:bool}}.
+For every submitted claim return claim_checks:[{id,status,quote,reason}]. Each status is
+supported, insufficient, or contradicted. For supported claims quote exact words
+from that claim's bound support. For the other statuses explain the precise gap.
+If reviewing review_scope=omitted_claims, adjudicate only the supplied claims
+against their original passages. Do not infer a new topic or rewrite a claim.
 Check every core mechanism explicitly requested in task.request. For each, identify
 at least one claim.statement that explains it and a verbatim claim.support passage
 that directly substantiates it. Learning objectives do not establish coverage.
@@ -43,6 +48,7 @@ do not document the requested general principle. Only state evidence is sufficie
 for partial repair when all mechanisms are supported but wording or binding is wrong.
 If there is no draft, independently identify what the rejected sources fail to establish.
 General qualifications can be added without introducing unsupported numbers.
+On review_scope=omitted_claims, exclude whole-task coverage and assess only the supplied IDs.
 Return REVISE if the draft elevates optional content to a required claim or objective.
 Request removal of that requirement, without treating it as missing evidence.""" + "\n" + REQUEST_SCOPE
 DISCOVERY = """Return JSON {search_queries:[string]}. Write up to four short English search
@@ -316,6 +322,74 @@ def _normalize_fact_review(review, claims, event, index):
     missing = [claim_id for key, claim_id in claim_ids.items() if key not in valid_ids]
     if review.get("decision") == "PASS" and missing:
         review = review | {"decision": "BLOCKED", "blocking_reason": "Not all claim IDs passed: " + ", ".join(missing)}
+    return review
+
+
+def _complete_fact_review(raw, draft, task, ask, event, index):
+    claims = draft["claims"]
+    review = _normalize_fact_review(raw, claims, event, index)
+    by_id = {claim["id"]: claim for claim in claims}
+
+    def decisions(reply, subset):
+        checks = {}
+        invalid = set()
+        for item in reply.get("claim_checks") or []:
+            if not isinstance(item, dict):
+                continue
+            key = item.get("id")
+            if not isinstance(key, str) or key not in subset:
+                continue
+            if key in checks:
+                invalid.add(key)
+            status, quote = item.get("status"), item.get("quote")
+            supported = (status == "supported" and isinstance(quote, str) and quote.strip()
+                         and quote in by_id[key]["support"])
+            rejected = status in ("insufficient", "contradicted") and bool(str(item.get("reason") or "").strip())
+            if supported or rejected:
+                checks[key] = item
+            else:
+                invalid.add(key)
+        return {key: row for key, row in checks.items() if key not in invalid}
+
+    checks = decisions(raw, by_id)
+    # Older cached reviews certify individual IDs against the already bound passages.
+    if "claim_checks" not in raw:
+        checks.update({key: {"id": key, "status": "supported", "quote": by_id[key]["support"],
+                             "source": "legacy_passed_id"} for key in review["passed_ids"]})
+    missing = [key for key in by_id if key not in checks]
+    completion = None
+    if missing and (raw.get("decision") == "PASS" or "claim_checks" in raw):
+        completion = ask("fact_review", FACT_REVIEW, {
+            "task": task, "review_scope": "omitted_claims",
+            "facts": draft | {"claims": [by_id[key] for key in missing]},
+        })
+        checks.update(decisions(completion, missing))
+        event("fact_review", "CLAIM_COMPLETION", {"round": index, "requested_ids": missing,
+              "resolved_ids": [key for key in missing if key in checks]})
+    unresolved = [key for key in by_id if key not in checks]
+    rejected = [key for key in checks if checks[key]["status"] != "supported"]
+    passed = [key for key in by_id if key in checks and checks[key]["status"] == "supported"]
+    review = review | {"claim_checks": list(checks.values()), "passed_ids": passed}
+    if completion is not None:
+        review["completion_review"] = completion
+    if completion is not None and completion.get("decision") != "PASS" and not rejected and not unresolved:
+        return review | {"decision": "BLOCKED", "unresolved_review_ids": missing,
+                         "blocking_reason": "Conflicting claim completion verdict"}
+    if unresolved and completion is not None:
+        return review | {"decision": "BLOCKED", "unresolved_review_ids": unresolved,
+                         "blocking_reason": "Not all claim IDs passed: " + ", ".join(unresolved)}
+    if rejected:
+        reason = " | ".join(key + ": " + str(checks[key]["reason"]) for key in rejected)
+        gap = dict(raw.get("research_gap") or {})
+        gap["source_mismatch_reason"] = reason
+        if completion is not None or not gap.get("evidence_sufficient_for_repair"):
+            gap.update(missing_mechanisms=list(dict.fromkeys([*(gap.get("missing_mechanisms") or []),
+                       *(by_id[key]["statement"] for key in rejected)])), evidence_sufficient_for_repair=False)
+        return review | {"decision": "REVISE", "blocking_reason": reason, "research_gap": gap}
+    if (completion is not None and not unresolved and raw.get("decision") == "PASS"
+            and not raw.get("blocking_reason") and not (raw.get("research_gap") or {}).get("missing_mechanisms")
+            and completion.get("decision") == "PASS"):
+        review.update(decision="PASS", blocking_reason="")
     return review
 
 
@@ -682,7 +756,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                     review["research_gap"] = gap | {"source_mismatch_reason": str(error)}
             else:
                 raw_review = ask("fact_review", FACT_REVIEW, {"task": task, "facts": draft})
-                review = _normalize_fact_review(raw_review, draft["claims"], event, index)
+                review = _complete_fact_review(raw_review, draft, task, ask, event, index)
                 review = _check_request_coverage(review, draft, task["request"], event, index)
                 record["reviewed"] = True
                 prior_draft = draft
@@ -702,6 +776,8 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
         history.append(record)
         save(history_path, history)
         event("research_gap", review.get("decision", "BLOCKED"), record)
+        if review.get("unresolved_review_ids"):
+            break
     event("research_replan", "STOPPED", {"max_replans": 2, "research_gap": gap})
     raise ValueError("No independently verified fact sheet after bounded evidence replanning")
 

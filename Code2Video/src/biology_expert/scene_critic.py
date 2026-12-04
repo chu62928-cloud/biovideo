@@ -136,22 +136,48 @@ def contact_sheet(items, target, columns=2, *, crop=None):
 def sample_sheet(video, scene, target, window=None):
     start, end = window or (0, scene["duration"])
     times = [start + (end-start)*part for part in (.025, .34, .66, .986)]
-    return contact_sheet([(video, time, f"{scene['scene_id']} | {time:.2f} s (scene)")
-                          for time in times], target)
+    tiles = [{"id": f"FULL {i}", "view": "full", "time_s": round(t, 4)} for i,t in enumerate(times, 1)]
+    result = contact_sheet([(video, t, f"{row['id']} | {scene['scene_id']} | {t:.2f} s")
+                            for row,t in zip(tiles,times)], target)
+    Path(target).with_suffix(".tiles.json").write_text(json.dumps(tiles))
+    return result
+
+
+def full_review_sheet(overview, detail, target):
+    tiles = json.loads(overview.with_suffix(".tiles.json").read_text())
+    extra = json.loads(detail.with_suffix(".tiles.json").read_text())
+    with Image.open(overview) as top, Image.open(detail) as bottom:
+        board = Image.new("RGB", (top.width, top.height + bottom.height))
+        board.paste(top)
+        board.paste(bottom, (0, top.height))
+        draw = ImageDraw.Draw(board)
+        for i, tile in enumerate(extra):
+            tile["id"] = f"DETAIL {i+1}"
+            x, y = i%2 * bottom.width//2, top.height + i//2 * bottom.height//2
+            draw.rectangle((x, y, x+bottom.width//2-1, y+31), fill="#080d15")
+            draw.text((x+10, y+4), f"{tile['id']} | FULL | {tile['time_s']:.2f} s", fill="white", font=font(18, True))
+        board.save(target, quality=90)
+    target.with_suffix(".tiles.json").write_text(json.dumps(tiles + extra))
+    return target
 
 
 def repair_sheet(baseline, candidate, sheet, duration, target, window=None):
     """Keep the full candidate sheet and add matching crops of both attempts."""
     start, stop = window or (0., duration)
     middle = min(duration-1/30, max(0., (start+stop)/2))
-    closeups = contact_sheet([(baseline, middle, f"Before | {middle:.2f} s"),
-                              (candidate, middle, f"After | {middle:.2f} s")],
+    closeups = contact_sheet([(baseline, middle, f"CROP BEFORE | {middle:.2f} s"),
+                              (candidate, middle, f"CROP AFTER | {middle:.2f} s")],
                              target, crop="crop=iw*0.58:ih*0.66:iw*0.21:ih*0.17")
     with Image.open(sheet) as full, Image.open(closeups) as detail:
         board = Image.new("RGB", (full.width, full.height+detail.height))
         board.paste(full, (0, 0))
         board.paste(detail, (0, full.height))
         board.save(target, quality=85, optimize=True)
+    source = Path(sheet).with_suffix(".tiles.json")
+    if source.exists():
+        manifest = json.loads(source.read_text()) + [
+            {"id": "CROP " + key, "view": "crop", "time_s": round(middle, 4)} for key in ("BEFORE", "AFTER")]
+        Path(target).with_suffix(".tiles.json").write_text(json.dumps(manifest))
     return target
 
 
@@ -194,12 +220,51 @@ def visual_measurements(canvas, ir, video_hash):
                                   if outer else None)}
         traces = {row["id"]: [round((box[0]+box[2])/2, 4), round((box[1]+box[3])/2, 4)]
                   for row in sample["objects"].values() if row["kind"] == "trace" for box in [row["box"]]}
-        rows.append({"time_s": sample["time_s"], "geometry": geometry, "trace_tip_xy": traces})
+        objects = sample["objects"].values()
+        rows.append({"time_s": sample["time_s"], "geometry": geometry, "trace_tip_xy": traces,
+                     "reference_y": {r["id"]: round((r["box"][1]+r["box"][3])/2, 4)
+                                     for r in objects if r["kind"] == "reference"},
+                     "gate_opening": {r["id"]: round(r["opening"], 4) for r in objects if "opening" in r},
+                     "label_boxes": {r["id"]: [round(v, 4) for v in r["box"]] for r in objects if r["kind"] == "label"}})
     return {"source": "render_canvas_probe", "video_sha256": video_hash,
             "units": "Manim canvas units (box edge gaps are not stroke clearances)",
-            "first_visible_force_s": arrows, "samples": rows,
+            "safe_box": canvas.get("safe_box"), "first_visible_force_s": arrows, "samples": rows,
             "label_clearance_issues": [item for item in canvas.get("issues", ())
                                        if any(word in item["type"] for word in ("text", "label", "leader"))][:8]}
+
+
+def evidence_conflict(review, tiles, measured):
+    """Find rejections whose cited view, time or geometry cannot support the allegation."""
+    if review.get("verdict") != "REVISE" or not tiles:
+        return None
+    finding = review.get("visual_finding")
+    if not isinstance(finding, dict):
+        return "missing frame citation"
+    tile = next((row for row in tiles if row["id"] == finding.get("tile_id")), None)
+    t = finding.get("time_s")
+    if not tile or tile["id"] == "CROP BEFORE" or type(t) not in (float, int) or abs(t - tile["time_s"]) > .04:
+        return "invalid candidate frame or timestamp"
+    kind, obj = finding.get("kind"), finding.get("object")
+    if kind not in ("frame_edge", "reference_timing", "other") or not isinstance(obj, str) or not obj.strip():
+        return "missing object or observation type"
+    if kind == "frame_edge" and tile["view"] != "full":
+        return "frame edge reported from crop"
+    samples = measured.get("samples") or []
+    sample = min(samples, key=lambda r: abs(r["time_s"] - t)) if samples else {}
+    if abs(sample.get("time_s", -10)-t) > .06:
+        return None
+    if kind == "reference_timing":
+        ref = finding.get("reference_id")
+        observed = sample.get("reference_y", {}).get(ref) if isinstance(ref, str) else None
+        cited = finding.get("reference_y")
+        if observed is not None and (type(cited) not in (int, float) or abs(observed-cited) > .02):
+            return "reference coordinate conflicts with render probe"
+    if kind == "frame_edge":
+        box = sample.get("label_boxes", {}).get(obj)
+        safe = measured.get("safe_box")
+        if box and safe and all((box[0] > safe[0], box[1] > safe[1], box[2] < safe[2], box[3] < safe[3])):
+            return "edge allegation conflicts with measured label bounds"
+    return None
 
 
 def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=None, *, references=(),
@@ -277,6 +342,15 @@ visual encodings do not imply invented measurements. For uncertainty use a local
                    "tiles. Box gaps measure bounding geometry and do not prove contact. "
                    "Empty or absent observations are unmeasured. "
                    + json.dumps(measurements, ensure_ascii=False))
+    manifest = Path(sheet).with_suffix(".tiles.json")
+    tiles = json.loads(manifest.read_text()) if manifest.is_file() else []
+    if tiles:
+        prompt += ("\nFor each REVISE give the primary visual_finding:{tile_id,time_s,object,kind,"
+                   "reference_id,reference_y}. kind is frame_edge, reference_timing, or other. "
+                   "Use full candidate frames for layout. Crops show detail only. Use measured reference_y "
+                   "and gate_opening at matching times, never estimate reference coordinates from tile pixels. "
+                   "If the crucial time is between tiles request UNCERTAIN with time_range. "
+                   "Distinguish measured geometry from perceptual legibility. Tiles: " + json.dumps(tiles))
     result = models.vision(purpose, prompt, sheet, scene["scene_id"],
                            **({"references": references} if references else {}))
     required_fields = ("morphology_pass", "mechanism_pass", final_visual_flag)
@@ -314,7 +388,8 @@ visual encodings do not imply invented measurements. For uncertainty use a local
         category = "MORPHOLOGY" if flags["morphology_pass"] is False else "LAYOUT"
     flags["evidence"] = True if verdict == "PASS" else False if category == "EVIDENCE" else None
     flags["visual_layout"] = True if verdict == "PASS" else False if category == "LAYOUT" else None
-    return result | {"textbook_reference_sha256": [digest(path) for path in references], "verdict": verdict, "defect_category": category,
+    conflict = evidence_conflict(result | {"verdict": verdict}, tiles, (measurements or {}).get("candidate") or {})
+    return result | {"evidence_conflict": conflict, "tiles": tiles, "textbook_reference_sha256": [digest(path) for path in references], "verdict": verdict, "defect_category": category,
                      "review_key_normalization": {"aliases": normalized, "conflicts": conflicts,
                                                   "reported_category": result.get("defect_category")},
                      "checks": flags, "video_sha256": digest(video),
