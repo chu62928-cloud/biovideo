@@ -46,7 +46,7 @@ gate_change: channel_id,to_gate. boundary_forces: target_id,placement:inside_wal
 outside_wall,direction:outward|inward,color, optional label.
 interaction_step: actor_id,target_id,action:bind|release|conform_change|block.
 Optional callouts [{target_id,text,appear_frac}] for structures, populations or
-force/transition events. Use at most six. Label timed outcomes only once their
+force/transition events. Nested diagrams also allow the reserved exterior region as a callout target. Use at most six. Label timed outcomes only once their
 visual change occurs. Use approved diagram labels and short fact-grounded names.
 Prefer scene.diagram_labels for structures and one to three words for state callouts.
 Use state_trace only when the scene requires a plotted trace or state indicator.
@@ -58,7 +58,7 @@ Minimal nested example:
 {"archetype":"nested_compartments","compartments":[{"id":"layer_1","label":"Boundary","layer_order":1,"shape":"rounded_rect","color":"#81CFFF","mechanical_mode":"rigid"},{"id":"layer_2","label":"Core","layer_order":2,"shape":"ellipse","color":"#DDAAFF","mechanical_mode":"deformable"}],"particle_populations":[{"id":"species_a","label":"Tracer","shape":"circle","color":"#FFDD77","host_id":"exterior","count":10,"permeant":true}],"events":[{"id":"transfer","type":"flux","species_id":"species_a","from_host":"exterior","to_host":"layer_2","count":8,"start_frac":0.08,"end_frac":0.88}]}
 Minimal split example:
 {"archetype":"split_membrane","orientation":"vertical","compartments":[{"id":"side_a","label":"Side A","color":"#386B99"},{"id":"side_b","label":"Side B","color":"#575C99"}],"barrier":{"id":"barrier_1","label":"Divider","color":"#AADDFF","style":"bilayer"}}
-When revising, edit last_valid_ir to address repair_feedback and prior_repair_errors.
+When revising, edit previous_candidate at the rejected fields when supplied. For callout errors change only callouts. Otherwise use last_valid_ir and the repair feedback.
 """
 
 
@@ -234,6 +234,59 @@ def _reserve_source_particles(events, populations):
             total += increase
 
 
+def exterior_callout_available(ir):
+    return ir.get("archetype") == "nested_compartments"
+
+
+def _normalize_references(ir):
+    definitions = [row for group in ("compartments", "nodes", "channels", "particle_populations", "events")
+                   for row in (ir.get(group) if isinstance(ir.get(group), list) else [])
+                   if isinstance(row, dict)]
+    if isinstance(ir.get("barrier"), dict):
+        definitions.append(ir["barrier"])
+    ids = [row["id"] for row in definitions if isinstance(row.get("id"), str)]
+    owners = defaultdict(set)
+    for row in definitions:
+        key = row.get("id")
+        if isinstance(key, str):
+            for phrase in (key, row.get("label")):
+                if isinstance(phrase, str):
+                    owners[identity(phrase.replace("_", " "))].add(key)
+    aliases = {}
+    for key in ids:
+        normalized = re.sub(r" +", "_", key.strip())
+        if (key != normalized and ids.count(key) == 1 and normalized != "exterior"
+                and normalized not in ids and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,29}", normalized)
+                and owners[identity(key)] == {key}):
+            aliases[key] = normalized
+    for row in definitions:
+        if isinstance(row.get("id"), str) and row["id"] in aliases:
+            row["id"] = aliases[row["id"]]
+    reserved = set(ids) | set(aliases.values()) | {"exterior"}
+    for group, fields in (
+            ("particle_populations", ("host_id",)),
+            ("events", ("actor_id", "target_id", "species_id", "channel_id", "through_channel",
+                        "from_host", "to_host", "cross_barrier")),
+            ("callouts", ("target_id",))):
+        rows = ir.get(group)
+        for index, row in enumerate(rows if isinstance(rows, list) else []):
+            if not isinstance(row, dict):
+                continue
+            for field in fields:
+                value = row.get(field)
+                if not isinstance(value, str):
+                    continue
+                if value in aliases:
+                    row[field] = aliases[value]
+                elif value not in reserved:
+                    matches = owners[identity(value.replace("_", " "))]
+                    if len(matches) > 1:
+                        raise ValueError(f"{group}[{index}].{field}: ambiguous object reference {value!r}")
+                    if matches:
+                        match = next(iter(matches))
+                        row[field] = aliases.get(match, match)
+
+
 def normalize_diagram_ir(value, style_guide=()):
     ir = _without_nulls(value)
     if not isinstance(ir, dict):
@@ -252,6 +305,7 @@ def normalize_diagram_ir(value, style_guide=()):
         for field in ("orientation", "channels", "barrier", "two_compartments"):
             ir.pop(field, None)
     ir.setdefault("particle_populations", [])
+    _normalize_references(ir)
     layers = ir.get("compartments")
     events = ir.get("events", [])
     if split and isinstance(layers, list) and len(layers) == 2 and all(
@@ -528,10 +582,13 @@ def validate_diagram_ir(value, *, style_guide=(), numbers=()):
             _short_label(event["label"], (), numbers)
     if "state_trace" in ir:
         _validate_trace(ir["state_trace"], declared, numbers)
-    for callout in _rows(ir.setdefault("callouts", []), 0, 6, "callouts"):
+    callout_targets = set(ids)
+    if exterior_callout_available(ir):
+        callout_targets.add("exterior")
+    for index, callout in enumerate(_rows(ir.setdefault("callouts", []), 0, 6, "callouts")):
         _fields(callout, {"target_id", "text"}, {"appear_frac"}, "callout")
         target = callout["target_id"]
-        _choice(target, ids, "callout target")
+        _choice(target, callout_targets, f"callout target at callouts[{index}].target_id")
         _short_label(callout["text"], declared, numbers)
         appear = callout.setdefault("appear_frac", 0)
         _fraction(appear, "appear_frac")

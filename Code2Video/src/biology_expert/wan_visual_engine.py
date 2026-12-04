@@ -17,7 +17,7 @@ from .transport import http_status, is_transient
 from .v6_models import _require
 from .v6_state import load, save
 from .visual_spec import (FULL_SUBJECT_FRAMING, microscopic_render, negative_prompt,
-                          visual_prompt_parts)
+                          opening_prompt_state, visual_prompt_parts)
 
 IMAGE_MODEL = "wan2.6-t2i"
 VIDEO_MODEL = "wan3.0-video"
@@ -136,7 +136,7 @@ def compact_wan_negative_prompt(negative_prompt, max_chars=450):
     return _compact(negative_prompt, max_chars, ", ")
 
 
-def _compile_prompt(scene, spec, moving, limit):
+def _compile_prompt(scene, spec, moving, limit, *, opening=""):
     style, morphology, anchors, action, camera, framing = map(
         sanitize_wan_hex_codes, visual_prompt_parts(spec, moving, scene))
     microscopic = microscopic_render(spec, scene)
@@ -155,7 +155,7 @@ def _compile_prompt(scene, spec, moving, limit):
     framing_text = ". ".join(filter(None, (framing, layers)))
     support = ("Keep the subject's existing physical support and contact unchanged through the final pose."
                if moving and framing else "")
-    core = ". ".join(filter(None, (style.rstrip("."), action.rstrip("."),
+    core = ". ".join(filter(None, (style.rstrip("."), opening.rstrip("."), action.rstrip("."),
                                    framing_text, support)))
     if len(core) > limit:
         raise ValueError("Wan prompt budget cannot fit the complete action and required framing or layers; "
@@ -209,11 +209,26 @@ class WanVisualEngine:
         self.session = session or requests.Session()
 
     def image_request(self, scene, spec):
-        prompt = _compile_prompt(scene, spec, False, 750)
-        return {"model": IMAGE_MODEL,
-                "input": {"messages": [{"role": "user", "content": [{"text": prompt}]}]},
-                "parameters": {"size": "1600*900", "n": 1, "watermark": False,
-                               "prompt_extend": False, "negative_prompt": compact_wan_negative_prompt(sanitize_wan_hex_codes(negative_prompt(spec, scene)))}}
+        return self.opening_request(scene, spec)[0]
+
+    def opening_request(self, scene, spec):
+        initial, scoped, removed = opening_prompt_state(scene, spec)
+        opening = sanitize_wan_hex_codes(initial)
+        prompt = _compile_prompt(scene, scoped, False, 750, opening=opening)
+        underscore_free = sanitize_wan_hex_codes(negative_prompt(scoped, scene))
+        negative = compact_wan_negative_prompt(underscore_free)
+        if opening and opening.rstrip(".") not in prompt:
+            raise ValueError("The final image request lost its opening-state declaration")
+        payload = {"model": IMAGE_MODEL,
+                   "input": {"messages": [{"role": "user", "content": [{"text": prompt}]}]},
+                   "parameters": {"size": "1600*900", "n": 1, "watermark": False,
+                                  "prompt_extend": False, "negative_prompt": negative}}
+        anchors = scene.get("entity_visual_anchor", {})
+        audit = {"initial_state": initial, "initial_state_source": "observable_contract.initial_state",
+                 "anchor_sources": {key: row.get("source_scene_id") for key, row in anchors.items()},
+                 "inherited_fields": ["component_shape", "layer_structure", "material", "palette"] if anchors else [],
+                 "removed_conflicting_clauses": removed, "request_sha256": digest(payload)}
+        return payload, audit
 
     def video_request(self, scene, spec, keyframe, *, strict=False):
         # Wan3.0 does not document a negative_prompt parameter.
@@ -225,7 +240,9 @@ class WanVisualEngine:
                                "audio": False, "watermark": False, "prompt_extend": False}}
 
     def keyframe(self, scene, spec, folder):
-        payload = self.image_request(scene, spec)
+        payload, audit = self.opening_request(scene, spec)
+        folder.mkdir(parents=True, exist_ok=True)
+        save(folder / "opening_prompt_audit.json", audit)
         prompt = payload["input"]["messages"][0]["content"][0]["text"]
         path = folder / "keyframe.png"
         link, meta = self._request("wan_t2i", scene["scene_id"], folder, payload, prompt, digest(payload))

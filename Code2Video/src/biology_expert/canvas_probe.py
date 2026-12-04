@@ -103,6 +103,13 @@ class CanvasAuditMixin:
             margin = min(.2, (end-start)/4)
             self._audit_positions.update((start + margin, (start+end)/2, end-margin))
         self._audit_phase = settings["phase"]
+        self._audit_evidence = []
+        if self._audit_phase == "render":
+            period = 1 / float(config.frame_rate)
+            for row in settings.get("declaration", {}).get("events", []):
+                start, end = (row[key] * self._audit_duration for key in ("start_frac", "end_frac"))
+                self._audit_positions.update(max(0., min(self._audit_duration - period, time))
+                                             for time in (start-period, start, (start+end)/2, end, end+period))
         self._audit_remaining = sorted(self._audit_positions)
         self._audit_frames = []
         self._audit_issues = []
@@ -139,6 +146,16 @@ class CanvasAuditMixin:
         self._audit_frames.append(timestamp)
         objects = drawing_objects(self)
         active = {}
+        bound = {id(obj): (key, kind, label) for key, (kind, label, obj) in
+                 getattr(self, "_audit_objects", {}).items()} if self._audit_phase == "render" else {}
+        observed = {}
+        for obj in self.mobjects:
+            for member in obj.get_family():
+                if id(member) in bound and (isinstance(member, Text) or visible_paint(member)):
+                    key, kind, label = bound[id(member)]
+                    observed[key] = {"kind": kind, "id": label, "box": shape_box(member)}
+        if bound:
+            self._audit_evidence.append({"time_s": round(timestamp, 4), "objects": observed})
         for item in objects:
             obj = item.get("object")
             if obj is None or not inside_box(item["box"], self._audit_safe_box):
@@ -212,5 +229,6 @@ class CanvasAuditMixin:
             "sampling_times": sorted({round(t, 4) for t in self._audit_frames}),
             "critical_times": [round(t, 4) for t in critical], "issues": issues,
             "object_motion": geometry_motion(tracks),
+            "visual_samples": self._audit_evidence,
             "checks": {"text_padding": TEXT_PADDING, "shape_overlap_fraction": .08, "min_text_luminance": .35, "frame_margin": .12},
         }, ensure_ascii=False, indent=2), encoding="utf-8")

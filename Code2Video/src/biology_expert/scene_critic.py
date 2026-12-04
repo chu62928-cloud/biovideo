@@ -114,14 +114,15 @@ def l0_feedback(report):
     return " ".join(notes + ([report["error"]] if report.get("error") else []))
 
 
-def contact_sheet(items, target, columns=2):
+def contact_sheet(items, target, columns=2, *, crop=None):
     tile_w, tile_h, label_h = 480, 270, 32
     rows = (len(items)+columns-1)//columns
     board = Image.new("RGB", (tile_w*columns, (tile_h+label_h)*rows), "#080d15")
     draw = ImageDraw.Draw(board)
     for index, (video, time, label) in enumerate(items):
         raw = ffmpeg("-ss", f"{time:.4f}", "-i", video, "-frames:v", 1,
-                     "-vf", "scale=480:-2", "-threads", 1, "-f", "image2pipe", "-vcodec", "png", "-")
+                     "-vf", (crop + "," if crop else "") + "scale=480:-2",
+                     "-threads", 1, "-f", "image2pipe", "-vcodec", "png", "-")
         with Image.open(io.BytesIO(raw)) as actual:
             image = ImageOps.pad(actual.convert("RGB"), (tile_w, tile_h), color="#080d15")
         x, row = index % columns * tile_w, index//columns
@@ -139,7 +140,70 @@ def sample_sheet(video, scene, target, window=None):
                           for time in times], target)
 
 
-def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=None, *, references=()):
+def repair_sheet(baseline, candidate, sheet, duration, target, window=None):
+    """Keep the full candidate sheet and add matching crops of both attempts."""
+    start, stop = window or (0., duration)
+    middle = min(duration-1/30, max(0., (start+stop)/2))
+    closeups = contact_sheet([(baseline, middle, f"Before | {middle:.2f} s"),
+                              (candidate, middle, f"After | {middle:.2f} s")],
+                             target, crop="crop=iw*0.58:ih*0.66:iw*0.21:ih*0.17")
+    with Image.open(sheet) as full, Image.open(closeups) as detail:
+        board = Image.new("RGB", (full.width, full.height+detail.height))
+        board.paste(full, (0, 0))
+        board.paste(detail, (0, full.height))
+        board.save(target, quality=85, optimize=True)
+    return target
+
+
+def visual_measurements(canvas, ir, video_hash):
+    """Read observations bound to objects during the actual audited render."""
+    raw = (canvas or {}).get("visual_samples", [])
+    if not raw:
+        return {}
+    scopes = {e["target_id"] for e in ir.get("events", ())
+              if e["type"] in {"compartment_transform", "boundary_forces"}}
+    parent = {}
+    layers = sorted(ir.get("compartments", ()), key=lambda row: row.get("layer_order", 0))
+    if ir.get("archetype") == "nested_compartments":
+        parent = {inner["id"]: outer["id"] for outer, inner in zip(layers, layers[1:])}
+    wanted = {0., raw[-1]["time_s"]}
+    for event in [*ir.get("events", ()), *ir.get("state_trace", {}).get("segments", ())]:
+        if "start_frac" not in event:
+            continue
+        duration = canvas["expected_duration"]
+        start, stop = (event[key]*duration for key in ("start_frac", "end_frac"))
+        wanted.update((start-1/30, start, (start+stop)/2, stop-1/30, stop, stop+1/30))
+    selected = {min(range(len(raw)), key=lambda index: abs(raw[index]["time_s"]-time)) for time in wanted}
+    arrows = {}
+    for sample in raw:
+        for row in sample["objects"].values():
+            if row["kind"] == "force_arrow":
+                arrows.setdefault(row["id"], sample["time_s"])
+    rows = []
+    for index in sorted(selected):
+        sample = raw[index]
+        shapes = {row["id"]: row["box"] for row in sample["objects"].values() if row["kind"] == "outline"}
+        geometry = {}
+        for name, box in shapes.items():
+            if name not in scopes:
+                continue
+            outer = shapes.get(parent.get(name))
+            geometry[name] = {"width": round(box[2]-box[0], 4), "height": round(box[3]-box[1], 4),
+                              "parent_box_edge_gaps": ([round(gap, 4) for gap in
+                                  (box[0]-outer[0], box[1]-outer[1], outer[2]-box[2], outer[3]-box[3])]
+                                  if outer else None)}
+        traces = {row["id"]: [round((box[0]+box[2])/2, 4), round((box[1]+box[3])/2, 4)]
+                  for row in sample["objects"].values() if row["kind"] == "trace" for box in [row["box"]]}
+        rows.append({"time_s": sample["time_s"], "geometry": geometry, "trace_tip_xy": traces})
+    return {"source": "render_canvas_probe", "video_sha256": video_hash,
+            "units": "Manim canvas units (box edge gaps are not stroke clearances)",
+            "first_visible_force_s": arrows, "samples": rows,
+            "label_clearance_issues": [item for item in canvas.get("issues", ())
+                                       if any(word in item["type"] for word in ("text", "label", "leader"))][:8]}
+
+
+def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=None, *, references=(),
+           measurements=None):
     diagram = scene.get("modality_route") == DIAGRAM
     clarity_rules = (
         "Central Manim entity labels and a small legend are allowed and required where appropriate. "
@@ -208,6 +272,11 @@ visual encodings do not imply invented measurements. For uncertainty use a local
         from .textbook_figures import ROLE_GUIDANCE
 
         prompt += "\n" + ROLE_GUIDANCE
+    if measurements:
+        prompt += ("\nRender observations. Use timestamps and relative changes together with the full video "
+                   "tiles. Box gaps measure bounding geometry and do not prove contact. "
+                   "Empty or absent observations are unmeasured. "
+                   + json.dumps(measurements, ensure_ascii=False))
     result = models.vision(purpose, prompt, sheet, scene["scene_id"],
                            **({"references": references} if references else {}))
     required_fields = ("morphology_pass", "mechanism_pass", final_visual_flag)

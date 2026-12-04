@@ -118,14 +118,60 @@ def camera_without_backdrop(camera):
     return ". ".join(filter(None, parts))
 
 
+POSE_STATES = (
+    (r"\b(?:upright|erect|straight|horizontal(?:ly)?|unbent|level)\b",
+     r"\b(?:droop\w*|sag\w*|bend\w*|bent|tilt\w*|downward|curv\w*)\b"),
+    (r"\b(?:closed|sealed|folded)\b", r"\b(?:open(?:ed)?|unfolded|unsealed)\b"),
+    (r"\b(?:expanded|inflated|extended)\b", r"\b(?:contracted|deflated|retracted)\b"),
+    (r"\b(?:attached|connected|flush)\b", r"\b(?:detached|separated|disconnected)\b"),
+)
+
+
+def opening_prompt_state(scene, spec):
+    """Scope a generated description to the frozen initial state before transport."""
+    initial = (scene or {}).get("observable_contract", {}).get("initial_state", "")
+    if not isinstance(initial, str):
+        raise ValueError("The opening state must be a textual scene declaration")
+    if not initial.strip():
+        if (scene or {}).get("entity_visual_anchor"):
+            raise ValueError("An inherited appearance requires a declared opening state")
+        return "", dict(spec), []
+    conflicts = []
+    for first, second in POSE_STATES:
+        if bool(re.search(first, initial, re.I)) != bool(re.search(second, initial, re.I)):
+            conflicts.append((first, second) if re.search(first, initial, re.I) else (second, first))
+    def filter_clauses(text, patterns):
+        clauses = [clause.strip(" ,.;") for clause in re.split(r"[;,.](?!\d)|\b(?:but|while)\b", text)]
+        kept = []
+        for clause in filter(None, clauses):
+            if any(re.search(pattern, clause, re.I) for pattern in patterns):
+                removed.append(clause)
+            else:
+                kept.append(clause)
+        return ". ".join(kept)
+    removed = []
+    adjusted = dict(spec)
+    if conflicts:
+        adjusted["entity_morphology"] = filter_clauses(spec["entity_morphology"], [b for _, b in conflicts])
+        adjusted["negative_constraints"] = [part for clause in spec.get("negative_constraints", [])
+                                            if (part := filter_clauses(clause, [a for a, _ in conflicts]))]
+    return initial.strip(), adjusted, removed
+
+
+def stable_anchor_phrase(text):
+    parts = re.split(r"[,;.]|\b(?:while|with|held|posed)\b", text)
+    return ", ".join(part.strip() for part in parts if part.strip() and not any(
+        re.search(pattern, part, re.I) for pair in POSE_STATES for pattern in pair))
+
+
 def visual_prompt_parts(spec, moving, scene=None):
     microscopic = microscopic_render(spec, scene)
     description = positive_morphology(material_description(spec["entity_morphology"], microscopic))
     camera = positive_fragment(material_description(spec["camera_and_lighting"], microscopic))
     anchors = (scene or {}).get("entity_visual_anchor", {})
     established = " ".join(
-        f"Retain {record['entity']}: {look['outline_geometry']}; layers from outside inward: "
-        f"{look['layer_order']}; material: {look['material']}; layer colors: {', '.join(look['layer_palette'])}."
+        f"Retain {record['entity']}: {stable_anchor_phrase(look['outline_geometry'])}; layers from outside inward: "
+        f"{stable_anchor_phrase(look['layer_order'])}; material: {look['material']}; layer colors: {', '.join(look['layer_palette'])}."
         for record in anchors.values() for look in (record["appearance"],)
     )
     if microscopic:
@@ -210,8 +256,10 @@ MORPHOLOGY_FIDELITY = """Preserve the characteristic outer contour and visible l
 topology specified by visual_morphology_reference and the scoped entity_style_guide.
 A defined non-spherical or rigid contour must retain its distinctive geometry and
 visible layers. Reject a generic sphere, bubble or featureless block in its place.
-When entity_visual_anchor is present, match its approved outer contour, layer order,
-layer HEX palette and material. Vary pose and dimensions only as the shot requires."""
+Use entity_visual_anchor only for invariant component shapes, layer structure,
+palette and material. Take pose, orientation, attachment changes and extent from the
+current initial_state, even if an inherited free-text description mentions an older
+pose. A change of pose need not change stable component geometry."""
 
 
 class VisualSpecCompiler:
@@ -245,7 +293,9 @@ single_motion_action, camera_and_lighting, negative_constraints (array of string
 and no_text_constraint (true). Put only positive descriptions in the first three
 fields, put exclusions only in negative_constraints. Honor the task entity style
 guide (geometry and palette) and the exact state time anchors. For initial phase
-omit single_motion_action or return an empty string. Describe static containment,
+omit single_motion_action or return an empty string. State the exact current opening
+pose positively. Do not import an earlier pose into either positive or negative
+fields. Describe static containment,
 morphology and framing only in a concise visual
 description. For an enclosed subject positively describe the enclosing structure as
 continuous and describe any subject features that the camera can actually see.

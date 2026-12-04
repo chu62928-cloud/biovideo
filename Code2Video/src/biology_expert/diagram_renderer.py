@@ -871,7 +871,12 @@ def preflight_diagram_contract(ir, scene, *, complete_labels=False, facts=None):
     structures = [*ir.get("compartments", []), *ir.get("channels", [])]
     if "barrier" in ir:
         structures.append(ir["barrier"])
-    declared = {identity(row["label"]): row["id"] for row in structures}
+    declared = {}
+    for row in structures:
+        name = identity(row["label"])
+        if name in declared and any(identity(label) == name for label in scene.get("diagram_labels", ())):
+            raise ValueError(f"callouts: ambiguous structural label {row['label']!r}")
+        declared[name] = row["id"]
     callouts = ir["callouts"]
     visible = {(row["target_id"], identity(row["text"])) for row in callouts}
     missing = [(declared[name], label) for label in dict.fromkeys(scene.get("diagram_labels", ()))
@@ -880,7 +885,7 @@ def preflight_diagram_contract(ir, scene, *, complete_labels=False, facts=None):
     if required_trace and "state_trace" not in ir:
         errors.append("missing state_trace required by observable contract")
     if missing:
-        if complete_labels and len(callouts)+len(missing) <= 5:
+        if complete_labels and len(callouts)+len(missing) <= 6:
             ir = validate_diagram_ir(ir | {"callouts": [*callouts, *(
                 {"target_id": key, "text": label, "appear_frac": 0} for key, label in missing)]}, numbers=numbers)
         else:
@@ -910,6 +915,13 @@ def render_diagram(code, folder, labels=(), facts=None, scene=None):
     if not sandbox.is_file():
         raise RuntimeError("The existing Manim sandbox launcher is required")
     runtime_script = folder / "runtime_lesson.py"
+    declaration = original.declaration if isinstance(original, CompiledDiagram) else {}
+    if scene is not None and isinstance(original, CompiledDiagram) and original.audit_targets:
+        # Add stable bindings only to trusted compiler output, after AST validation.
+        bindings = ", ".join(f"{key!r}: ({value[0]!r}, {value[1]!r}, {key})"
+                             for key, value in original.audit_targets.items())
+        code = code.replace("        self.add(", "        self._audit_objects = {" + bindings +
+                            "}\n        self.add(", 1)
     runtime_script.write_text(STANDARD_IMPORTS + code, encoding="utf-8")
     sandbox_script = runtime_script
     if scene is not None:
@@ -955,6 +967,7 @@ def inspect_frame(objects, safe_box, time_s):
         if scene is not None:
             (folder / "canvas_audit_settings.json").write_text(json.dumps({
                 "phase": phase, "duration": scene["duration"], "states": scene.get("states", []),
+                "declaration": declaration if phase == "render" else {},
             }), encoding="utf-8")
         try:
             output = subprocess.run(

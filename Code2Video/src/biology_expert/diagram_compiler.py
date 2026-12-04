@@ -247,6 +247,8 @@ class DiagramCompiler:
         self.destinations = {}
         self.movers = set()
         self.force_anchors = {}
+        self.force_objects = defaultdict(list)
+        self.label_targets = {}
         self.reserved = set()
         self.geometry_tracks = defaultdict(list)
         self.positions = {key: (shape.x, shape.y) for key, shape in self.shapes.items()}
@@ -504,6 +506,7 @@ class DiagramCompiler:
             name = f"force_{start}_{i}_{len(self.actions)}"
             self.add_shape(name, f"Arrow({point(*a)}, {point(*b)}, buff=0, stroke_width=4.5, "
                                  f"color={norm_color(color)}, tip_length=.17, max_tip_length_to_length_ratio=.35).set_z_index(14)", False)
+            self.force_objects[event["id"]].append(name)
             self.schedule(start, min(end, start+5), f"FadeIn({name})")
             if ux:
                 self.force_anchors.setdefault(event["id"], []).append((ux, ((a[0]+b[0])/2, (a[1]+b[1])/2), None, 0))
@@ -610,13 +613,23 @@ class DiagramCompiler:
             final.destinations = self.destinations.copy()
             final.prepare()
             _emit_callouts(final, self.solution)
-            return final.finish()
+            source = final.finish()
+            self.audit_targets = final.audit_targets
+            return source
         return self.finish()
 
     def finish(self):
         self.build_ambient_drift()
         if "state_trace" in self.ir:
             self.build_trace(self.ir["state_trace"])
+        self.audit_targets = {name: ["outline", key] for key, name in self.names.items()
+                              if key in self.shapes}
+        self.audit_targets.update({name: ["label", label] for name, label in self.label_targets.items()})
+        for event_id, names in self.force_objects.items():
+            self.audit_targets.update({name: ["force_arrow", event_id] for name in names})
+        if "state_trace" in self.ir:
+            name = "indicator_marker" if self.ir["state_trace"].get("display") == "indicator" else "trace_dot"
+            self.audit_targets[name] = ["trace", self.ir["state_trace"]["label"]]
         self.emit(f"self.add({', '.join(self.initial)})")
         self.emit_timeline()
         if self.retired:
@@ -796,14 +809,18 @@ def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=
             labels.append(normalized[field]["label"])
     numeric_labels = [label for label in labels if (phrases := numeric_phrases(label))
                       and phrases <= normalized.numbers]
-    return CompiledDiagram(DiagramCompiler(normalized, expected_duration).compile(), labels, numeric_labels)
+    compiler = DiagramCompiler(normalized, expected_duration)
+    source = compiler.compile()
+    return CompiledDiagram(source, labels, numeric_labels, compiler.audit_targets, normalized)
 
 
 class CompiledDiagram(str):
-    def __new__(cls, source, labels, numeric_labels=()):
+    def __new__(cls, source, labels, numeric_labels=(), audit_targets=None, declaration=None):
         value = super().__new__(cls, source)
         value.labels = tuple(labels)
         value.numeric_labels = frozenset(numeric_labels)
+        value.audit_targets = audit_targets or {}
+        value.declaration = declaration or {}
         return value
 
 
@@ -862,7 +879,16 @@ def _build_callouts(compiler):
         event = events.get(key)
         target = (event.get("target_id", event.get("channel_id", key))
                   if event and event["type"] != "boundary_forces" else key)
-        if key in compiler.force_anchors:
+        if target == "exterior":
+            from .diagram_ir import exterior_callout_available
+
+            if not exterior_callout_available(ir):
+                raise DiagramLayoutError("The exterior callout requires a drawn enclosing structure")
+            outer = next(iter(compiler.initial_shapes.values()))
+            options = [(side, (side * (outer.width / 2 + .42), y), None, 0)
+                       for side in (-1, 1) for y in (1.32, -1.32, .66, -.66)
+                       if outer.width / 2 + .42 < 3.65]
+        elif key in compiler.force_anchors:
             options = compiler.force_anchors[key]
         elif target in compiler.initial_shapes:
             shape = compiler.initial_shapes[target]
@@ -973,7 +999,14 @@ def _emit_callouts(compiler, solution):
         group = f"callout_{index}"
         compiler.rail_text(label_name, label["text"], side, near[1])
         compiler.add_shape(leader, _leader(near,far), False)
-        compiler.add_shape(group, f"VGroup({leader}, {label_name})", initial)
+        members = [leader, label_name]
+        if label["target_id"] == "exterior":
+            marker = f"region_{index}"
+            compiler.add_shape(marker, shape_expr(Shape("rounded_rect", *far, .44, .27),
+                                                  "#698AAA", fill=.52, stroke=0, z=3), False)
+            members.insert(0, marker)
+        compiler.label_targets[label_name] = label["text"]
+        compiler.add_shape(group, f"VGroup({', '.join(members)})", initial)
         if not initial:
             compiler.actions[group].append((appear, appear+fade, f"FadeIn({group})"))
         if later:

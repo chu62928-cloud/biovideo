@@ -4,6 +4,7 @@ import re
 import traceback
 from subprocess import TimeoutExpired
 from pathlib import Path
+from copy import deepcopy
 
 import requests
 from openai import APIError
@@ -14,9 +15,10 @@ from .diagram_ir import IR_PROMPT, SharedDiagramRegistry
 from .diagram_renderer import (diagram_prompt, normalized_code_sha256, preflight_diagram_contract, render_diagram,
                                unwrap_code_fence, validate_manim)
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg
-from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet
+from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet, visual_measurements, repair_sheet
 from .scene_plan import MACRO, GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
 from .state import digest
+from .transport import http_status
 from .v6_models import BudgetExhausted, PhaseModels, decode_diagram_response
 from .textbook_figures import build_morphology_reference, scoped_references
 from .v6_research import freeze_facts, research_scene_gap
@@ -227,7 +229,10 @@ class LessonRun:
             advance = advance_working(working, after, check) or self.improves_diagram_l0(working, after) or (
                 after["passed"] and all(after["checks"].get(k) is True
                                        for k, v in working["checks"].items() if v is True))
+            if after.get("repair_validation") == "NO_VISUAL_CHANGE":
+                advance = False
             decision = details | {"route": route, "category": category,
+                                  "repair_validation": after.get("repair_validation"),
                                   "working_sha256": working.get("video_sha256"),
                                   "candidate_sha256": after.get("video_sha256"),
                                   "status": "COMMITTED" if advance else "ROLLED_BACK"}
@@ -388,7 +393,10 @@ class LessonRun:
         advance = advance_working(working, after, before_key) or self.improves_diagram_l0(working, after) or (
             after["passed"] and not working["passed"] and
             all(after["checks"].get(k) is True for k, v in working["checks"].items() if v is True))
+        if after.get("repair_validation") == "NO_VISUAL_CHANGE":
+            advance = False
         decision.update(status="COMMITTED" if advance else "ROLLED_BACK",
+                        repair_validation=after.get("repair_validation"),
                         candidate_sha256=after.get("video_sha256"))
         if advance:
             self.state.commit(sid, after)
@@ -526,17 +534,32 @@ class LessonRun:
             save(folder / "prior_repair_errors.json", history)
         failures = []
         valid = False
+        previous_candidate, local_fields = None, []
         for attempt in (1, 2):
             proposal_path = folder / f"diagram_ir_candidate_{attempt}.json"
             proposal = load(proposal_path)
             if proposal is None:
                 proposal = self.ask("bio_diagram_ir_repair" if before or attempt > 1 else "bio_diagram_ir",
-                                    IR_PROMPT, inputs | {"generation": attempt, "validation_errors": failures})
+                                    IR_PROMPT, inputs | {"generation": attempt, "validation_errors": failures,
+                                                         "previous_candidate": previous_candidate,
+                                                         "allowed_repair_fields": local_fields})
                 save(proposal_path, proposal)
             try:
-                ir = preflight_diagram_contract(proposal, scene, complete_labels=attempt == 2, facts=facts)
+                if local_fields and isinstance(previous_candidate, dict) and isinstance(proposal, dict):
+                    kept = {k: v for k, v in previous_candidate.items() if k not in local_fields}
+                    if kept != {k: v for k, v in proposal.items() if k not in local_fields}:
+                        self.state.event("diagram_ir", "LOCAL_REPAIR_SCOPED",
+                                         {"attempt": self.relative(folder), "fields": local_fields,
+                                          "candidate_sha256": digest(proposal)}, sid)
+                    proposal = deepcopy(kept) | {key: proposal[key] for key in local_fields if key in proposal}
+                ir = preflight_diagram_contract(proposal, scene, complete_labels=True, facts=facts)
             except ValueError as error:
-                failures.append(str(error))
+                reason = str(error)
+                previous_candidate = proposal
+                local_fields = ["callouts"] if (reason.startswith(("callout target", "callouts:",
+                    "Callout appear_frac", "Label a moving population"))
+                    or reason.startswith("IR contract preflight: missing structure callouts")) else []
+                failures.append(reason)
                 self.state.event("diagram_ir", "REJECTED", {"attempt": self.relative(folder), "reason": str(error)}, sid)
                 continue
             if ir["archetype"] == "unsupported":
@@ -550,7 +573,10 @@ class LessonRun:
                 code = compile_diagram_ir_to_manim(ir, trial, scene["duration"],
                                                    style_guide=scene.get("entity_style_guide", []))
             except ValueError as error:
-                failures.append(str(error))
+                previous_candidate = proposal
+                reason = str(error)
+                local_fields = ["callouts"] if "callout" in reason.casefold() else []
+                failures.append(reason)
                 self.state.event("diagram_ir", "LAYOUT_REJECTED",
                                  {"attempt": self.relative(folder), "reason": str(error)}, sid)
                 continue
@@ -691,6 +717,27 @@ class LessonRun:
                   "passed": False, "video": self.relative(movie), "video_sha256": digest(movie),
                   "contact_sheet": self.relative(sheet), "raw": self.relative(raw), "render_mode": mode,
                   "l0": l0, "checks": l0["checks"], "defect_category": l0["category"]}
+        measurements = visual_measurements(canvas, load(folder / "diagram_ir.json", {}),
+                                           record["video_sha256"])
+        previous = (before or {}).get("visual_measurements") or {}
+        if measurements or previous:
+            report = {"candidate": measurements, "baseline": previous}
+            save(folder / "visual_measurements.json", report)
+            record["visual_measurements"] = measurements
+        same_motion_plate = (
+            before and before.get("defect_category") in {"MORPHOLOGY", "MOTION"}
+            and (before.get("l0", {}).get("category") is not None
+                 or (before.get("l1") or {}).get("mechanism_pass") is False)
+            and before.get("raw") and (self.root / before["raw"]).is_file()
+            and digest(self.root / before["raw"]) == digest(raw)
+        )
+        if (before and (before.get("video_sha256") == record["video_sha256"] or same_motion_plate)
+                and before.get("defect_category") in {"MORPHOLOGY", "MOTION", "LAYOUT"}
+                and not before.get("review_error")):
+            return self.save_candidate(scene, folder, record | {
+                "repair_validation": "NO_VISUAL_CHANGE", "defect_category": before["defect_category"],
+                "checks": before["checks"], "actionable_fix": before.get("actionable_fix"),
+            })
         if mode == "DEGRADED_STATIC":
             return self.save_candidate(scene, folder, record | {"passed": False,
                 "actionable_fix": "Only a static illustration is available; mechanism unverified."})
@@ -700,7 +747,19 @@ class LessonRun:
             supplement = load(folder / "supplemental_evidence.json") if route == "research" else None
             refs = scoped_references(current, self.morphology_report, self.root) if mode == "WAN_I2V" else []
             kwargs = {"references": refs} if refs else {}
-            review = critic(self.models, current, facts, sheet, movie, supplement=supplement, **kwargs)
+            if measurements:
+                kwargs["measurements"] = {"candidate": measurements, "baseline": previous}
+            review_image = sheet
+            if before and before.get("video") and self.valid_artifact(before, "video", "video_sha256"):
+                window = (before.get("l1") or {}).get("time_range")
+                if not (isinstance(window, list) and len(window) == 2
+                        and all(type(value) in (float, int) for value in window)
+                        and 0 <= window[0] < window[1] <= scene["duration"]):
+                    window = None
+                review_image = repair_sheet(self.root / before["video"], movie, sheet, scene["duration"],
+                                            folder / "contact_sheet_repair.jpg", window)
+                record["repair_contact_sheet"] = self.relative(review_image)
+            review = critic(self.models, current, facts, review_image, movie, supplement=supplement, **kwargs)
             save(folder / "l1.json", review)
             result = review
             if review["verdict"] == "UNCERTAIN" and self.models.ledger.remaining("qwen", sid, "l2_review"):
@@ -718,7 +777,10 @@ class LessonRun:
                 "actionable_fix": result.get("actionable_fix"),
             })
         except (BudgetExhausted, ValueError, RuntimeError, OSError, APIError) as error:
-            return self.save_candidate(scene, folder, record | {"review_error": str(error)[:1300]})
+            status = http_status(error)
+            return self.save_candidate(scene, folder, record | {"review_error": str(error)[:1300],
+                "review_status": "SERVICE_UNAVAILABLE" if isinstance(error, APIError) else "NOT_COMPLETED",
+                "review_http_status": status})
 
     def generate_distinct_repair(self, prompt, inputs, prior_code, folder, sid):
         blocked = {}
