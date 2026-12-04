@@ -341,6 +341,10 @@ def _normalize_fact_review(review, claims, event, index):
 
 def _complete_fact_review(raw, draft, task, ask, event, index):
     claims = draft["claims"]
+    def canonical_verdict(reply):
+        return reply | {"decision": str(reply.get("decision") or "").strip().upper()}
+
+    raw = canonical_verdict(raw)
     review = _normalize_fact_review(raw, claims, event, index)
     by_id = {claim["id"]: claim for claim in claims}
 
@@ -355,12 +359,12 @@ def _complete_fact_review(raw, draft, task, ask, event, index):
                 continue
             if key in checks:
                 invalid.add(key)
-            status, quote = item.get("status"), item.get("quote")
+            status, quote = str(item.get("status") or "").strip().lower(), item.get("quote", item.get("verbatim_quote"))
             supported = (status == "supported" and isinstance(quote, str) and quote.strip()
                          and quote in by_id[key]["support"])
             rejected = status in ("insufficient", "contradicted") and bool(str(item.get("reason") or "").strip())
             if supported or rejected:
-                checks[key] = item
+                checks[key] = item | {"status": status, "quote": quote}
             else:
                 invalid.add(key)
         return {key: row for key, row in checks.items() if key not in invalid}
@@ -395,7 +399,7 @@ evidence suffices for repair. List missing mechanisms only if new evidence is ne
     def complete(ids, attempt):
         context = {"task": task, "review_scope": "omitted_claims", "requested_ids": ids,
                    "attempt": attempt, "facts": draft | {"claims": [by_id[key] for key in ids]}}
-        reply = ask("fact_review", instruction, context)
+        reply = canonical_verdict(ask("fact_review", instruction, context))
         rows = consistent_checks(reply, ids)
         checks.update(rows)
         evidence_gaps.update({key: _review_gap(reply) for key in rows})

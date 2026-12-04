@@ -49,7 +49,7 @@ def test_review_reasks_only_disputed_or_missing_items():
                 {"id": "c", "status": "insufficient", "reason": "Remove the unbound qualifier."}],
                 "research_gap": {"missing_mechanisms": [], "evidence_sufficient_for_repair": True,
                                  "suggested_action": "Remove the unbound qualifier."}}
-        return {"decision": "PASS", "passed_ids": ids, "claim_checks": [supported(ids[0])]}
+        return {"decision": "pass", "passed_ids": ids, "claim_checks": [{"id": ids[0], "status": "Supported", "verbatim_quote": "opens"}]}
     result = _complete_fact_review(raw, {"claims": claims}, {}, ask, lambda *args: None, 0)
     assert calls == [["b","c","d"], ["c"], ["d"]]
     assert result["passed_ids"] == ["a","b","d"] and result["decision"] == "REVISE"
@@ -92,6 +92,8 @@ def test_label_only_repair_preserves_candidate_and_enforces_length():
     targets = _label_repair_targets(proposal, [{"scene_id":"scene_01","field":"states[0].condition_label"}])
     assert targets[0]["current"] == "Long label " * 5
     assert _apply_label_repairs(proposal, targets, {"labels":["x"*49]}) == proposal
+    heading = _apply_label_repairs(proposal, targets, {"labels":["At rest: " + "detailed state " * 5]})
+    assert heading["scenes"][0]["states"][0] == {"condition_label":"At rest","visual_state":"Open."}
     fixed = _apply_label_repairs(proposal, targets, {"labels":["Open"]})
     assert fixed["scenes"][0]["states"] == [{"condition_label":"Open", "visual_state":"Open."}]
     assert proposal["scenes"][0]["states"][0]["condition_label"] == "Long label " * 5

@@ -544,6 +544,11 @@ def _apply_label_repairs(proposal, targets, reply):
         return proposal
     updated = deepcopy(proposal)
     for target, label in zip(targets, labels):
+        if isinstance(label, str) and len(label.strip()) > 48:
+            # A model-authored heading can stand alone; retain the full state in visual_state.
+            heading, separator, detail = label.partition(": ")
+            if separator and detail.strip() and 1 <= len(heading.strip()) <= 48:
+                label = heading
         if isinstance(label, str) and 0 < len(label.strip()) <= 48:
             state = updated["scenes"][target["scene_index"]]["states"][target["state_index"]]
             state["condition_label"] = label.strip()
@@ -998,7 +1003,7 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
             reply = ask("scene_plan_label_repair",
                         'Return {"labels":[string]} in target order. Write concise condition labels of 1–48 '
                         'characters (aim for 30), preserving the relevant state, direction and qualifier. '
-                        'Use the supplied old labels. Other scene fields are already present.',
+                        'Use the supplied old labels. Use just the name of the condition (2–5 words). Its mechanism is already in visual_state.',
                         {"task": task, "targets": targets, "attempt": attempt})
             proposal = _apply_label_repairs(baseline, targets, reply)
         else:
