@@ -102,7 +102,7 @@ def _without_nulls(value):
 
 def _serialize_transforms(events):
     # All layers of a nested chain share the geometry tracks of their descendants.
-    valid = [e for e in events if isinstance(e, dict) and e.get("type") == "compartment_transform"
+    valid = [e for e in events if isinstance(e, dict) and e.get("type") in {"compartment_transform", "compartment_tint"}
              and all(type(e.get(k)) in (float, int) for k in ("start_frac", "end_frac"))
              and 0 <= e["start_frac"] < e["end_frac"] <= 1]
     ordered = sorted(valid, key=lambda e: e["start_frac"])
@@ -131,8 +131,8 @@ def _validate_trace(trace, declared):
     _fields(trace, {"label", "color", "baseline_level", "segments"}, {"reference_levels"}, "state_trace")
     _short_label(trace["label"], declared)
     _color(trace["color"])
-    level = trace["baseline_level"]
-    _fraction(level, "baseline_level")
+    _fraction(trace["baseline_level"], "baseline_level")
+    level = None
     for ref in _rows(trace.setdefault("reference_levels", []), 0, 4, "reference_levels"):
         _fraction(ref, "reference level")
     end = 0
@@ -140,9 +140,77 @@ def _validate_trace(trace, declared):
         _fields(seg, {"start_frac", "end_frac", "start_level", "end_level"}, set(), "trace segment")
         for key, val in seg.items():
             _fraction(val, key)
-        if not end <= seg["start_frac"] < seg["end_frac"] or seg["start_level"] != level:
+        if not end <= seg["start_frac"] < seg["end_frac"] or (level is not None and abs(seg["start_level"]-level) > .001):
             raise ValueError("Trace segments must be ordered and continuous in level")
         end, level = seg["end_frac"], seg["end_level"]
+
+
+def _normalize_trace(trace):
+    if not isinstance(trace, dict):
+        return
+    references = trace.get("reference_levels")
+    if isinstance(references, list):
+        for i, ref in enumerate(references):
+            if isinstance(ref, dict) and type(ref.get("level")) in (int, float):
+                references[i] = max(0., min(1., ref["level"]))
+    segments = trace.get("segments")
+    if isinstance(segments, list):
+        for before, after in zip(segments, segments[1:]):
+            if isinstance(before, dict) and isinstance(after, dict):
+                end, start = before.get("end_level"), after.get("start_level")
+                if all(type(x) in (int, float) and 0 <= x <= 1 for x in (end, start)) and abs(end-start) <= .001:
+                    after["start_level"] = end
+
+
+def _apply_style(ir, style_guide):
+    identities = {identity(row["entity"]): (i, row) for i, row in enumerate(style_guide)
+                  if isinstance(row, dict) and isinstance(row.get("entity"), str)}
+    def entry(row):
+        if not isinstance(row, dict):
+            return len(identities), {}
+        for field in ("label", "id"):
+            value = row.get(field)
+            if isinstance(value, str) and identity(value) in identities:
+                return identities[identity(value)]
+        return len(style_guide), {}
+
+    for rows in (ir.get("compartments"), ir.get("channels"), ir.get("particle_populations"), [ir.get("barrier")]):
+        if isinstance(rows, list):
+            for row in rows:
+                color = entry(row)[1].get("color")
+                if isinstance(color, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", color):
+                    row["color"] = color
+    channels = ir.get("channels")
+    if isinstance(channels, list) and all(isinstance(row, dict) for row in channels):
+        channels.sort(key=lambda row: (entry(row)[0], str(row.get("id", ""))))
+
+
+def _reserve_source_particles(events, populations):
+    if not isinstance(populations, list):
+        return
+    total = sum(row["count"] for row in populations if isinstance(row, dict) and type(row.get("count")) is int)
+    for row in populations:
+        if not isinstance(row, dict) or type(row.get("count")) is not int or not 4 <= row["count"] <= 16:
+            continue
+        stock = Counter()
+        host = row.get("host_id")
+        if not isinstance(host, str):
+            continue
+        needed = 0
+        for event in events:
+            if event.get("type") != "flux" or event.get("species_id") != row.get("id"):
+                continue
+            source, destination, count = (event.get(k) for k in ("from_host", "to_host", "count"))
+            if not isinstance(source, str) or not isinstance(destination, str) or type(count) is not int or count < 1:
+                continue
+            stock[source] -= count
+            stock[destination] += count
+            if source == host:
+                needed = max(needed, 2-stock[host])
+        increase = max(0, needed-row["count"])
+        if needed <= 16 and total+increase <= 64:
+            row["count"] += increase
+            total += increase
 
 
 def normalize_diagram_ir(value, style_guide=()):
@@ -226,8 +294,14 @@ def normalize_diagram_ir(value, style_guide=()):
                     if (isinstance(pop, dict) and pop.get("id") == event.get("species_id")
                         and pop.get("bound_to_host") is False and pop.get("permeant") is False):
                         pop["permeant"] = True
-    if nested and isinstance(events, list):
-        _serialize_transforms(events)
+    if isinstance(events, list):
+        ordered = sorted((e for e in events if isinstance(e, dict)
+                          and type(e.get("start_frac")) in (int, float)), key=lambda e: e["start_frac"])
+        _reserve_source_particles(ordered, populations)
+        if nested:
+            _serialize_transforms(events)
+    _normalize_trace(ir.get("state_trace"))
+    _apply_style(ir, style_guide)
     return ir
 
 

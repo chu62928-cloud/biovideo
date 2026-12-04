@@ -104,7 +104,12 @@ def inspect_frame(objects, safe_box, time_s):
         if overlap > 0:
             issue("text_overlap", [a,b], padded_intersection=round(overlap,5), padding=TEXT_PADDING)
     canvas_area = intersection(safe_box, safe_box)
-    boxes = sorted((item for item in objects if item.get("closed_box")),
+    def auxiliary_box(item):
+        x0, y0, x1, y1 = item["box"]
+        return item.get("closed_box") and not (
+            item.get("small_particle") and max(x1-x0, y1-y0) <= .35)
+
+    boxes = sorted((item for item in objects if auxiliary_box(item)),
                    key=lambda item: intersection(item["box"], item["box"]), reverse=True)
     for primary, auxiliary in combinations(boxes, 2):
         primary_area = intersection(primary["box"], primary["box"])

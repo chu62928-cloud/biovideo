@@ -161,6 +161,12 @@ def particle_expr(shape, color, p, radius):
     return shape_expr(Shape(shape, *p, radius*1.6, radius*1.6), color, fill=1, stroke=0, z=10)
 
 
+def particle_extent(kind, radius):
+    if kind == "diamond":
+        return .8 * math.sqrt(2) * radius
+    return radius
+
+
 def _channel_slots(ir):
     slots = {}
     count = len(ir.get("channels", []))
@@ -243,12 +249,20 @@ class DiagramCompiler:
         if self.ir["archetype"] == "split_membrane":
             fill = Shape(shape.kind, shape.x, shape.y, shape.width-.045, shape.height-.045)
             return shape_expr(fill, color, fill=.36 if opacity is None else opacity, stroke=0, z=0)
-        return (shape_expr(shape, base_color, fill=.54, stroke=4, z=self.rows[key].get("layer_order", 1))
+        return (shape_expr(shape, base_color, fill=.54, stroke=0 if key in self.states else 4, z=self.rows[key].get("layer_order", 1))
                 + (f".set_fill({norm_color(color)}, {opacity})" if opacity is not None else ""))
+
+    def outline(self, key, shape):
+        row = self.rows[key]
+        return shape_expr(shape, row["color"], fill=0,
+                          stroke=4 if row["mechanical_mode"] == "rigid" else 3,
+                          z=7 + (len(self.states)-row["layer_order"])/10)
 
     def build_structures(self):
         for key, shape in self.shapes.items():
             self.add_shape(self.names[key], self.shape(key, shape))
+            if key in self.states:
+                self.add_shape("outline_" + self.names[key], self.outline(key, shape))
         if self.ir["archetype"] != "split_membrane":
             return
         self.add_shape("main_frame", shape_expr(Shape("rounded_rect", 0, 0, 5.4, 3.2),
@@ -286,8 +300,9 @@ class DiagramCompiler:
             pieces.append(f"Line({point(*a)}, {point(*b)}, stroke_width=9, color='#FAF9ED').set_z_index(5)")
         return f"VGroup({', '.join(pieces)})"
 
-    def safe_point(self, host, bound, occupied, *, outer=False, prefer=None, radius=None):
+    def safe_point(self, host, bound, occupied, *, outer=False, prefer=None, radius=None, kind="circle"):
         radius = self.radius if radius is None else radius
+        clearance_required = particle_extent(kind, radius) + (.20 if kind != "circle" else .14)
         base = self.shapes.get(host)
         if base:
             zones = [(base.x-base.width/2, base.x+base.width/2, base.y-base.height/2, base.y+base.height/2)]
@@ -321,9 +336,9 @@ class DiagramCompiler:
                     break
                 clearance = min(clearance, *(segment_distance(q, a, b)
                                              for edges in outlines.values() for a,b in edges))
-                if clearance < radius+.14:
+                if clearance < clearance_required:
                     break
-            if clearance >= radius+.14:
+            if clearance >= clearance_required:
                 candidates.append(p)
                 if len(candidates) >= (32 if prefer else 10):
                     break
@@ -352,10 +367,10 @@ class DiagramCompiler:
                     occupied = [item.position for item in self.particles] + [p for p, _ in self.fixed.values()]
                     occupied.extend(self.destinations.values())
                     try:
-                        p = self.safe_point(host, row["bound_to_host"], occupied, outer=index == 0)
+                        p = self.safe_point(host, row["bound_to_host"], occupied, outer=index == 0, kind=row["shape"])
                     except DiagramLayoutError:
                         radius = .065
-                        p = self.safe_point(host, row["bound_to_host"], occupied, outer=index == 0, radius=radius)
+                        p = self.safe_point(host, row["bound_to_host"], occupied, outer=index == 0, radius=radius, kind=row["shape"])
                 self.add_shape(name, particle_expr(row["shape"], row["color"], p, radius))
                 self.particles.append(Particle(name, row, host, p, radius))
 
@@ -383,7 +398,7 @@ class DiagramCompiler:
                 if self.ir["archetype"] == "split_membrane":
                     across, along = _on_divider(self.ir, *item.position)
                     prefer = _on_divider(self.ir, -across, self.slots.get(event.get("through_channel"), along))
-                target = self.safe_point(dest, False, [p.position for p in self.particles], prefer=prefer)
+                target = self.safe_point(dest, False, [p.position for p in self.particles], prefer=prefer, radius=item.radius, kind=item.row["shape"])
                 self.destinations[route_id] = target
             self.movers.add(item.name)
             wave = index % event["waves"]
@@ -412,6 +427,7 @@ class DiagramCompiler:
             if old == updated:
                 continue
             self.schedule(start, end, f"Transform({self.names[key]}, {self.shape(key, updated)})")
+            self.schedule(start, end, f"Transform(outline_{self.names[key]}, {self.outline(key, updated)})")
             for item in self.particles:
                 if item.host == key and item.row["bound_to_host"]:
                     item.position = self.map_particle(item.position, old, updated)
@@ -547,51 +563,63 @@ class DiagramCompiler:
         moving = sum(bool(self.actions.get(p.name)) for p in self.opening_particles)
         if moving >= 8 and max(gaps) <= 45:
             return
-        for i, particle in enumerate(self.opening_particles):
-            if self.actions.get(particle.name) or particle.position in self.representatives:
-                continue
-            direction = self.drift_direction(particle, i)
-            if direction is None:
-                continue
-            x, y = particle.position
-            dx, dy = direction
-            cycles = min(7, max(1, round(self.frames / 21)))
-            # Sample a sinusoidal displacement into one bounded path per particle.
-            samples = [point(x+dx*math.sin(step*math.tau/8), y+dy*math.sin(step*math.tau/8))
-                       for step in range(8*cycles+1)]
-            name = f"drift_{i}"
-            self.add_shape(name, f"VMobject().set_points_as_corners([{', '.join(samples)}])", False)
-            self.actions[particle.name].append(
-                (0, self.frames, f"MoveAlongPath({particle.name}, {name}, rate_func=linear)"))
-
-    def drift_direction(self, particle, index):
-        x, y = particle.position
+        hosts = defaultdict(list)
+        for p in self.opening_particles:
+            if not self.actions.get(p.name) and p.position not in self.representatives:
+                hosts[p.host].append(p)
         barriers = [*self.leaders, *self.corridors]
         for profile in self.profiles:
             barriers.extend(edge for outline in profile.values() for edge in outline)
-        padding = particle.radius + .075
-        for distance in (.30, .26, .22, .16):
-            for offset in range(8):
-                angle = (index*3+offset)*math.pi/8
-                dx, dy = distance*math.cos(angle), distance*math.sin(angle)
-                a, b = (x-dx,y-dy), (x+dx,y+dy)
-                if any(_crosses(a,b,c,d) or min(segment_distance(q,c,d) for q in (a,b)) < padding
-                       or min(segment_distance(q,a,b) for q in (c,d)) < padding for c,d in barriers):
-                    continue
-                if any(other.position in self.representatives and
-                       segment_distance(other.position,a,b) < padding + other.radius
-                       for other in self.opening_particles):
-                    continue
-                return dx, dy
-        return None
+        for particles in hosts.values():
+            for _ in range(2):
+                if not particles:
+                    break
+                choices = []
+                for distance in (.30, .24, .18):
+                    for angle in (0, math.pi/2, math.pi/4, -math.pi/4):
+                        dx, dy = distance*math.cos(angle), distance*math.sin(angle)
+                        group = [p for p in particles if self.drift_is_safe(p, dx, dy, barriers)]
+                        choices.append((len(group)*distance, group, dx, dy))
+                _, group, dx, dy = max(choices, key=lambda row: row[0])
+                if not group:
+                    break
+                particles = [p for p in particles if p not in group]
+                self.add_drift_group(group, dx, dy)
+
+    def drift_is_safe(self, particle, dx, dy, barriers):
+        x, y = particle.position
+        extent = particle_extent(particle.row["shape"], particle.radius)
+        padding = extent + .20
+        a, b = (x-dx,y-dy), (x+dx,y+dy)
+        if any(_crosses(a,b,c,d) or min(segment_distance(q,c,d) for q in (a,b)) < padding
+               or min(segment_distance(q,a,b) for q in (c,d)) < padding for c,d in barriers):
+            return False
+        return all(segment_distance(q,a,b) >= padding for q in self.representatives)
+
+    def add_drift_group(self, particles, dx, dy):
+        name = f"drift_group_{particles[0].name}"
+        self.add_shape(name, f"VGroup({', '.join(p.name for p in particles)})", False)
+        cycles = min(7, max(1, round(self.frames / 21)))
+        samples = [point(dx*math.sin(step*math.tau/8), dy*math.sin(step*math.tau/8))
+                   for step in range(8*cycles+1)]
+        path = f"VMobject().set_points_as_corners([{', '.join(samples)}]).shift({name}.get_center())"
+        self.actions[name].append((0, self.frames, f"MoveAlongPath({name}, {path}, rate_func=linear)"))
 
     def build_trace(self, trace):
         # Reserve a separate top strip, outside the mechanism and both label rails.
         def xy(t, level):
-            return point(-1.3 + 3.8*t, 2.62 + .45*level)
+            return point(-1.35 + 3.75*t, 2.64 + .52*level)
         color = norm_color(trace["color"])
-        self.rail_text("trace_title", trace["label"], -1, 2.85, size=18)
-        self.initial.append("trace_title")
+        self.add_shape("trace_panel", "RoundedRectangle(width=5.5, height=1.25, corner_radius=.12)"
+                       ".move_to([0,3.12,0]).set_fill('#17283C', .55).set_stroke('#647B94', 1)")
+        self.add_shape("trace_axes", "VMobject().set_points_as_corners([[-1.5,3.24,0],"
+                       "[-1.5,2.56,0],[2.45,2.56,0]]).set_stroke('#D1DEEF', 2)")
+        self.add_shape("trace_title", f"Text({trace['label']!r}, font_size=17, color='#F8FAFC')"
+                       ".move_to([0,3.52,0])")
+        self.emit("if trace_title.get_width() > 4.8:")
+        self.emit("    trace_title.scale_to_fit_width(4.8)")
+        self.add_shape("trace_dot", f"Dot({xy(0, trace['segments'][0]['start_level'])}, "
+                       f"radius=.055, color={color}).set_z_index(14)")
         for index, level in enumerate([trace["baseline_level"], *trace["reference_levels"]]):
             self.add_shape(f"reference_{index}", f"DashedLine({xy(0,level)}, {xy(1,level)}, "
                            f"stroke_width=1, color='#8092A6')")
@@ -621,8 +649,9 @@ class DiagramCompiler:
     def trace_segment(self, name, a, b, start, end, color):
         if end <= start:
             return
-        self.add_shape(name, f"Line({a}, {b}, color={color}, stroke_width=4)", False)
+        self.add_shape(name, f"VMobject().set_points_as_corners([{a}, {b}]).set_stroke({color}, 4)", False)
         self.actions[name].append((start, end, f"Create({name}, rate_func=linear)"))
+        self.actions["trace_dot"].append((start, end, f"trace_dot.animate(rate_func=linear).move_to({b})"))
 
     def build_callouts(self):
         _build_callouts(self)
@@ -745,9 +774,11 @@ def _build_callouts(compiler):
                        for side in (-1,1) if ir["orientation"] == "vertical" or side*slot >= 0
                        for offset in (.30, -.30)]
         elif ir.get("barrier", {}).get("id") == target:
-            extent = 1.6 if ir["orientation"] == "vertical" else 2.7
-            options = [(side, _on_divider(ir, .07*side, along*extent), None, 0)
-                       for along in (.85, -.85, .65, -.65) for side in (-1,1)]
+            vertical = ir["orientation"] == "vertical"
+            options = [(side, (.30*side, along) if vertical else (side*along, .30*edge), None, 0)
+                       for side in (-1,1)
+                       for along in ((1.4, -1.4, 1.23, -1.23) if vertical else (2.51, 2.35, 2.18))
+                       for edge in ((1,) if vertical else (1, -1))]
         else:
             options = [(1 if p.position[0]>=0 else -1, p.position, None, 0)
                        for p in compiler.opening_particles if p.row["id"] == target

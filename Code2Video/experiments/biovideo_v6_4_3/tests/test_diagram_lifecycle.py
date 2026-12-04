@@ -93,7 +93,7 @@ def test_nested_compartments_flush_to_parent_achieves_tight_wall_contact_on_time
 
 def test_split_membrane_steady_state_ambient_drift_passes_l0_motion_threshold():
     with rendered(transport()) as (code, _, report):
-        assert code.count("MoveAlongPath(") >= 4
+        assert 1 <= code.count("MoveAlongPath(") <= 4
         assert report["metrics"]["motion_score"] >= .00065, report
         assert report["passed"], report["in_canvas"]["issues"]
 

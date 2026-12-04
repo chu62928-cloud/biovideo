@@ -60,10 +60,13 @@ def test_thylakoid_rejects_long_or_numeric_caption(label):
 def test_thylakoid_trace_rejects_discontinuous_level_and_out_of_range_time():
     ir = proton_transfer()
     seg = ir["state_trace"]["segments"][0]
-    for change in ({"start_level": .21}, {"end_frac": 1.2}, {"end_frac": .1}):
+    for change in ({"start_level": -.21}, {"end_frac": 1.2}, {"end_frac": .1}):
         ir["state_trace"]["segments"] = [seg | change]
         with pytest.raises(ValueError):
             validate_diagram_ir(ir)
+    ir["state_trace"]["segments"] = [seg, dict(seg, start_frac=.9, end_frac=1, start_level=.4)]
+    with pytest.raises(ValueError, match="continuous"):
+        validate_diagram_ir(ir)
 
 
 def test_multilayer_envelope_transform_and_annular_host():
