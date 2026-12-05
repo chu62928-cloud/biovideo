@@ -102,3 +102,14 @@ def test_cut_plan_revision_cannot_edit_facts_or_other_scenes():
         return {"contract_edits": {"claim_ids": ["replacement"]}}
     with pytest.raises(ValueError, match="scope"):
         revise_cut_plan({"scenes":[{"scene_id":"a"},{"scene_id":"b"}]},"b",{}, {},{},ask)
+
+
+def test_only_the_regions_participating_in_flux_release_the_mobile_markers():
+    ir = validate_diagram_ir(specimen())
+    compiler = DiagramCompiler(ir, 4)
+    compiler.states["third_region"] = "normal"
+    row = dict(ir["particle_populations"][0], bound_to_host=False)
+    assert compiler.follows_host(row, "third_region")
+    assert not compiler.follows_host(row, "side_a")
+    assert not compiler.follows_host(row, "side_b")
+    assert not compiler.follows_host(row, "exterior")

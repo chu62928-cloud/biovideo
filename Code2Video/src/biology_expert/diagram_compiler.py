@@ -441,6 +441,14 @@ class DiagramCompiler:
         return (target.x+(p[0]-source.x)*target.width/source.width,
                 target.y+(p[1]-source.y)*target.height/source.height)
 
+    def follows_host(self, row, host):
+        if row["bound_to_host"]:
+            return True
+        if host not in self.states:
+            return False
+        return not any(e["type"] == "flux" and e["species_id"] == row["id"] and
+                       host in (e["from_host"], e["to_host"]) for e in self.ir["events"])
+
     def build_particles(self):
         for row in self.ir["particle_populations"]:
             counts = row.get("opening_counts", {row["host_id"]: row["count"]})
@@ -452,7 +460,17 @@ class DiagramCompiler:
                 observed = self.opening_positions.get(row["id"], {}).get(host, [])
                 slot = offsets[host]
                 offsets[host] += 1
-                if len(observed) == counts[host]:
+                pinned = len(observed) == counts[host]
+                if pinned and host in self.shapes and self.ir["archetype"] == "nested_compartments":
+                    origin = self.shapes[host]
+                    spot = tuple(observed[slot])
+                    for stage, outlines in zip(self.future, self.profiles):
+                        q = self.map_particle(spot, origin, stage[host]) if self.follows_host(row, host) else spot
+                        if any(segment_distance(q, a, b) < particle_extent(row["shape"], radius) + .10
+                               for edges in outlines.values() for a, b in edges):
+                            pinned = False
+                            break
+                if pinned:
                     p = tuple(observed[slot])
                 elif name in self.fixed:
                     p, radius = self.fixed[name]
@@ -460,10 +478,10 @@ class DiagramCompiler:
                     occupied = [item.position for item in self.particles] + [p for p, _ in self.fixed.values()]
                     occupied.extend(self.destinations.values())
                     try:
-                        p = self.safe_point(host, row["bound_to_host"], occupied, outer=index == 0, kind=row["shape"])
+                        p = self.safe_point(host, self.follows_host(row, host), occupied, outer=index == 0, kind=row["shape"])
                     except DiagramLayoutError:
                         radius = .065
-                        p = self.safe_point(host, row["bound_to_host"], occupied, outer=index == 0, radius=radius, kind=row["shape"])
+                        p = self.safe_point(host, self.follows_host(row, host), occupied, outer=index == 0, radius=radius, kind=row["shape"])
                 self.add_shape(name, particle_expr(row["shape"], row["color"], p, radius))
                 self.particles.append(Particle(name, row, host, p, radius))
 
@@ -526,7 +544,7 @@ class DiagramCompiler:
         self.schedule(start, end, f"Transform({self.names[key]}, {self.shape(key, updated)})")
         self.schedule(start, end, f"Transform(outline_{self.names[key]}, {self.outline(key, updated)})")
         for item in self.particles:
-            if item.host == key and item.row["bound_to_host"]:
+            if item.host == key and self.follows_host(item.row, item.host):
                 item.position = self.map_particle(item.position, old, updated)
                 self.schedule(start, end, f"{item.name}.animate.move_to({point(*item.position)})")
         self.shapes = self.shapes | {key: updated}
