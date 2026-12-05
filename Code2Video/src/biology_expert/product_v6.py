@@ -627,18 +627,28 @@ class LessonRun:
                 states = scene.get("observable_contract", {}).get("entity_states", {})
                 events = list(ir["events"])
                 for channel in ir.get("channels", []):
-                    changes = states.get(channel["id"], {}).get("events", [])
+                    identifier = channel["id"].casefold()
+                    keys = [key for key in states if identifier.endswith("_" + key.casefold())]
+                    state_key = channel["id"] if channel["id"] in states else keys[0] if len(keys) == 1 else None
+                    changes = states.get(state_key, {}).get("events", [])
                     transitions = [i for i, event in enumerate(events)
                                    if event["type"] == "gate_change" and event["channel_id"] == channel["id"]]
                     if len(changes) != len(transitions):
                         continue
                     for index, change in zip(transitions, changes):
                         event = events[index]
-                        if event["to_gate"] != change["to_state"]:
+                        aperture = {"inactivated": "closed"}.get(change["to_state"], change["to_state"])
+                        if event["to_gate"] != aperture:
                             continue
                         end = change["at_frac"]
                         width = event["end_frac"] - event["start_frac"]
-                        events[index] = event | {"start_frac": max(0., end-width), "end_frac": end}
+                        start = max(0., end-width)
+                        events[index] = event | {"start_frac": start, "end_frac": end}
+                        if aperture == "closed":
+                            for j, transfer in enumerate(events):
+                                if (transfer.get("through_channel") == channel["id"] and
+                                        transfer["start_frac"] < start < transfer["end_frac"] <= event["end_frac"]):
+                                    events[j] = transfer | {"end_frac": start}
                 ir = ir | {"events": events}
             check_compiled_states(scene, ir)
             relation_scene = scene
