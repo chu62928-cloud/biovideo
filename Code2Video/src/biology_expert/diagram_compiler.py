@@ -654,6 +654,7 @@ class DiagramCompiler:
                               if key in self.shapes}
         self.audit_targets.update({f"outline_{self.names[key]}": ["contour", key] for key in self.states})
         self.audit_targets.update({name: ["boundary", self.ir["barrier"]["id"]] for name in self.barrier_names})
+        self.audit_targets.update({item.name: ["particle", item.row["id"]] for item in self.particles})
         self.audit_targets.update(self.callout_bindings)
         self.audit_targets.update({name: ["label", label] for name, label in self.label_targets.items()})
         for event_id, names in self.force_objects.items():

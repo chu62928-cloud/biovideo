@@ -171,6 +171,13 @@ class CanvasAuditMixin:
                     key, kind, label = bound[id(member)]
                     visible[key] = (kind, label, member)
                     observed[key] = {"kind": kind, "id": label, "box": shape_box(member)}
+                    if kind == "particle" and frame is not None:
+                        xy = self.camera.points_to_pixel_coords(member, np.array([member.get_center()]))[0]
+                        x, y = map(int, xy)
+                        if 0 <= y < frame.shape[0] and 0 <= x < frame.shape[1]:
+                            rgb = member.get_fill_color().to_rgb()
+                            observed[key]["paint_visible"] = bool(np.max(np.abs(frame[y,x,:3].astype(float)
+                                                                   - np.array(rgb)*255)) <= 32)
                     if kind == "gate" and len(member.submobjects) == 2:
                         a, b = [shape_box(part) for part in member.submobjects]
                         observed[key]["opening"] = max(0., a[0]-b[2], b[0]-a[2], a[1]-b[3], b[1]-a[3])

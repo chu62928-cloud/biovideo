@@ -256,7 +256,19 @@ def visual_measurements(canvas, ir, video_hash):
         traces = {row["id"]: [round((box[0]+box[2])/2, 4), round((box[1]+box[3])/2, 4)]
                   for row in sample["objects"].values() if row["kind"] == "trace" for box in [row["box"]]}
         objects = sample["objects"].values()
-        rows.append({"time_s": sample["time_s"], "geometry": geometry, "trace_tip_xy": traces,
+        counts = {}
+        for marker in objects:
+            if marker["kind"] != "particle" or not marker.get("paint_visible"):
+                continue
+            a, b, c, d = marker["box"]
+            containing = [key for key, (left, bottom, right, top) in shapes.items()
+                          if left <= a <= c <= right and bottom <= b <= d <= top]
+            smallest = min(containing, key=lambda k: (shapes[k][2]-shapes[k][0])*
+                           (shapes[k][3]-shapes[k][1]), default="outside_all_boxes")
+            by_box = counts.setdefault(marker["id"], {})
+            by_box[smallest] = by_box.get(smallest, 0) + 1
+        rows.append({"time_s": sample["time_s"], "painted_marker_counts_by_enclosing_box": counts,
+                     "geometry": geometry, "trace_tip_xy": traces,
                      "reference_y": {r["id"]: round((r["box"][1]+r["box"][3])/2, 4)
                                      for r in objects if r["kind"] == "reference"},
                      "gate_opening": {r["id"]: round(r["opening"], 4) for r in objects if "opening" in r},
