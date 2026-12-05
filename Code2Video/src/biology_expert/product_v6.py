@@ -736,6 +736,19 @@ class LessonRun:
                 except ValueError as error:
                     self.state.event("diagram_ir", "RESTORED_LABELS_REJECTED", {"reason": str(error)}, sid)
                     break
+        if before and before.get("video") and before.get("defect_category") in {"MOTION", "MORPHOLOGY"}:
+            for prior_path in sorted(folder.parent.glob("*/diagram_ir.json"),
+                                     key=lambda path: path.stat().st_mtime, reverse=True):
+                reviewed = load(prior_path.with_name("evaluation.json"), {})
+                if not reviewed.get("l1") or not reviewed.get("l0", {}).get("passed"):
+                    continue
+                prior = load(prior_path)
+                aligned_prior = align_contour_timing(scene, prior)
+                if aligned_prior != prior:
+                    try:
+                        return compile_candidate(aligned_prior)
+                    except ValueError:
+                        continue
         aligned = align_contour_timing(scene, last) if last is not None else None
         if last is not None and aligned != last:
             try:

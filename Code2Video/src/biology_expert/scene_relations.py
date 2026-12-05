@@ -248,6 +248,17 @@ def align_contour_timing(scene, ir):
             if event["start_frac"] <= stop < event["end_frac"] and stop > 0:
                 start = max(0, stop - (event["end_frac"] - event["start_frac"]))
                 events[events.index(event)] = event | {"start_frac": start, "end_frac": stop}
+    for target, state in contract.get("entity_states", {}).items():
+        changes = state.get("events", [])
+        indices = [i for i, event in enumerate(events) if event.get("type") == "compartment_transform"
+                   and event.get("target_id") == target]
+        if len(changes) == len(indices) == 1:
+            i = indices[0]
+            event = events[i]
+            end = changes[0]["at_frac"]
+            if end > 0 and event["to_state"] in {"expanded", "shrunk"}:
+                events[i] = event | {"start_frac": max(0., end - (event["end_frac"] - event["start_frac"])),
+                                     "end_frac": end}
     return ir | {"compartments": regions, "events": events} if ir.get("archetype") == "nested_compartments" else ir
 
 
