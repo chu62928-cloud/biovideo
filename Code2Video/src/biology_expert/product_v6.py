@@ -549,6 +549,9 @@ class LessonRun:
                     record[level] = {key: report[key] for key in (
                         "passed", "category", "checks", "verdict", "actionable_fix", "visual_finding", "time_range"
                     ) if key in report}
+            issues = (candidate.get("l0", {}).get("in_canvas") or {}).get("issues", [])
+            if issues:
+                record["l0"]["in_canvas"] = {"issues": issues}
             if candidate.get("checks"):
                 record["checks"] = candidate["checks"]
             if rolled_back:
