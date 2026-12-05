@@ -1010,13 +1010,32 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         if state_targets:
             state_claims = {key for target in state_targets for finding in target["findings"]
                             for key in finding.get("claim_ids", [])}
-            reply = ask("scene_plan_relation_repair",
-                        "Return repairs:[{scene_id,entity_id,state,initial_state,visible_action,end_state}]. "
-                        "Change only the specified transitions. Preserve inherited opening and add a visible, "
-                        "fact-supported event where needed. Include states and captions only if timings need to change.",
-                        {"targets": state_targets, "claims": [row for row in facts["claims"] if row["id"] in state_claims],
-                         "attempt": attempt})
-            proposal = apply_relation_repair(baseline, state_targets, reply)
+            repair_context = {"targets": state_targets, "claims": [row for row in facts["claims"]
+                              if row["id"] in state_claims], "attempt": attempt}
+            repair_prompt = (
+                "Return repairs:[{scene_id,entity_id,state:{opening,end,visible,events:[{at_frac,to_state,claim_id}]}}]. "
+                "Copy each current_state, then edit only the identified transitions. An opening may inherit. "
+                "Add only visible fact-supported events. Include dependent caption or scene text only when needed."
+            )
+            for correction in range(2):
+                reply = ask("scene_plan_relation_repair", repair_prompt, repair_context)
+                try:
+                    proposal = apply_relation_repair(baseline, state_targets, reply)
+                except ValueError as error:
+                    if event:
+                        event("scene_plan_relation_repair", "INVALID_FORMAT", {"reason": str(error), "attempt": attempt})
+                    if correction or attempt + semantic_reviews + 2 > max_calls:
+                        raise
+                    attempt += 1
+                    repair_context = repair_context | {"format_error": str(error), "previous_reply": reply}
+                else:
+                    if event:
+                        event("scene_plan_relation_repair", "APPLIED", {"attempt": attempt, "changes": [
+                            {"scene_id": target["scene_id"], "entity_id": target["entity_id"],
+                             "before": target["current_state"],
+                             "after": proposal["scenes"][int(target["scene_id"][6:])-1]["observable_contract"]
+                                      ["entity_states"][target["entity_id"]]} for target in state_targets]})
+                    break
         elif targets:
             reply = ask("scene_plan_label_repair",
                         'Return {"labels":[string]} in target order. Write concise condition labels of 1–48 '

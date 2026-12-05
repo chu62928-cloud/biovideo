@@ -132,24 +132,33 @@ def relation_targets(errors, proposal):
         if not key:
             return []
         ids.setdefault((row["scene_id"], key), []).append(row)
-    return [{"scene_id": sid, "entity_id": key, "findings": findings}
+    scenes = {f"scene_{index:02}": scene for index, scene in enumerate(proposal["scenes"], 1)}
+    return [{"scene_id": sid, "entity_id": key, "findings": findings,
+             "current_state": scenes[sid]["observable_contract"]["entity_states"][key]}
             for (sid, key), findings in ids.items()]
 
 
 def apply_relation_repair(proposal, targets, reply):
-    allowed = {(row["scene_id"], row["entity_id"]) for row in targets}
+    allowed = {(row["scene_id"], row["entity_id"]): row for row in targets}
     if not isinstance(reply, dict) or not isinstance(reply.get("repairs"), list):
-        return proposal
+        raise ValueError("Expected repairs array")
     updated = list(proposal["scenes"])
     seen = set()
     for row in reply["repairs"]:
         if not isinstance(row, dict):
-            return proposal
+            raise ValueError("Expected a repair object")
         sid, key = row.get("scene_id"), row.get("entity_id")
-        state = row.get("state")
         if (not isinstance(sid, str) or not isinstance(key, str) or (sid, key) not in allowed
-                or (sid, key) in seen or not isinstance(state, dict)):
-            return proposal
+                or (sid, key) in seen):
+            raise ValueError("Expected each target scene_id and entity_id exactly once")
+        target = allowed[sid, key]
+        state = row.get("state")
+        fields = {f["field"].rsplit(".", 1)[-1] for f in target["findings"]}
+        if isinstance(state, str) and len(fields) == 1 and fields <= {"opening", "end"}:
+            field = next(iter(fields))
+            state = target["current_state"] | {field: state}
+        if not isinstance(state, dict):
+            raise ValueError(f"{sid}.{key}.state requires a state object with opening, events and end")
         seen.add((sid, key))
         index = int(sid.removeprefix("scene_")) - 1
         scene = updated[index]
@@ -158,6 +167,8 @@ def apply_relation_repair(proposal, targets, reply):
         changes = {field: row[field] for field in ("states", "captions") if field in row}
         text = {field: row[field] for field in ("initial_state", "visible_action", "end_state") if field in row}
         updated[index] = scene | changes | {"observable_contract": contract | text | {"entity_states": state_rows}}
+    if seen != set(allowed):
+        raise ValueError("Missing repair for a requested entity")
     return proposal | {"scenes": updated}
 
 

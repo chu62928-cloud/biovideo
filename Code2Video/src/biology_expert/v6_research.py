@@ -27,7 +27,7 @@ Use exact passage IDs and distinct claim IDs; exclude unsupported measurements.
 Keep every claim within its cited passage. Never append an unstated reversal or
 recovery outcome, or a downstream extension outside task.request.
 For partial repair follow research_gap.suggested_action, revising failed claims or
-dropping a failed claim if redundant. Preserve all passed claims and their evidence.
+dropping a failed claim if redundant. Preserve claims outside editable_ids exactly. Keep the IDs of supported claims.
 Group related steps if supported.""" + "\n" + REQUEST_SCOPE
 FACT_REVIEW = """Independently verify the actual evidence and the requested high-school coverage.
 Return JSON {decision:PASS|REVISE|BLOCKED,passed_ids:[string],blocking_reason:string,
@@ -45,7 +45,7 @@ If either is missing, return REVISE, list the unsupported mechanisms in
 missing_mechanisms, set evidence_sufficient_for_repair=false and request a
 textbook query rewrite to find the missing support.
 Reject unsupported claims and empty evidence, including specialized studies that
-do not document the requested general principle. Only state evidence is sufficient
+do not document the requested general principle. If supported claims need a joint wording or binding repair, list their exact IDs in research_gap.repair_claim_ids and describe the edit in suggested_action. Only state evidence is sufficient
 for partial repair when all mechanisms are supported but wording or binding is wrong.
 If there is no draft, independently identify what the rejected sources fail to establish.
 General qualifications can be added without introducing unsupported numbers.
@@ -307,6 +307,24 @@ def _claim_id(value):
     return value.strip().casefold()
 
 
+def _editable_claim_ids(claims, review):
+    passed = set(review.get("passed_ids", []))
+    gap = _review_gap(review)
+    named = gap.get("repair_claim_ids")
+    action = gap.get("suggested_action", "")
+    editable = []
+    for claim in claims:
+        key = claim["id"]
+        if key not in passed:
+            editable.append(key)
+        elif (review.get("decision") == "REVISE" and gap.get("evidence_sufficient_for_repair") is True
+              and not gap.get("missing_mechanisms") and (
+                  key in named if isinstance(named, list) else
+                  re.search(r"(?<![\w-])" + re.escape(key) + r"(?![\w-])", action, re.I))):
+            editable.append(key)
+    return editable
+
+
 def _normalize_objectives(values):
     if not isinstance(values, list):
         raise ValueError("Expected a list of learning objectives")
@@ -351,7 +369,11 @@ def _complete_fact_review(raw, draft, task, ask, event, index):
     def decisions(reply, subset):
         checks = {}
         invalid = set()
-        for item in reply.get("claim_checks") or []:
+        items = reply.get("claim_checks") or []
+        if isinstance(items, dict):
+            items = [row | {"id": key} for key, row in items.items()
+                     if isinstance(row, dict) and row.get("id", key) == key]
+        for item in items:
             if not isinstance(item, dict):
                 continue
             key = item.get("id")
@@ -786,10 +808,11 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             record["passages_sha256"] = identity
             seen.add(identity)
             passed_ids = reviewed.get("review", {}).get("passed_ids", [])
+            editable = _editable_claim_ids(prior_draft["claims"], reviewed["review"]) if partial else []
             proposal_facts = ask("fact_sheet_in_place_repair" if partial else "fact_sheet",
-                FACT_DRAFT + ("\nRevise only rejected claim IDs using the unchanged evidence. Preserve accepted claims exactly." if partial else ""),
+                FACT_DRAFT + ("\nRevise only editable_ids using the unchanged evidence. All supported IDs must remain; keep all other claims exactly." if partial else ""),
                 {"task": task, "research_gap": gap, "previous_facts": prior_draft if partial else None,
-                 **({"passed_ids": passed_ids, "blocking_reason": reviewed.get("review", {}).get("blocking_reason")
+                 **({"editable_ids": editable, "passed_ids": passed_ids, "blocking_reason": reviewed.get("review", {}).get("blocking_reason")
                      or (gap or {}).get("source_mismatch_reason"),
                      "failed_ids": [row["id"] for row in prior_draft["claims"] if row["id"] not in passed_ids]}
                     if partial else {}),
@@ -799,8 +822,8 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 if partial:
                     old = {row["id"]: row for row in prior_draft["claims"]}
                     newer = {row["id"]: row for row in draft["claims"]}
-                    if not newer.keys() <= old.keys() or newer == old or any(
-                        old.get(key) != newer.get(key) for key in passed_ids
+                    if not set(passed_ids) <= newer.keys() <= old.keys() or newer == old or any(
+                        old[key] != newer.get(key) for key in old if key not in editable
                     ):
                         raise ValueError("Partial repair must change rejected claims and preserve supported claims")
             except (ValueError, KeyError, AttributeError, TypeError) as error:
