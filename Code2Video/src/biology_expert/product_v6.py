@@ -648,6 +648,22 @@ class LessonRun:
                     binding = baseline_layout["leaders"].get(key, {})
                     if binding.get("path") and binding.get("target"):
                         failed_paths[binding["target"]] = binding["path"]
+        if last and baseline_folder and before and before.get("video"):
+            # A passing picture may still have dropped an earlier verified annotation.
+            for evaluated in sorted(folder.parent.glob("*/evaluation.json"), reverse=True):
+                candidate = load(evaluated, {})
+                if not candidate.get("passed") or candidate.get("repair_validation") != "REGRESSION":
+                    continue
+                prior = load(evaluated.parent / "diagram_ir.json")
+                if not prior or prior.get("archetype") != last.get("archetype"):
+                    continue
+                combined = prior | {"callouts": deepcopy(last.get("callouts", []))}
+                try:
+                    ir = preflight_diagram_contract(combined, scene, complete_labels=True, facts=facts)
+                    return compile_candidate(ir)
+                except ValueError as error:
+                    self.state.event("diagram_ir", "RESTORED_LABELS_REJECTED", {"reason": str(error)}, sid)
+                    break
         aligned = align_contour_timing(scene, last) if last is not None else None
         if last is not None and aligned != last:
             try:
