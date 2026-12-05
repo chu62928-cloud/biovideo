@@ -334,6 +334,13 @@ def normalize_diagram_ir(value, style_guide=()):
     archetype = ir.get("archetype")
     if archetype not in ("nested_compartments", "split_membrane", "molecular_interaction"):
         return ir
+    events = ir.get("events")
+    if isinstance(events, list) and "state_trace" not in ir:
+        traces = [row for row in events if isinstance(row, dict) and row.get("type") == "state_trace"]
+        if len(traces) == 1:
+            trace = traces[0]
+            ir["state_trace"] = {k: v for k, v in trace.items() if k not in {"id", "type"}}
+            ir["events"] = [row for row in events if row is not trace]
     split = archetype == "split_membrane"
     nested = archetype == "nested_compartments"
     if split:
