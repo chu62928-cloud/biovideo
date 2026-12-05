@@ -14,7 +14,7 @@ from .diagram_compiler import compile_diagram_ir_to_manim
 from .diagram_ir import IR_PROMPT, SharedDiagramRegistry, diagram_presentation
 from .diagram_renderer import (diagram_prompt, normalized_code_sha256, preflight_diagram_contract, render_diagram,
                                unwrap_code_fence, validate_manim)
-from .overlay_composer import OverlayComposer, encode_args, ffmpeg
+from .overlay_composer import OverlayComposer, encode_args, ffmpeg, symbol_legend
 from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet, visual_measurements, repair_sheet, full_review_sheet
 from .scene_relations import align_contour_timing, check_compiled_states, compiled_relations, comparison, observations, prior_leader_paths
 from .scene_plan import MACRO, GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
@@ -23,6 +23,7 @@ from .transport import http_status
 from .v6_models import BudgetExhausted, PhaseModels, decode_diagram_response
 from .textbook_figures import build_morphology_reference, scoped_references
 from .v6_research import freeze_facts, research_scene_gap
+from .video_continuity import observed_indicator, review_cuts
 from .v6_state import RunState, TERMINAL, advance_working, load, save
 from .visual_spec import VisualSpecCompiler
 from .wan_visual_engine import (WanError, WanVisualEngine, compact_retry_needed,
@@ -184,6 +185,8 @@ class LessonRun:
             if any(self.state.data["scenes"].get(s["scene_id"], {}).get("video") for s in scenes):
                 stage = "stitch"
                 video, media = self.stitch(scenes)
+                if media.get("continuity") and not media["continuity"]["passed"]:
+                    video, media = self.repair_cuts(scenes, facts, blueprint, video, media)
         except Exception as error:
             failure = {"stage": stage, "type": type(error).__name__, "reason": str(error)[:1400]}
             self.state.event(stage, "FAILED", failure)
@@ -684,10 +687,11 @@ class LessonRun:
             relations = compiled_relations(relation_scene, ir)
             code = compile_diagram_ir_to_manim(ir, trial, scene["duration"],
                                                style_guide=scene.get("entity_style_guide", []),
-                                               relations=relations, avoid_leaders=avoid)
+                                               relations=relations, avoid_leaders=avoid, use_symbol_legend=True)
             code.resolved_relations = relations
             layout = {"source_sha256": normalized_code_sha256(code),
-                      "declaration_sha256": digest(ir), "leaders": code.leader_bindings}
+                      "declaration_sha256": digest(ir), "leaders": code.leader_bindings,
+                      "symbol_legend": symbol_legend(code.declaration["particle_populations"])}
             equivalent = baseline_layout and baseline_layout["source_sha256"] == layout["source_sha256"]
             if before and any(load(path, {}).get("source_sha256") == layout["source_sha256"]
                               for path in folder.parent.glob("*/compiled_layout.json")
@@ -977,6 +981,9 @@ class LessonRun:
             movie = self.root / before["video"]
             geometry = load(self.root / before["attempt"] / "layout.json")
         else:
+            if mode == "MANIM":
+                compiled = load(raw.parent / "compiled_layout.json", {})
+                current = current | {"measured_diagram": True, "symbol_legend": compiled.get("symbol_legend", [])}
             movie, geometry = self.overlay.compose(current, raw, probe(raw)["duration"], folder)
         save(folder / "layout.json", geometry)
         if movie is None:
@@ -1187,7 +1194,7 @@ class LessonRun:
         if key is None and repair and before:
             prior_folder = self.root / before["attempt"]
             prior_key, prior_review = self.approved_keyframe(prior_folder)
-            if prior_key and not self.needs_topology_revision(before):
+            if prior_key and not before.get("cut_feedback") and not self.needs_topology_revision(before):
                 key, approval = prior_key, prior_review
         pending = any(folder.glob("i2v_*/wan_i2v_submission.json"))
         if not self.wan_slots("wan_i2v", sid) and not pending:
@@ -1318,14 +1325,61 @@ class LessonRun:
         self.state.event("scene_evaluation", "PASS" if record["passed"] else "REVISE", record, scene["scene_id"])
         return record
 
-    def stitch(self, scenes):
+    def repair_cuts(self, scenes, facts, blueprint, video, media):
+        # A candidate must pass scene review, resolve its cut, and preserve every
+        # previously passed cut before it can replace the working scene.
+        for index, scene in enumerate(scenes[1:]):
+            report = load(self.root / media["continuity"]["report"])
+            if len(report["cuts"]) <= index:
+                continue
+            cut = report["cuts"][index]
+            if cut["status"] != "REVISE":
+                continue
+            sid = scene["scene_id"]
+            baseline = self.state.data["scenes"][sid]
+            review = cut.get("review", {})
+            feedback = {"cut": cut["scenes"], "checks": review.get("checks"), "fix": review.get("fix"),
+                        "instrument": cut.get("indicator_reset"), "contract": cut.get("context")}
+            folder = self.root / "scenes" / sid / ("cut_repair_" + digest(feedback)[:16])
+            budget = self.models.ledger
+            if not budget.remaining("qwen", sid, "l1_review") or not budget.remaining("deepseek"):
+                continue
+            save(folder / "cut_feedback.json", feedback)
+            before = baseline | {"cut_feedback": feedback, "actionable_fix": json.dumps(feedback, ensure_ascii=False),
+                                 "defect_category": "MOTION"}
+            prepared = self.with_entity_anchors(scene | {"visual_morphology_reference": blueprint})
+            try:
+                after = self.evaluate(prepared, facts, folder, before,
+                                      "visual_spec" if scene["modality_route"] == GENERATIVE else "manim")
+                if not after.get("passed") or after.get("video_sha256") == baseline["video_sha256"]:
+                    continue
+                assembly = folder / "assembly"
+                _, info = self.stitch(scenes, replacements={sid: after}, assembly=assembly)
+                new = load(self.root / info["continuity"]["report"])
+                if (new.get("error") or any(row["status"] == "UNMEASURED" for row in new["cuts"])
+                    or len(new["cuts"]) != len(report["cuts"]) or new["cuts"][index]["status"] != "PASS"
+                    or any(a["status"] == "PASS" and b["status"] != "PASS"
+                           for a, b in zip(report["cuts"], new["cuts"]))):
+                    self.state.event("cut_repair", "ROLLED_BACK", {"cut": index, "report": info["continuity"]}, sid)
+                    continue
+                self.state.commit(sid, after)
+                video, media = self.stitch(scenes)
+                if media["continuity"]["passed"]:
+                    break
+            except Exception as error:
+                self.state.event("cut_repair", "FAILED", {"reason": str(error)[:600]}, sid)
+        return video, media
+
+    def stitch(self, scenes, *, replacements=None, assembly=None):
+        destination = assembly or self.root
+        destination.mkdir(parents=True, exist_ok=True)
         storyboard = load(self.root / "storyboard.json")
         expected_duration = self.task["duration"]
         if storyboard is not None:
             expected_duration = sum(scene["duration"] for scene in storyboard["scenes"])
             if storyboard.get("total_duration", expected_duration) != expected_duration:
                 raise ValueError("Frozen storyboard total_duration differs from its scene durations")
-        working = self.state.data["scenes"]
+        working = self.state.data["scenes"] | (replacements or {})
         candidates = [working.get(scene["scene_id"], {}) for scene in scenes]
         clips, missing = [], []
         for scene, candidate in zip(scenes, candidates):
@@ -1336,7 +1390,7 @@ class LessonRun:
                 clips.append(self.missing_scene_card(scene))
         approved = not missing and all(item.get("passed") and item.get("l0", {}).get("passed") is True
                                        and item.get("l1", {}).get("verdict") == "PASS" for item in candidates)
-        target = self.root / ("final_video.mp4" if approved else "UNVERIFIED_DRAFT.mp4")
+        target = destination / "UNVERIFIED_DRAFT.mp4"
         inputs = [part for clip in clips for part in ("-i", clip)]
         streams = "".join(f"[{index}:v]" for index in range(len(clips)))
         ffmpeg("-y", *inputs, "-filter_complex", f"{streams}concat=n={len(clips)}:v=1:a=0[out]",
@@ -1351,10 +1405,21 @@ class LessonRun:
             for part in (.25, .75):
                 at = scene["start"] + scene["duration"]*part
                 frames.append((target, at, f"{scene['scene_id']} | {at:.2f} s"))
-        contact_sheet(frames, self.root / "final_video_overview.jpg", columns=len(scenes))
+        contact_sheet(frames, destination / "final_video_overview.jpg", columns=len(scenes))
         self.state.event("stitch", "DECODED", info | {"sha256": digest(target),
                                                      "expected_duration": expected_duration,
                                                      "placeholder_scenes": missing})
+        if approved:
+            folder = destination / "continuity" / digest(target)
+            markers = [(observed_indicator(item, self.root, True), observed_indicator(item, self.root, False))
+                       for item in candidates]
+            report = review_cuts(target, scenes, clips, folder, self.models, indicators=markers)
+            info["continuity"] = {"passed": report["passed"], "report": self.relative(folder / "report.json")}
+            self.state.event("cut_continuity", "PASS" if report["passed"] else "REVISE", info["continuity"])
+            if report["passed"] and assembly is None:
+                approved_path = destination / "final_video.mp4"
+                target.replace(approved_path)
+                target = approved_path
         if missing:
             save(self.root / "draft_assembly.json", {"placeholder_scenes": missing})
         return target, info

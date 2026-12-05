@@ -1,0 +1,134 @@
+"""Verify the visible evidence on both sides of each cut in the encoded movie."""
+import json
+import subprocess
+
+from .overlay_composer import ffmpeg
+from .state import digest
+from .v6_state import load, save
+
+DIMENSIONS = ("distribution", "structure", "indicator", "transition_cue")
+TRANSITIONS = {"condition_change", "view_change", "replay", "time_jump"}
+
+
+def transition_problem(value):
+    if not isinstance(value, dict) or value.get("kind") not in TRANSITIONS:
+        return "declare a condition_change, view_change, replay or time_jump"
+    for field in ("allowed_change", "cue"):
+        if not isinstance(value.get(field), str) or not value[field].strip():
+            return f"transition.{field} requires visible, specific text"
+    if len(value["cue"]) > 60:
+        return "use a transition cue of at most 60 characters"
+
+
+def frame_count(path):
+    result = subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames",
+        "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(path)], timeout=120)
+    count = int(result.strip())
+    if count <= 0:
+        raise ValueError("No decoded frames")
+    return count
+
+
+def cut_context(scene, side):
+    contract = scene.get("observable_contract", {})
+    return {"scene": scene["scene_id"], "title": scene.get("title"),
+            "state": contract.get("initial_state" if side == "opening" else "end_state"),
+            "entities": contract.get("entity_states", {}), "scale": scene.get("visual_scale")}
+
+
+def verdict(review):
+    checks = review.get("checks") if isinstance(review, dict) else None
+    if not isinstance(checks, dict):
+        return "UNMEASURED"
+    statuses = []
+    for name in DIMENSIONS:
+        item = checks.get(name)
+        if not isinstance(item, dict) or item.get("status") not in {"PASS", "FAIL", "ABSENT", "UNCERTAIN"}:
+            return "UNMEASURED"
+        if not all(isinstance(item.get(k), str) and item[k].strip() for k in ("before", "after")):
+            return "UNMEASURED"
+        statuses.append(item["status"])
+    if "FAIL" in statuses:
+        return "REVISE" if isinstance(review.get("fix"), str) and review["fix"].strip() else "UNMEASURED"
+    if "UNCERTAIN" in statuses or all(s == "ABSENT" for s in statuses):
+        return "UNMEASURED"
+    return "PASS"
+
+
+def observed_indicator(candidate, root, opening):
+    raw = candidate.get("raw")
+    if not raw:
+        return None
+    samples = load((root / raw).parent / "render_canvas_l0.json", {}).get("visual_samples", [])
+    if not samples:
+        return None
+    sample = samples[0 if opening else -1]
+    marker = sample["objects"].get("indicator_marker", {})
+    if marker.get("kind") == "trace" and marker.get("box"):
+        _, bottom, _, top = marker["box"]
+        return {"id": marker["id"], "y": (top+bottom)/2, "height": top-bottom,
+                "time_s": sample["time_s"]}
+
+
+def review_cuts(movie, scenes, clips, folder, models, *, indicators=None):
+    folder.mkdir(parents=True, exist_ok=True)
+    report = {"movie_sha256": digest(movie), "cuts": [], "passed": False}
+    try:
+        counts = [frame_count(clip) for clip in clips]
+        if len(counts) != len(scenes) or sum(counts) != frame_count(movie):
+            raise ValueError("Encoded frame counts do not match the assembled scenes")
+        boundary = 0
+        for index, (left, right) in enumerate(zip(scenes, scenes[1:])):
+            boundary += counts[index]
+            ids = [left["scene_id"], right["scene_id"]]
+            row = {"scenes": ids, "frames": [boundary-1, boundary], "status": "UNMEASURED"}
+            report["cuts"].append(row)
+            try:
+                images = []
+                for n in row["frames"]:
+                    path = folder / f"frame_{n:06}.png"
+                    ffmpeg("-y", "-i", movie, "-vf", f"select=eq(n\\,{n})", "-frames:v", 1,
+                           "-threads", 1, path)
+                    images.append(path)
+                row["evidence"] = [{"file": p.name, "sha256": digest(p)} for p in images]
+                transition = right.get("observable_contract", {}).get("transition")
+                context = {"end": cut_context(left, "end"), "opening": cut_context(right, "opening"),
+                           "allowed_transition": transition}
+                markers = (indicators[index][1], indicators[index+1][0]) if indicators else (None, None)
+                comparable = all(markers) and markers[0]["id"] == markers[1]["id"]
+                if comparable:
+                    context["observed_indicator"] = {"end": markers[0], "opening": markers[1],
+                        "coordinates": "Same fixed vertical instrument, up is increasing, scene units."}
+                row["context"] = context
+                prompt = """Audit this single cut in a science lesson. Two actual images follow in order:
+last frame, then first frame. Read each picture independently. Text below states intentions only.
+Compare distribution (which marker shapes/colors are in which regions), structure (position,
+identity, pose and opening), indicator (marker vs reference level), and transition_cue.
+For each dimension describe concrete BEFORE and AFTER image observations. Flag unexplained resets
+even if the caption describes a later event. Allow a legitimate viewpoint, time, replay or
+condition change only for the affected properties, when clear to a viewer from the visible cue.
+Changing titles alone does not explain a reset. Ordinary motion, reframing or an entity outside
+the new field of view is not itself a reset. For a continuous cut with no discontinuity,
+transition_cue may PASS with observations. Use ABSENT only if the dimension is visibly
+inapplicable, UNCERTAIN for unreadable evidence. Return JSON {checks:{distribution,structure,
+indicator,transition_cue},fix:string}. Each check is {status:PASS|FAIL|UNCERTAIN|ABSENT,
+before:string,after:string}. If a defect exists give the specific object, state and correction
+needed in the incoming scene. Context: """ + json.dumps(context, ensure_ascii=False)
+                review = models.vision("cut_continuity", prompt, images[0], None, references=images[1:])
+                row.update(review=review, status=verdict(review))
+                if comparable and transition is None and abs(markers[0]["y"]-markers[1]["y"]) > max(
+                        m["height"] for m in markers):
+                    row["indicator_reset"] = {"before": markers[0], "after": markers[1],
+                        "fix": "Continue this indicator at its previous measured height in the opening frame."}
+                    row["status"] = "REVISE"
+                if transition is not None and (transition_problem(transition) or
+                        row["status"] == "PASS" and review["checks"]["transition_cue"]["status"] != "PASS"):
+                    row["status"] = "UNMEASURED"
+            except Exception as error:
+                row["error"] = f"{type(error).__name__}: {str(error)[:600]}"
+        report["passed"] = all(row["status"] == "PASS" for row in report["cuts"])
+    except Exception as error:
+        report["error"] = f"{type(error).__name__}: {str(error)[:600]}"
+    save(folder / "report.json", report)
+    return report

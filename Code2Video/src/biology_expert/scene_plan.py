@@ -4,6 +4,7 @@ from colorsys import hls_to_rgb, rgb_to_hls
 from math import isfinite
 import re
 
+from .video_continuity import transition_problem
 from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation
 from .canvas_geometry import luminance
 from .state import digest
@@ -826,6 +827,8 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         if not isinstance(contract, dict):
             report("observable_contract", contract, "an object")
         else:
+            if "transition" in contract and (problem := transition_problem(contract["transition"])):
+                report("observable_contract.transition", contract["transition"], problem)
             ids = contract.get("claim_ids")
             string_ids = [item for item in ids if isinstance(item, str)] if isinstance(ids, list) else []
             covered.update(set(string_ids) & known)
@@ -934,6 +937,12 @@ def plan(task, facts, ask, event=None, *, morphology_reference=()):
 title, design, duration, modality_route, visual_scale?, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
+For an incoming cut that changes condition, viewpoint, restarts time or skips ahead, declare
+observable_contract.transition={kind:condition_change|view_change|replay|time_jump,
+allowed_change:string,cue:string}. Use a short, specific viewer-facing cue in the lesson language.
+Carry all unaffected state through the cut. For ordinary continuity omit transition.
+Compose around the mechanism and its smallest important feature. Use a compact stable symbol key
+for repeated identities and reserve simultaneous leaders for spatial relationships.
 Choose any allowed_scene_counts value from timing. Use integer durations within
 min_scene_duration_by_modality and max_scene_duration. A diagram can use 3 seconds
 and a generated scene needs at least 4 seconds. Aim for total_duration when feasible. When timing supplies a

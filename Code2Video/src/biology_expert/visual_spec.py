@@ -297,7 +297,7 @@ omit single_motion_action or return an empty string. State the exact current ope
 pose positively. Do not import an earlier pose into either positive or negative
 fields. Describe static containment,
 morphology and framing only in a concise visual
-description. For an enclosed subject positively describe the enclosing structure as
+description. Fill the usable frame with the subject and the visible mechanism while retaining its full motion envelope. For an enclosed subject positively describe the enclosing structure as
 continuous and describe any subject features that the camera can actually see.
 For motion describe one coherent action, the physical transition, and final state;
 preserve the declared boundary/shape relationships and relative timing across states.

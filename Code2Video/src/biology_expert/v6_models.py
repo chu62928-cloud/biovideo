@@ -299,6 +299,10 @@ class PhaseModels:
             value, _ = json.JSONDecoder().raw_decode(raw[match.start():])
         if not isinstance(value, dict):
             raise ValueError("Expected a structured image review")
+        if purpose == "cut_continuity":
+            from .video_continuity import verdict
+            if verdict(value) == "UNMEASURED":
+                return value
         save(cached, value)
         return value
 

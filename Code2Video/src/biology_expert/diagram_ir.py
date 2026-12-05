@@ -665,10 +665,10 @@ class SharedDiagramRegistry:
 
     def lock(self, ir, style_guide):
         guides = {identity(row["entity"]): row for row in style_guide if row.get("entity")}
-        if not guides:
-            return
         catalog = self.entries.setdefault("entities_v2", {})
         for field in ("compartments", "barrier", "channels", "nodes", "particle_populations"):
+            if not guides and field != "particle_populations":
+                continue
             rows = [ir[field]] if field == "barrier" and field in ir else ir.get(field, [])
             counts = Counter(identity(row["label"]) for row in rows)
             registered = catalog.setdefault(field, {})

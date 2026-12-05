@@ -1,5 +1,6 @@
 """Pixel-measured safety zones and timed deterministic overlay composition."""
 import os
+import re
 import subprocess
 from itertools import combinations
 from pathlib import Path
@@ -53,6 +54,17 @@ def measure_layout(scene):
     cues.extend({"zone": "condition", "start": state["start"], "end": state["end"],
                  "state_id": state["state_id"], "text": state["condition_label"]}
                 for state in states)
+    transition = scene.get("observable_contract", {}).get("transition")
+    if transition:
+        end = min(2, scene["duration"], states[0]["end"] if states else scene["duration"])
+        if states:
+            condition = cues[1]
+            cues[1] = condition | {"text": transition["cue"] + "  ·  " + condition["text"], "end": end}
+            if end < condition["end"]:
+                cues.append(condition | {"start": end})
+        else:
+            cues[0]["zone"] = "compact_title"
+            cues.append({"zone": "condition", "text": transition["cue"], "start": 0, "end": end})
     cues.extend(cue | {"zone": "subtitle"} for cue in scene["captions"])
     canvas = Image.new("L", (WIDTH, HEIGHT))
     draw = ImageDraw.Draw(canvas)
@@ -105,16 +117,74 @@ def layout_report(elements):
             "out_of_bounds_count": outside}
 
 
+def content_crop(raw):
+    # Union the bounds over every decoded frame, including brief edge excursions.
+    scan = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(raw), "-an",
+                           "-vf", "format=gray,bbox=min_val=2", "-f", "null", "-"],
+                          capture_output=True, check=True, timeout=160)
+    log = scan.stderr.decode(errors="replace")
+    sizes = re.search(r"Video: [^\n]*?\b(\d{2,5})x(\d{2,5})\b", log)
+    boxes = [tuple(map(int, row)) for row in re.findall(
+        r"x1:(\d+) x2:(\d+) y1:(\d+) y2:(\d+)", log)]
+    if not sizes or not boxes:
+        return None
+    w, h = map(int, sizes.groups())
+    pad = max(8, round(min(w, h) * .025))
+    left = max(0, min(row[0] for row in boxes)-pad)//2*2
+    top = max(0, min(row[2] for row in boxes)-pad)//2*2
+    right = min(w, (max(row[1] for row in boxes)+pad+2)//2*2)
+    bottom = min(h, (max(row[3] for row in boxes)+pad+2)//2*2)
+    return [left, top, right-left, bottom-top]
+
+
+def symbol_legend(populations):
+    return sorted(({key: row[key] for key in ("id", "label", "color", "shape")}
+                   for row in populations), key=lambda row: row["id"])
+
+
+def legend_strip(entries):
+    image = Image.new("RGBA", (WIDTH, HEIGHT))
+    draw = ImageDraw.Draw(image)
+    for size in (23, 21, 19):
+        fonts = [font(size, text=row["label"]) for row in entries]
+        widths = [32 + round(draw.textlength(row["label"], font=f)) for row, f in zip(entries, fonts)]
+        total = sum(widths) + 32*(len(widths)-1)
+        if total <= WIDTH-64:
+            break
+    else:
+        raise ValueError("Symbol legend does not fit the reserved strip")
+    x, y = (WIDTH-total)//2, TITLE_HEIGHT+STAGE_HEIGHT-17
+    for row, f, width in zip(entries, fonts, widths):
+        color, shape = row["color"], row["shape"]
+        box = (x, y-8, x+16, y+8)
+        if shape == "circle":
+            draw.ellipse(box, fill=color, outline="white")
+        elif shape == "square":
+            draw.rectangle(box, fill=color, outline="white")
+        else:
+            vertices = ([(x+8,y-9),(x+17,y+8),(x-1,y+8)] if shape == "triangle"
+                        else [(x+8,y-10),(x+18,y),(x+8,y+10),(x-2,y)])
+            draw.polygon(vertices, fill=color, outline="white")
+        draw.text((x+25,y), row["label"], font=f, anchor="lm", fill="#f5f7fa")
+        x += width+32
+    return image
+
+
 class OverlayComposer:
     def compose(self, scene, raw, raw_duration, folder):
         report = measure_layout(scene)
         if report["unplaced"] or report["overlap_count"] or report["out_of_bounds_count"]:
             return None, report
         target = folder / "scene.mp4"
+        entries = scene.get("symbol_legend", [])
+        stage_height = STAGE_HEIGHT - (36 if entries else 0)
+        crop = content_crop(raw) if scene.get("measured_diagram") else None
+        crop_filter = f"crop={crop[2]}:{crop[3]}:{crop[0]}:{crop[1]}," if crop else ""
+        report.update(content_crop=crop, symbol_legend=entries, stage_height=stage_height)
         logo_free_stage = (
             f"setpts={scene['duration']/raw_duration:.8f}*PTS,fps={FPS},"
-            f"scale={WIDTH}:{STAGE_HEIGHT}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
-            f"setsar=1,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:{TITLE_HEIGHT}+({STAGE_HEIGHT}-ih)/2:color=0x080d15,"
+            f"{crop_filter}scale={WIDTH}:{stage_height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+            f"setsar=1,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:{TITLE_HEIGHT}+({stage_height}-ih)/2:color=0x080d15,"
             f"tpad=stop_mode=clone:stop_duration=0.2"
         )
         cmd = ["-y", "-filter_complex_threads", "1", "-i", raw]
@@ -130,8 +200,19 @@ class OverlayComposer:
             cmd.extend(("-i", path))
             filters.append(f"[stage{index-1}][{index}:v]overlay="
                            f"enable='gte(t,{item['start']})*lt(t,{item['end']})'[stage{index}]")
+        last = len(report["elements"])
+        if entries:
+            path = folder / "symbol_legend.png"
+            try:
+                legend_strip(entries).save(path)
+            except ValueError as error:
+                report["unplaced"].append({"zone": "legend", "reason": str(error)})
+                return None, report
+            cmd.extend(("-i", path))
+            filters.append(f"[stage{last}][{last+1}:v]overlay[stage{last+1}]")
+            last += 1
         ffmpeg(*cmd, "-filter_complex", ";".join(filters), "-map",
-               f"[stage{len(report['elements'])}]", "-t", scene["duration"], *encode_args(), target)
+               f"[stage{last}]", "-t", scene["duration"], *encode_args(), target)
         return target, report
 
 

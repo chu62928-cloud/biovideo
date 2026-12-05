@@ -239,6 +239,7 @@ class DiagramCompiler:
     def __init__(self, ir, seconds, relations=()):
         self.ir = ir
         self.relations = list(relations)
+        self.callouts = ir["callouts"]
         self.callout_bindings = {}
         self.leader_bindings = {}
         self.barrier_names = []
@@ -627,7 +628,7 @@ class DiagramCompiler:
     def prepare(self):
         self.build_structures()
         self.build_particles()
-        labelled = {callout["target_id"] for callout in self.ir["callouts"]}
+        labelled = {callout["target_id"] for callout in self.callouts}
         transported = {event["species_id"] for event in self.ir["events"] if event["type"] == "flux"}
         for species in labelled & transported:
             pool = [p for p in self.particles if p.row["id"] == species]
@@ -640,6 +641,7 @@ class DiagramCompiler:
         self.build_callouts()
         if self.leaders and self.particles:
             final = DiagramCompiler(self.ir, self.frames/30, self.relations)
+            final.callouts = self.callouts
             final.leaders = self.leaders.copy()
             final.fixed = {p.name: (p.position, p.radius) for p in self.opening_particles
                            if p.name in self.movers or p.name in self.reserved or p.position in self.representatives}
@@ -839,7 +841,7 @@ class DiagramCompiler:
         self.emit(f"    lag_ratio=0), run_time={self.frames/30:.8f})")
 
 
-def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=(), relations=(), avoid_leaders=()):
+def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=(), relations=(), avoid_leaders=(), use_symbol_legend=False):
     normalized = validate_diagram_ir(ir, style_guide=style_guide)
     if normalized["archetype"] == "unsupported":
         raise DiagramLayoutError("Unsupported diagram archetype")
@@ -865,6 +867,8 @@ def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=
         if normalized["archetype"] != "nested_compartments" or target not in layers or layers.index(target) == 0 or layers[layers.index(target)-1] != parent:
             raise DiagramLayoutError(f"Contour relationship {relation['id']} needs directly nested outlines")
     compiler = DiagramCompiler(normalized, expected_duration, relations)
+    if use_symbol_legend:
+        compiler.callouts = presentation_callouts(normalized, relations, expected_duration)
     compiler.avoid_leaders_by_target = dict(avoid_leaders)
     compiler.avoid_leaders = set(compiler.avoid_leaders_by_target)
     source = compiler.compile()
@@ -910,10 +914,34 @@ def _shape_anchor(shape, side, fraction):
     return side*max((side*x for x in xs), default=side*shape.x), y
 
 
+def presentation_callouts(ir, relations, seconds):
+    required = {entity for relation in relations if relation["kind"] == "leader"
+                for entity in relation["entities"]}
+    symbols = {row["id"]: row["label"].strip().casefold() for row in ir["particle_populations"]}
+    labels = [row for row in ir["callouts"] if row["target_id"] in required or
+              symbols.get(row["target_id"]) != row["text"].strip().casefold()]
+    # Introduce stable identities in pairs. Authored events, changing labels,
+    # and explicitly bound leaders retain their original time windows.
+    structures = {row["id"]: row["label"].strip().casefold() for field in ("compartments", "channels", "nodes")
+                  for row in ir.get(field, [])}
+    if ir.get("barrier"):
+        structures[ir["barrier"]["id"]] = ir["barrier"]["label"].strip().casefold()
+    eligible = [row for row in labels if row["target_id"] not in required and row["appear_frac"] == 0
+                and structures.get(row["target_id"]) == row["text"].strip().casefold()
+                and sum(other["target_id"] == row["target_id"] for other in labels) == 1]
+    groups = (len(eligible)+1)//2
+    if groups < 2 or seconds/groups < 1.25:
+        return labels
+    windows = {row["target_id"]: (index//2/groups, (index//2+1)/groups)
+               for index, row in enumerate(eligible)}
+    return [row | {"appear_frac": window[0], "stop_frac": window[1]}
+            if (window := windows.get(row["target_id"])) else row for row in labels]
+
+
 def _build_callouts(compiler):
     ir = compiler.ir
     events = {event["id"]: event for event in ir["events"]}
-    callouts = list(ir["callouts"])
+    callouts = list(compiler.callouts)
     labelled = {label["target_id"] for label in callouts}
     text_labels = {label["text"].casefold() for label in callouts}
     for event in events.values():
@@ -1122,6 +1150,8 @@ def _emit_callouts(compiler, solution, paths):
             compiler.leaders.append((path[-2], far))
         later = [round(other["appear_frac"]*compiler.frames) for _,other,*_ in solution
                  if other["target_id"] == label["target_id"] and other["appear_frac"] > label["appear_frac"]]
+        if label.get("stop_frac", 1) < 1:
+            later.append(round(label["stop_frac"]*compiler.frames))
         stop = min(later, default=compiler.frames)
         fade = min(5, (stop-appear-12)//(int(not initial)+int(bool(later)) or 1))
         if not initial and appear < latest_bright:

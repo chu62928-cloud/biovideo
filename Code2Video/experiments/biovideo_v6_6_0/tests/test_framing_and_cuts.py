@@ -1,0 +1,135 @@
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from biology_expert.diagram_compiler import presentation_callouts
+from biology_expert.overlay_composer import content_crop, ffmpeg, measure_layout, symbol_legend
+from biology_expert.video_continuity import DIMENSIONS, review_cuts, verdict
+
+
+def test_identity_legend_and_timed_structural_leaders_preserve_bound_callouts():
+    rows = [{"id": key, "label": key} for key in ("west", "inner", "center", "outer")]
+    pop = {"id": "moving", "label": "Moving", "shape": "diamond", "color": "#CC3355"}
+    labels = [{"target_id": row["id"], "text": row["label"], "appear_frac": 0} for row in [*rows, pop]]
+    ir = {"compartments": rows, "particle_populations": [pop], "callouts": labels}
+    shown = presentation_callouts(ir, [], 6)
+    assert len(shown) == 4 and max(sum(row["appear_frac"] <= t < row["stop_frac"] for row in shown)
+                                   for t in (0, .49, .5, .99)) == 2
+    assert symbol_legend([pop]) == [pop]
+    kept = presentation_callouts(ir, [{"kind": "leader", "entities": ["moving"]}], 6)
+    assert labels[-1] in kept and "stop_frac" not in labels[0]
+
+
+def test_crop_keeps_even_a_single_frame_edge_excursion(tmp_path):
+    raw = tmp_path / "edge.mp4"
+    ffmpeg("-y", "-f", "lavfi", "-i", "color=black:s=240x160:r=10:d=1", "-vf",
+           "drawbox=x=80:y=70:w=20:h=20:color=white:t=fill,"
+           "drawbox=x=204:y=42:w=12:h=12:color=white:t=fill:enable='eq(n,7)'",
+           "-threads", 1, raw)
+    x, y, w, h = content_crop(raw)
+    assert 0 < x <= 80 and 0 < y <= 42 and x+w >= 216 and y+h >= 90
+
+
+def test_transition_visible_at_first_frame_with_original_timed_condition():
+    scene = {"duration": 4, "title": "Observation", "captions": [],
+             "states": [{"state_id": "s", "start": 0, "end": 4, "condition_label": "At rest"}],
+             "observable_contract": {"transition": {"kind": "replay", "cue": "Replay",
+                                                    "allowed_change": "Return to opening"}}}
+    layout = measure_layout(scene)
+    conditions = [el for el in layout["elements"] if el["zone"] == "condition"]
+    assert not layout["unplaced"] and not layout["overlap_count"]
+    assert [(el["start"], el["end"], el["text"]) for el in conditions] == [
+        (0, 2, "Replay  ·  At rest".replace("  ", " ")), (2, 4, "At rest")]
+
+
+def reviewed():
+    return {"checks": {name: {"before": "left evidence", "after": "right evidence",
+                              "status": "PASS"} for name in DIMENSIONS}}
+
+
+@pytest.mark.parametrize("status,expected", [("PASS", "PASS"), ("FAIL", "REVISE"), ("UNCERTAIN", "UNMEASURED")])
+def test_cut_verdict_requires_complete_observations(status, expected):
+    review = reviewed()
+    review["checks"]["distribution"]["status"] = status
+    review["fix"] = "Return the blue marker to its opening region."
+    assert verdict(review) == expected
+    del review["checks"]["indicator"]["before"]
+    assert verdict(review) == "UNMEASURED"
+
+
+@pytest.fixture
+def cut_media(tmp_path):
+    clips = []
+    for name in ("red", "blue"):
+        clip = tmp_path / (name+".mp4")
+        ffmpeg("-y", "-f", "lavfi", "-i", f"color={name}:s=160x96:r=10:d=0.4", "-threads", 1, clip)
+        clips.append(clip)
+    movie = tmp_path / "movie.mp4"
+    ffmpeg("-y", "-i", clips[0], "-i", clips[1], "-filter_complex",
+           "[0:v][1:v]concat=n=2:v=1:a=0", "-threads", 1, movie)
+    return movie, [{"scene_id": name} for name in ("first", "second")], clips
+
+
+@pytest.mark.parametrize("mode,expected", [("continuous", "PASS"), ("cue", "PASS"), ("missing_cue", "REVISE"),
+                                           ("incomplete", "UNMEASURED"), ("error", "UNMEASURED"),
+                                           ("instrument_reset", "REVISE")])
+def test_encoded_boundary_and_fail_closed(cut_media, tmp_path, mode, expected):
+    movie, scenes, clips = cut_media
+    if mode in ("cue", "missing_cue"):
+        scenes[-1]["observable_contract"] = {"transition": {"kind": "time_jump", "allowed_change": "Advance",
+                                                            "cue": "Later"}}
+    class Reviewer:
+        def vision(self, purpose, prompt, image, scene, *, references):
+            assert Image.open(image).getpixel((20, 20))[0] > 245
+            assert Image.open(references[0]).getpixel((20, 20))[2] > 245
+            review = reviewed()
+            if mode == "error":
+                raise ConnectionError("offline")
+            if mode == "incomplete":
+                del review["checks"]["distribution"]
+            if mode == "missing_cue":
+                review["checks"]["transition_cue"]["status"] = "FAIL"
+                review["fix"] = "Show the transition on the incoming frame."
+            return review
+    marker = {"id": "level", "y": 2, "height": .1}
+    indicators = [(None, marker), (marker | {"y": 1}, None)] if mode == "instrument_reset" else None
+    report = review_cuts(movie, scenes, clips, tmp_path/"cuts", Reviewer(), indicators=indicators)
+    assert report["cuts"][0]["frames"] == [3, 4]
+    assert report["cuts"][0]["status"] == expected and report["passed"] == (expected == "PASS")
+
+
+def test_symbol_style_persists_without_a_scoped_guide():
+    from biology_expert.diagram_ir import SharedDiagramRegistry
+
+    registry = SharedDiagramRegistry()
+    pop = {"id": "marker", "label": "Marker", "shape": "diamond", "color": "#1AA4CC"}
+    ir = {"archetype": "molecular_interaction", "particle_populations": [pop.copy()]}
+    registry.lock(ir, [])
+    ir["particle_populations"] = [pop | {"shape": "circle", "color": "#FFFFFF"}]
+    registry.lock(ir, [])
+    assert symbol_legend(ir["particle_populations"]) == [pop]
+
+
+@pytest.mark.parametrize("neighbor", ["PASS", "REVISE", "UNMEASURED"])
+def test_repair_commits_only_after_target_and_neighbors_pass(tmp_path, monkeypatch, neighbor):
+    from types import SimpleNamespace
+    from biology_expert.product_v6 import LessonRun
+    from biology_expert.v6_state import save
+
+    run = LessonRun(tmp_path, {"duration": 6, "budget": 45})
+    scenes = [{"scene_id": key, "modality_route": "PROGRAMMATIC_DIAGRAM"} for key in ("a", "b", "c")]
+    baseline = {"video_sha256": "original"}
+    run.state.data["scenes"]["b"] = baseline
+    run.state.data["scenes"]["c"] = baseline
+    media = {"continuity": {"report": "old.json", "passed": False}}
+    def cut(left, right, status):
+        return {"scenes": [left, right], "status": status}
+    save(tmp_path/"old.json", {"cuts": [cut("a", "b", "REVISE"), cut("b", "c", "PASS")]})
+    save(tmp_path/"trial.json", {"cuts": [cut("a", "b", "PASS"), cut("b", "c", neighbor)]})
+    candidate = {"passed": True, "video_sha256": "corrected"}
+    monkeypatch.setattr(run, "evaluate", lambda *args: candidate)
+    monkeypatch.setattr(run, "stitch", lambda *args, **kwargs: (Path("candidate.mp4"),
+                        {"continuity": {"passed": neighbor == "PASS", "report": "trial.json"}}))
+    run.repair_cuts(scenes, {}, {}, Path("original.mp4"), media)
+    assert run.state.data["scenes"]["b"] == (candidate if neighbor == "PASS" else baseline)
