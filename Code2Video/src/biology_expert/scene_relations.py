@@ -64,6 +64,10 @@ def validate_scene_relations(timeline, known):
             start, end = row.get("start_frac"), row.get("end_frac")
             provenance = row.get("claim_id")
             crossing = row.get("allow_crossing", [])
+            if isinstance(kind, str) and kind in RELATION_TYPES - {"leader"} and isinstance(provenance, str) and provenance not in claims:
+                issue("relations", row, f"relation {key} cites {provenance}; its scene claim_ids are {sorted(claims)}. "
+                      "Bind to a supported scene claim or explicitly include the relevant frozen claim in this scene.")
+                continue
             if (not _identifier(key) or key in ids or not isinstance(kind, str) or kind not in RELATION_TYPES
                     or not isinstance(entities, list) or len(entities) != (2 if kind in ("contact", "separation") else 1)
                     or not all(_identifier(item) for item in entities) or len(set(entities)) != len(entities)
