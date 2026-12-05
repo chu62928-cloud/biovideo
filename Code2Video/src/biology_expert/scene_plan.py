@@ -1000,6 +1000,7 @@ For every diagram supply observable_contract.presentation with simultaneous_pane
 renderer (compiled or freeform), and spanning_entities (exact visible labels for
 structures required to physically span a separate divider). The divider and its enclosing
 outline are boundaries. List only a distinct structure crossing the boundary; use [] if none is required."""
+    prompt += "\nUse the smallest eligible scene count that clearly covers all facts. Integrate comparisons or optional context into the current timeline wherever possible. Prefer a continuous sequence that preserves entity states; each shot should advance the requested explanation. Use stable machine IDs throughout. Before returning, check every event against the preceding state and every closing state against the next opening."
     prompt += "\n" + RELATION_PROMPT + "\n" + MODALITY_BUDGET_GUIDANCE
     limits = _wan_limits(task.get("budget_overrides"))
     ceiling = task.get("scene_max_duration", 10)
