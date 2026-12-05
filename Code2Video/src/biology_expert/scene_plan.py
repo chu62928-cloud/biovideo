@@ -1138,7 +1138,7 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         quota = {"current_generative_scenes": current, "max_generative_scenes": maximum,
                  "remaining_generative_slots": max(0, maximum - current)}
         audit_context = {"task": audit_task, "fact_sheet": facts, "current_proposal": storyboard, **quota}
-        raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
+        raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
         audit = _grade_plan_audit(raw_audit)
         if event:
             event("scene_plan_review", audit["decision"], {"attempt": attempt, "semantic_review_round": semantic_reviews, **quota, **audit})
