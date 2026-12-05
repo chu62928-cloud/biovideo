@@ -564,6 +564,35 @@ def _normalize_plan(value, bounds=None, ceiling=10):
     scenes, changes = [], []
     for index, scene in enumerate(value["scenes"], 1):
         normalized, records = _normalize_scene(scene, f"scene_{index:02}")
+        contract = normalized.get("observable_contract") if isinstance(normalized, dict) else None
+        if isinstance(contract, dict):
+            states = contract.get("entity_states")
+            updates = {}
+            if isinstance(states, list) and all(isinstance(row, dict) for row in states):
+                names = [row.get("entity", row.get("id")) for row in states]
+                if all(isinstance(name, str) and entity_key(name) for name in names):
+                    keys = [name if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", name)
+                            else entity_key(name) for name in names]
+                    if len(set(keys)) == len(keys):
+                        updates["entity_states"] = {key: {k: v for k, v in row.items() if k not in ("entity", "id")}
+                                                    for key, row in zip(keys, states)}
+            relations = contract.get("relations")
+            if isinstance(relations, list):
+                rows = []
+                for row in relations:
+                    entities = row.get("entities") if isinstance(row, dict) else None
+                    if isinstance(entities, list) and all(isinstance(name, str) for name in entities):
+                        keys = [name if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", name)
+                                else entity_key(name) for name in entities]
+                        if len(set(keys)) == len(keys):
+                            row = row | {"entities": keys}
+                    rows.append(row)
+                if rows != relations:
+                    updates["relations"] = rows
+            if updates:
+                normalized = normalized | {"observable_contract": contract | updates}
+                records.append({"scene_id": f"scene_{index:02}", "field": "observable_contract",
+                                "reason": "canonical_entity_references", "fields": list(updates)})
         scenes.append(normalized)
         changes.extend(records)
     if bounds is not None:
