@@ -1038,7 +1038,9 @@ def _build_callouts(compiler):
                     if any(_crosses(p,q,a,b) or min(segment_distance(v,a,b) for v in (p,q)) < .12
                            or min(segment_distance(v,p,q) for v in (a,b)) < .12 for a,b in compiler.corridors):
                         return False
-                    if any(_crosses(p,q,a,b) for _,_,_,other in paths for a,b in zip(other,other[1:])):
+                    if any(_crosses(p,q,a,b) for _, earlier, _, other in paths
+                           if earlier["target_id"] != key or earlier["appear_frac"] == label["appear_frac"]
+                           for a,b in zip(other,other[1:])):
                         return False
                 return True
             path = next((path for path in options if legal(path)), None)
