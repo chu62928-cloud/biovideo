@@ -231,8 +231,8 @@ class LessonRun:
                 if previous and not previous.get("video") and not (folder / "compiled_layout.json").exists():
                     folder = folder.parent / "contour_timing_only"
             corrected_review = False
-            if contour_retry:
-                candidate = load(folder / "evaluation.json", {})
+            if prior_ir and (contour_retry or (working.get("l1") or {}).get("verdict") == "REVISE"):
+                candidate = load(folder / "evaluation.json", {}) if contour_retry else working
                 if candidate.get("l0", {}).get("passed") and (candidate.get("l1") or {}).get("verdict") == "REVISE":
                     measured = candidate.get("visual_measurements", {}).get("samples", [])
                     recorded = {key for sample in measured for key in sample["geometry"]}
