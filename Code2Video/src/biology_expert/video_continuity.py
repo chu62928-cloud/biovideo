@@ -132,7 +132,12 @@ For each dimension describe concrete BEFORE and AFTER image observations. Flag u
 even if the caption describes a later event. Allow a legitimate viewpoint, time, replay or
 condition change only for the affected properties, when clear to a viewer from the visible cue.
 Changing titles alone does not explain a reset. Ordinary motion, reframing or an entity outside
-the new field of view is not itself a reset. For a continuous cut with no discontinuity,
+the new field of view is not itself a reset. For a declared change of viewpoint, identify the
+overlapping visible region of the two pictures. A structure or contents outside the OLD field of
+view may be revealed in the new view; their earlier absence from the camera frame supplies no
+measurement of their earlier biological state. Compare counts or concentrations only within
+homologous visible regions at comparable scale. Still reject a reset or a reversed gradient
+within those comparable regions, an unsupported transition, or a missing viewer-facing cue. For a continuous cut with no discontinuity,
 transition_cue may PASS with observations. Use ABSENT only if the dimension is visibly
 inapplicable, UNCERTAIN for unreadable evidence. Return JSON {frame_tags:[leftTag,rightTag],checks:{distribution,structure,
 indicator,transition_cue},fix:string}. Each check is {status:PASS|FAIL|UNCERTAIN|ABSENT,

@@ -66,7 +66,7 @@ def inherit_opening(ir, previous, contract):
     return result
 
 
-def observed_positions(sample, expected):
+def observed_positions(sample, expected, ellipses=()):
     """Bind painted marker centers to unique enclosing regions of a split diagram."""
     objects = sample.get("objects", {}).values()
     regions = {obj["id"]: obj["box"] for obj in objects if obj["kind"] == "outline"}
@@ -76,8 +76,15 @@ def observed_positions(sample, expected):
             continue
         x, y, right, top = obj["box"]
         hosts = [key for key, (l, b, r, t) in regions.items() if l <= x <= right <= r and b <= y <= top <= t]
-        if len(hosts) == 1:
-            positions.setdefault(obj["id"], {}).setdefault(hosts[0], []).append([(x+right)/2, (y+top)/2])
+        for key in set(hosts).intersection(ellipses):
+            l,b,r,t = regions[key]
+            if ((x+right-l-r)/(r-l))**2 + ((y+top-b-t)/(t-b))**2 > 1:
+                hosts.remove(key)
+        if not hosts:
+            host = "exterior"
+        else:
+            host = min(hosts, key=lambda k: (regions[k][2]-regions[k][0])*(regions[k][3]-regions[k][1]))
+        positions.setdefault(obj["id"], {}).setdefault(host, []).append([(x+right)/2, (y+top)/2])
     return {key: stock for key, stock in positions.items()
             if {host: len(points) for host, points in stock.items()} ==
             {host: n for host, n in expected.get(key, {}).items() if n}}

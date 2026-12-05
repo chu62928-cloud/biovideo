@@ -612,10 +612,11 @@ class LessonRun:
         settings = load(raw_dir / "canvas_audit_settings.json", {})
         declaration = settings.get("declaration") or {}
         end = closing_state(declaration)
-        if end.get("archetype") == "split_membrane":
+        if end.get("archetype") in {"split_membrane", "nested_compartments"}:
             samples = load(raw_dir / "render_canvas_l0.json", {}).get("visual_samples", [])
             if samples:
-                end["positions"] = observed_positions(samples[-1], end["populations"])
+                ellipses = [row["id"] for row in declaration["compartments"] if row.get("shape") == "ellipse"]
+                end["positions"] = observed_positions(samples[-1], end["populations"], ellipses)
         return {"scene_id": sid, "video_sha256": candidate["video_sha256"],
                 "raw_sha256": visual["raw_sha256"], "declaration_sha256": digest(declaration),
                 "diagram_end": end}
@@ -691,7 +692,11 @@ class LessonRun:
             original_ir = ir
             contract = scene.get("observable_contract", {})
             ir = inherit_opening(ir, outgoing, contract)
-            positions = outgoing.get("positions", {}) if original_ir is not ir and not contract.get("transition") else {}
+            transition = contract.get("transition") or {}
+            positions = {}
+            if original_ir is not ir and transition.get("kind") in {None, "condition_change"}:
+                positions = {k: v for k, v in outgoing.get("positions", {}).items()
+                             if k not in transition.get("changed_population_ids", [])}
             check_compiled_states(scene, ir)
             relation_scene = scene
             if proposal and ir["archetype"] == "split_membrane":
