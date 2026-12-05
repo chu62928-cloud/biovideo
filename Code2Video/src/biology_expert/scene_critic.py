@@ -196,9 +196,11 @@ def repair_sheet(baseline, candidate, sheet, duration, target, window=None):
     """Keep the full candidate sheet and add matching crops of both attempts."""
     start, stop = window or (0., duration)
     middle = min(duration-1/30, max(0., (start+stop)/2))
-    closeups = contact_sheet([(baseline, middle, f"OLD VERSION | {middle:.2f} s"),
-                              (candidate, middle, f"CURRENT VERSION | {middle:.2f} s")],
-                             target, crop="crop=iw*0.58:ih*0.66:iw*0.21:ih*0.17")
+    crops = [(baseline, middle, "OLD VERSION"), (candidate, middle, "CURRENT VERSION"),
+             (candidate, 0., "CURRENT OPENING"),
+             (candidate, max(0., duration-1/30), "CURRENT END")]
+    closeups = contact_sheet([(video, t, f"{name} | {t:.2f} s") for video, t, name in crops],
+                             target, crop="crop=iw*0.46:ih*0.64:iw*0.27:ih*0.18")
     with Image.open(sheet) as full, Image.open(closeups) as detail:
         board = Image.new("RGB", (full.width, full.height+detail.height))
         board.paste(full, (0, 0))
@@ -207,8 +209,8 @@ def repair_sheet(baseline, candidate, sheet, duration, target, window=None):
     source = Path(sheet).with_suffix(".tiles.json")
     if source.exists():
         manifest = json.loads(source.read_text()) + [
-            {"id": key, "view": "crop", "version": version, "time_s": round(middle, 4)}
-            for key, version in (("OLD VERSION", "baseline"), ("CURRENT VERSION", "candidate"))]
+            {"id": name, "view": "crop", "version": "baseline" if name == "OLD VERSION" else "candidate",
+             "time_s": round(t, 4)} for _, t, name in crops]
         Path(target).with_suffix(".tiles.json").write_text(json.dumps(manifest))
     return target
 

@@ -631,6 +631,10 @@ class LessonRun:
             layout = {"source_sha256": normalized_code_sha256(code),
                       "declaration_sha256": digest(ir), "leaders": code.leader_bindings}
             equivalent = baseline_layout and baseline_layout["source_sha256"] == layout["source_sha256"]
+            if before and any(load(path, {}).get("source_sha256") == layout["source_sha256"]
+                              for path in folder.parent.glob("*/compiled_layout.json")
+                              if path.parent != folder and (path.parent / "evaluation.json").exists()):
+                raise IdenticalDiagram("Previously evaluated animation and geometry")
             if equivalent:
                 raise IdenticalDiagram("Same compiled animation and geometry")
             save(folder / "compiled_layout.json", layout)
@@ -659,7 +663,7 @@ class LessonRun:
                     continue
                 combined = prior | {"callouts": deepcopy(last.get("callouts", []))}
                 try:
-                    ir = preflight_diagram_contract(combined, scene, complete_labels=True, facts=facts)
+                    ir = preflight_diagram_contract(align_contour_timing(scene, combined), scene, complete_labels=True, facts=facts)
                     return compile_candidate(ir)
                 except ValueError as error:
                     self.state.event("diagram_ir", "RESTORED_LABELS_REJECTED", {"reason": str(error)}, sid)

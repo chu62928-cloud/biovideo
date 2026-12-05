@@ -195,8 +195,13 @@ def shape_expr(shape, color, *, fill=.22, stroke=3, z=0):
 
 def particle_expr(shape, color, p, radius):
     if shape == "circle":
-        return f"Dot({point(*p)}, radius={radius:.4f}, color={norm_color(color)}).set_z_index(10)"
-    return shape_expr(Shape(shape, *p, radius*1.6, radius*1.6), color, fill=1, stroke=0, z=10)
+        marker = f"Dot({point(*p)}, radius={radius:.4f}, color={norm_color(color)}).set_z_index(10)"
+    else:
+        marker = shape_expr(Shape(shape, *p, radius*1.6, radius*1.6), color, fill=1, stroke=0, z=10)
+    red, green, blue = rgb(color)
+    edge = "#17212B" if .2126*red + .7152*green + .0722*blue > .5 else "#F0F3F6"
+    return marker + f".set_stroke({edge!r}, 1.25)"
+
 
 
 def particle_extent(kind, radius):
