@@ -231,7 +231,7 @@ class LessonRun:
                 if previous and not previous.get("video") and not (folder / "compiled_layout.json").exists():
                     folder = folder.parent / "contour_timing_only"
             corrected_review = False
-            if prior_ir and (contour_retry or (working.get("l1") or {}).get("verdict") == "REVISE"):
+            if prior_ir and prior_ir.get("archetype") == "nested_compartments" and (contour_retry or (working.get("l1") or {}).get("verdict") == "REVISE"):
                 candidate = load(folder / "evaluation.json", {}) if contour_retry else working
                 if candidate.get("l0", {}).get("passed") and (candidate.get("l1") or {}).get("verdict") == "REVISE":
                     measured = candidate.get("visual_measurements", {}).get("samples", [])
@@ -761,6 +761,18 @@ class LessonRun:
             proposal_path = folder / f"diagram_ir_candidate_{attempt}.json"
             proposal = load(proposal_path)
             if proposal is None:
+                if before and folder.name.startswith("additional_repair_") and attempt == 1:
+                    eligible = sorted(folder.parent.glob("*/evaluation.json"), key=lambda path: path.stat().st_mtime,
+                                      reverse=True)
+                    for evaluated in eligible:
+                        candidate = load(evaluated, {})
+                        candidate_ir = load(evaluated.parent / "diagram_ir.json")
+                        if (candidate_ir and candidate.get("l0", {}).get("passed") and candidate.get("l1")
+                                and candidate.get("actionable_fix") and candidate.get("video")):
+                            inputs = inputs | {"last_valid_ir": candidate_ir,
+                                               "repair_feedback": candidate["actionable_fix"],
+                                               "repair_feedback_source": candidate["attempt"]}
+                            break
                 proposal = self.ask("bio_diagram_ir_repair" if before or attempt > 1 else "bio_diagram_ir",
                                     IR_PROMPT, inputs | {"generation": attempt, "validation_errors": failures,
                                                          "previous_candidate": previous_candidate,
