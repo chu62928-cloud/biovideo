@@ -16,7 +16,7 @@ from .diagram_renderer import (diagram_prompt, normalized_code_sha256, preflight
                                unwrap_code_fence, validate_manim)
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg
 from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet, visual_measurements, repair_sheet, full_review_sheet
-from .scene_relations import check_compiled_states, compiled_relations, comparison, observations, prior_leader_paths
+from .scene_relations import align_contour_timing, check_compiled_states, compiled_relations, comparison, observations, prior_leader_paths
 from .scene_plan import MACRO, GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
 from .state import digest
 from .transport import http_status
@@ -221,6 +221,12 @@ class LessonRun:
             sid = scene["scene_id"]
             working = states[sid]
             folder = self.root / "scenes" / sid / "diagram_followup"
+            prior_ir = load(self.root / working["attempt"] / "diagram_ir.json") if working.get("attempt") else None
+            contour_retry = bool(prior_ir and align_contour_timing(scene, prior_ir) != prior_ir
+                                 and any(row["status"] == "FAIL" and row["kind"] in {"contact", "separation"}
+                                         for row in working.get("relation_observations", [])))
+            if contour_retry:
+                folder = folder.parent / "contour_timing_repair"
             details = {"previous_attempt": working.get("attempt"), "attempt": self.relative(folder)}
             category = working.get("defect_category")
             route = repair_route(category, scene)
@@ -230,7 +236,7 @@ class LessonRun:
             reason = None
             if (folder / "decision.json").is_file():
                 reason = "followup_limit"
-            elif not self.models.ledger.remaining("deepseek") and not prior_leader_paths(working):
+            elif not self.models.ledger.remaining("deepseek") and not prior_leader_paths(working) and not contour_retry:
                 reason = "deepseek_budget"
             elif not self.models.ledger.remaining("qwen", sid, "l1_review"):
                 reason = "l1_review_limit_or_budget"
@@ -605,6 +611,13 @@ class LessonRun:
                     binding = baseline_layout["leaders"].get(key, {})
                     if binding.get("path") and binding.get("target"):
                         failed_paths[binding["target"]] = binding["path"]
+        aligned = align_contour_timing(scene, last) if last is not None else None
+        if last is not None and aligned != last:
+            try:
+                ir = preflight_diagram_contract(aligned, scene, complete_labels=True, facts=facts)
+                return compile_candidate(ir, avoid=failed_paths)
+            except ValueError as error:
+                self.state.event("diagram_ir", "CONTOUR_TIMING_REJECTED", {"reason": str(error)}, sid)
         if failed_paths and last is not None:
             try:
                 ir = preflight_diagram_contract(last, scene, complete_labels=True, facts=facts)

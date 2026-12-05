@@ -213,6 +213,41 @@ def comparison(before, after):
     return rows
 
 
+def align_contour_timing(scene, ir):
+    """Apply an explicit hold or arrival time to the matching geometric transition."""
+    contract = scene.get("observable_contract", {})
+    regions = ir.get("compartments", [])
+    parents = {inner["id"]: outer["id"] for outer, inner in zip(regions, regions[1:])}
+    events = list(ir.get("events", []))
+    regions = list(regions)
+    for relation in contract.get("relations", []):
+        if relation["kind"] not in ("contact", "separation"):
+            continue
+        target, parent = relation["entities"]
+        state = contract.get("entity_states", {}).get(target, {})
+        if parents.get(target) != parent or not state:
+            continue
+        pose = "flush_to_parent" if relation["kind"] == "contact" else "detached_organic"
+        matching = [event for event in events if event.get("target_id") == target
+                    and event.get("type") == "compartment_transform" and event.get("to_state") == pose]
+        if len(matching) != 1:
+            continue
+        event = matching[0]
+        if state["opening"] == state["end"] and not state["events"] and relation["kind"] == "contact":
+            if any(other is not event and other.get("type") == "compartment_transform"
+                   and other.get("target_id") == target for other in events):
+                continue
+            regions = [row | {"initial_state": pose} if row["id"] == target else row for row in regions]
+            events.remove(event)
+        elif any(change["at_frac"] == relation["start_frac"] and change["to_state"] == state["end"]
+                 and change["claim_id"] == relation["claim_id"] for change in state["events"]):
+            stop = relation["start_frac"]
+            if event["start_frac"] <= stop < event["end_frac"] and stop > 0:
+                start = max(0, stop - (event["end_frac"] - event["start_frac"]))
+                events[events.index(event)] = event | {"start_frac": start, "end_frac": stop}
+    return ir | {"compartments": regions, "events": events} if ir.get("archetype") == "nested_compartments" else ir
+
+
 def compiled_relations(scene, ir):
     rows = list(scene.get("observable_contract", {}).get("relations", []))
     entity_ids = {row["id"] for field in ("compartments", "channels", "nodes", "particle_populations", "events")
