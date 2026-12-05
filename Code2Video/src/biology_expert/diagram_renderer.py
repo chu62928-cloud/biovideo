@@ -987,7 +987,7 @@ def inspect_frame(objects, safe_box, time_s):
             output = subprocess.run(
                 [sys.executable, str(sandbox), str(folder), "manim", quality, "--fps", str(fps),
                  "--resolution", dimensions, "--disable_caching", "--media_dir", phase, sandbox_script.name, name],
-                capture_output=True, timeout=30 if phase == "probe" else 150,
+                capture_output=True, timeout=(75 if isinstance(original, CompiledDiagram) else 30) if phase == "probe" else 150,
             )
         except TimeoutExpired as error:
             (folder / (phase + ".log")).write_bytes((error.stdout or b"") + (error.stderr or b""))
