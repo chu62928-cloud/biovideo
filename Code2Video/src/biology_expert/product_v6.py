@@ -638,6 +638,7 @@ class LessonRun:
             code = compile_diagram_ir_to_manim(ir, trial, scene["duration"],
                                                style_guide=scene.get("entity_style_guide", []),
                                                relations=relations, avoid_leaders=avoid)
+            code.resolved_relations = relations
             layout = {"source_sha256": normalized_code_sha256(code),
                       "declaration_sha256": digest(ir), "leaders": code.leader_bindings}
             equivalent = baseline_layout and baseline_layout["source_sha256"] == layout["source_sha256"]

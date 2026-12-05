@@ -924,7 +924,9 @@ def render_diagram(code, folder, labels=(), facts=None, scene=None):
     relations, leaders = [], {}
     if declaration and scene is not None:
         from .scene_relations import compiled_relations
-        relations = compiled_relations(scene, declaration)
+        relations = getattr(original, "resolved_relations", None)
+        if relations is None:
+            relations = compiled_relations(scene, declaration)
         leaders = original.leader_bindings
     if scene is not None and isinstance(original, CompiledDiagram) and original.audit_targets:
         # Add stable bindings only to trusted compiler output, after AST validation.
