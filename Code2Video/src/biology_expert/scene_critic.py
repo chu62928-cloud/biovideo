@@ -196,8 +196,8 @@ def repair_sheet(baseline, candidate, sheet, duration, target, window=None):
     """Keep the full candidate sheet and add matching crops of both attempts."""
     start, stop = window or (0., duration)
     middle = min(duration-1/30, max(0., (start+stop)/2))
-    closeups = contact_sheet([(baseline, middle, f"CROP BEFORE | {middle:.2f} s"),
-                              (candidate, middle, f"CROP AFTER | {middle:.2f} s")],
+    closeups = contact_sheet([(baseline, middle, f"OLD VERSION | {middle:.2f} s"),
+                              (candidate, middle, f"CURRENT VERSION | {middle:.2f} s")],
                              target, crop="crop=iw*0.58:ih*0.66:iw*0.21:ih*0.17")
     with Image.open(sheet) as full, Image.open(closeups) as detail:
         board = Image.new("RGB", (full.width, full.height+detail.height))
@@ -207,7 +207,8 @@ def repair_sheet(baseline, candidate, sheet, duration, target, window=None):
     source = Path(sheet).with_suffix(".tiles.json")
     if source.exists():
         manifest = json.loads(source.read_text()) + [
-            {"id": "CROP " + key, "view": "crop", "time_s": round(middle, 4)} for key in ("BEFORE", "AFTER")]
+            {"id": key, "view": "crop", "version": version, "time_s": round(middle, 4)}
+            for key, version in (("OLD VERSION", "baseline"), ("CURRENT VERSION", "candidate"))]
         Path(target).with_suffix(".tiles.json").write_text(json.dumps(manifest))
     return target
 
@@ -274,7 +275,7 @@ def evidence_conflict(review, tiles, measured):
         return "missing frame citation"
     tile = next((row for row in tiles if row["id"] == finding.get("tile_id")), None)
     t = finding.get("time_s")
-    if not tile or tile["id"] == "CROP BEFORE" or type(t) not in (float, int) or abs(t - tile["time_s"]) > .04:
+    if not tile or tile["id"] in ("CROP BEFORE", "OLD VERSION") or type(t) not in (float, int) or abs(t - tile["time_s"]) > .04:
         return "invalid candidate frame or timestamp"
     kind, obj = finding.get("kind"), finding.get("object")
     if kind not in ("frame_edge", "reference_timing", "other") or not isinstance(obj, str) or not obj.strip():
@@ -387,6 +388,8 @@ visual encodings do not imply invented measurements. For uncertainty use a local
                    "reference_id,reference_y}. kind is frame_edge, reference_timing, or other. "
                    "Use full candidate frames for layout. Crops show detail only. Use measured reference_y "
                    "and gate_opening at matching times, never estimate reference coordinates from tile pixels. "
+                   "All full frames show the current candidate. OLD and CURRENT crops compare different renders at the same time. "
+                   "Judge temporal changes only across candidate frames in timestamp order. "
                    "If the crucial time is between tiles request UNCERTAIN with time_range. "
                    "Distinguish measured geometry from perceptual legibility. Tiles: " + json.dumps(tiles))
     result = models.vision(purpose, prompt, sheet, scene["scene_id"],

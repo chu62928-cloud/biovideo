@@ -1071,14 +1071,10 @@ def _emit_callouts(compiler, solution, paths):
         if not event:
             appear = min(appear, max(0, latest_bright-5))
         initial = appear == 0
-        if key and appear:
-            stage_states = compiler.states_at(appear)
-            shape = geometry(ir, stage_states)[key]
-            for _, stop, changed in compiler.node_changes[key]:
-                if stop <= appear:
-                    shape = changed
-            far = _shape_anchor(shape, side, fraction)
-            compiler.leaders.append((near,far))
+        track = sorted(compiler.geometry_tracks[key] + compiler.node_changes[key]) if key else []
+        if track:
+            far = _tracked_anchor(compiler.initial_shapes[key], track, appear, side, fraction)
+            compiler.leaders.append((path[-2], far))
         later = [round(other["appear_frac"]*compiler.frames) for _,other,*_ in solution
                  if other["target_id"] == label["target_id"] and other["appear_frac"] > label["appear_frac"]]
         stop = min(later, default=compiler.frames)
@@ -1113,16 +1109,38 @@ def _emit_callouts(compiler, solution, paths):
         if later:
             compiler.actions[group].append((stop-fade, stop, f"FadeOut({group})"))
             compiler.retired.append(group)
-        if key:
-            for start, end, updated in compiler.node_changes[key]:
-                if start >= appear and end <= stop:
-                    compiler.actions[leader].append((start, end, f"Transform({leader}, {_leader(*path[:-1], _shape_anchor(updated, side, fraction))})"))
-            for start, end, updated in compiler.geometry_tracks[key]:
-                if start < appear or end > stop:
-                    continue
+        for start, end, updated in track:
+            first, last = max(start, appear), min(end, stop)
+            if first >= last:
+                continue
+            if (first, last) == (start, end):
                 anchor = _shape_anchor(updated, side, fraction)
-                compiler.leaders.append((path[-2], anchor))
                 compiler.actions[leader].append((start, end, f"Transform({leader}, {_leader(*path[:-1], anchor)})"))
+                compiler.leaders.append((path[-2], anchor))
+                continue
+            # Sample the original easing curve when only part of a transform is visible.
+            for frame in range(first, last, 3):
+                following = min(frame + 3, last)
+                anchor = _tracked_anchor(compiler.initial_shapes[key], track, following, side, fraction)
+                compiler.leaders.append((path[-2], anchor))
+                expression = f"Transform({leader}, {_leader(*path[:-1], anchor)}, rate_func=linear)"
+                compiler.actions[leader].append((frame, following, expression))
+
+
+def _tracked_anchor(initial, track, frame, side, fraction):
+    previous = _shape_anchor(initial, side, fraction)
+    for start, end, shape in track:
+        if frame <= start:
+            break
+        following = _shape_anchor(shape, side, fraction)
+        if frame < end:
+            # Manim's default smooth transform uses a normalized logistic curve.
+            t = (frame - start) / (end - start)
+            low = 1 / (1 + math.exp(5))
+            progress = (1 / (1 + math.exp(5 - 10*t)) - low) / (1 - 2*low)
+            return tuple(a + (b-a)*progress for a, b in zip(previous, following))
+        previous = following
+    return previous
 
 
 def _leader(*path):
