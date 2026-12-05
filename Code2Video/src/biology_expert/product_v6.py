@@ -718,6 +718,20 @@ class LessonRun:
                         for row in contract.get("relations", [])]
                 relation_scene = scene | {"observable_contract": contract | {"relations": rows}}
             relations = compiled_relations(relation_scene, ir)
+            # Measure the inherited opening contact until its first authored change.
+            if ir is not original_ir and ir["archetype"] == "nested_compartments":
+                for parent, child in zip(ir["compartments"], ir["compartments"][1:]):
+                    pair = [child["id"], parent["id"]]
+                    if child.get("initial_state") != "flush_to_parent" or any(
+                            row["kind"] == "contact" and row["entities"] == pair for row in relations):
+                        continue
+                    moves = [event["start_frac"] for event in ir["events"]
+                             if event["type"] == "compartment_transform" and event["target_id"] in pair]
+                    stop = min(moves, default=1.)
+                    if stop > 0:
+                        relations.append({"id": "opening_contact_" + child["id"], "kind": "contact",
+                                          "entities": pair, "start_frac": 0., "end_frac": stop,
+                                          "side": "all", "mode": "edge"})
             code = compile_diagram_ir_to_manim(ir, trial, scene["duration"],
                                                style_guide=scene.get("entity_style_guide", []),
                                                relations=relations, avoid_leaders=avoid, use_symbol_legend=True,

@@ -171,6 +171,16 @@ class CanvasAuditMixin:
                     key, kind, label = bound[id(member)]
                     visible[key] = (kind, label, member)
                     observed[key] = {"kind": kind, "id": label, "box": shape_box(member)}
+                    if kind == "label" and frame is not None:
+                        corners = self.camera.points_to_pixel_coords(member, np.array(
+                            [member.get_corner([-1,1,0]), member.get_corner([1,-1,0])]))
+                        (x1,y1),(x2,y2) = corners.astype(int)
+                        pixels = frame[max(y1,0):max(y2+1,0), max(x1,0):max(x2+1,0), :3]
+                        glyphs = [g for g in member.get_family() if g.has_points()]
+                        if pixels.size and glyphs:
+                            ink = np.array(glyphs[0].get_fill_color().to_rgb()) * 255
+                            observed[key]["paint_visible"] = bool(np.count_nonzero(
+                                np.max(np.abs(pixels.astype(float)-ink),axis=2) <= 30) >= 6)
                     if kind == "particle" and frame is not None:
                         xy = self.camera.points_to_pixel_coords(member, np.array([member.get_center()]))[0]
                         x, y = map(int, xy)

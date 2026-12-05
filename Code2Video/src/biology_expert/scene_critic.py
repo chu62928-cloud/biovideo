@@ -273,7 +273,7 @@ def visual_measurements(canvas, ir, video_hash):
                      "reference_y": {r["id"]: round((r["box"][1]+r["box"][3])/2, 4)
                                      for r in objects if r["kind"] == "reference"},
                      "gate_opening": {r["id"]: round(r["opening"], 4) for r in objects if "opening" in r},
-                     "label_boxes": {r["id"]: [round(v, 4) for v in r["box"]] for r in objects if r["kind"] == "label"}})
+                     "label_boxes": {r["id"]: [round(v, 4) for v in r["box"]] for r in objects if r["kind"] == "label" and r.get("paint_visible") is not False}})
     return {"source": "render_canvas_probe", "video_sha256": video_hash,
             "region_labels": {r["id"]: r["label"] for r in layers if r.get("label")},
             "units": "Manim canvas units (box edge gaps are not stroke clearances)",
