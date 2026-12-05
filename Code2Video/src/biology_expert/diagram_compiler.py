@@ -1003,6 +1003,12 @@ def _build_callouts(compiler):
             # A representative marker is drawn within its declared host.
             permitted.update(p.row["host_id"] for p in compiler.opening_particles
                              if p.row["id"] == key and p.position == far)
+            if ir["archetype"] == "nested_compartments" and key not in crossings:
+                # Preserve the existing nested-label convention during local reroutes:
+                # reaching an interior target necessarily traverses its enclosing layers.
+                layers = list(compiler.initial_shapes)
+                if key in layers:
+                    permitted.update(layers[:layers.index(key)])
             obstacles = {name: shape for name, shape in compiler.initial_shapes.items()
                          if name != (choice[2] or key) and name not in permitted}
             # Choose the route over the same shapes at interpolated motion checkpoints.
