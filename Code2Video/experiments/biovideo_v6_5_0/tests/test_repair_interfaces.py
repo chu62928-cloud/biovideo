@@ -34,3 +34,14 @@ def test_keyed_check_still_requires_verbatim_quote():
     raw["claim_checks"]["x"]["quote"] = "unknown"
     result = _complete_fact_review(raw, draft, {}, lambda *_: raw, lambda *_: None, 0)
     assert result["unresolved_review_ids"] == ["x"]
+
+
+def test_indexed_evidence_keeps_full_intervening_source_text():
+    draft = {"claims": [{"id": "x", "support": "First. Middle. Last."}]}
+    raw = {"decision": "PASS", "passed_ids": ["x"], "claim_checks": []}
+    def ask(_, prompt, context):
+        assert len(context["numbered_evidence"]["x"]) == 3
+        return raw | {"claim_checks": [{"id": "x", "status": "supported", "sentence_span": [1, 3]}]}
+    review = _complete_fact_review(raw, draft, {}, ask, lambda *_: None, 0)
+    assert review["decision"] == "PASS"
+    assert review["claim_checks"][0]["quote"] == draft["claims"][0]["support"]

@@ -366,6 +366,9 @@ def _complete_fact_review(raw, draft, task, ask, event, index):
     review = _normalize_fact_review(raw, claims, event, index)
     by_id = {claim["id"]: claim for claim in claims}
 
+    def source_sentences(key):
+        return re.split(r"(?<=[.!?])(?=\s+\S)", by_id[key]["support"])
+
     def decisions(reply, subset):
         checks = {}
         invalid = set()
@@ -382,6 +385,11 @@ def _complete_fact_review(raw, draft, task, ask, event, index):
             if key in checks:
                 invalid.add(key)
             status, quote = str(item.get("status") or "").strip().lower(), item.get("quote", item.get("verbatim_quote"))
+            span = item.get("sentence_span")
+            if isinstance(span, list) and len(span) == 2 and all(type(i) is int for i in span):
+                sentences = source_sentences(key)
+                start, end = span
+                quote = "".join(sentences[start-1:end]).strip() if 1 <= start <= end <= len(sentences) else ""
             supported = (status == "supported" and isinstance(quote, str) and quote.strip()
                          and quote in by_id[key]["support"])
             rejected = status in ("insufficient", "contradicted") and bool(str(item.get("reason") or "").strip())
@@ -413,13 +421,16 @@ def _complete_fact_review(raw, draft, task, ask, event, index):
     instruction = """Independently review only the submitted IDs against each bound passage and task scope.
 Return decision, passed_ids, claim_checks and research_gap as an object with missing_mechanisms (list),
 source_mismatch_reason (string), suggested_action (string), and evidence_sufficient_for_repair (boolean). For each ID provide exactly one
-status (supported, insufficient or contradicted), reason, and verbatim quote from its own support.
+status (supported, insufficient or contradicted) and reason. For support select the inclusive
+sentence_span:[first_number,last_number] from that ID's numbered_evidence. Select a continuous span
+that supports the entire statement. Do not join excerpts with ellipses.
 Include only supported IDs in passed_ids. PASS requires every submitted claim to be supported.
 For a rejection name the exact unsupported phrase, the needed change and whether existing
 evidence suffices for repair. List missing mechanisms only if new evidence is needed."""
 
     def complete(ids, attempt):
         context = {"task": task, "review_scope": "omitted_claims", "requested_ids": ids,
+                   "numbered_evidence": {key: dict(enumerate(source_sentences(key), 1)) for key in ids},
                    "attempt": attempt, "facts": draft | {"claims": [by_id[key] for key in ids]}}
         reply = canonical_verdict(ask("fact_review", instruction, context))
         rows = consistent_checks(reply, ids)
@@ -619,6 +630,22 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
     reviewed = load(root / f"fact_sheet_round_{len(history) - 1}.json", {}) if history else {}
     prior_draft = reviewed.get("facts", {})
     prior_passages = reviewed.get("passages", {})
+    if (reviewed.get("review", {}).get("unresolved_review_ids") and
+            not reviewed.get("indexed_review_retry") and prior_draft and reviewed.get("raw_review")):
+        index = len(history) - 1
+        review = _complete_fact_review(reviewed["raw_review"], prior_draft, task, ask, event, index)
+        review = _check_request_coverage(review, prior_draft, task["request"], event, index)
+        reviewed = reviewed | {"review": review, "indexed_review_retry": True,
+                               "prior_review": reviewed["review"]}
+        save(root / f"fact_sheet_round_{index}.json", reviewed)
+        history[-1] = history[-1] | {"review": review, "research_gap": _gap(review, task["request"]),
+                                     "verified": review["decision"] == "PASS"}
+        save(history_path, history)
+        if review["decision"] == "PASS":
+            result = prior_draft | {"verified": True, "review": review}
+            save(frozen, result)
+            event("fact_sheet", "FROZEN", {"sha256": digest(result), "round": index})
+            return result
     gap = history[-1].get("research_gap") if history else None
     route = history[-1]["source_route"] if history else TEXTBOOK
     if route not in tier_order:
