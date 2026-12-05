@@ -643,7 +643,8 @@ class LessonRun:
             equivalent = baseline_layout and baseline_layout["source_sha256"] == layout["source_sha256"]
             if before and any(load(path, {}).get("source_sha256") == layout["source_sha256"]
                               for path in folder.parent.glob("*/compiled_layout.json")
-                              if path.parent != folder and (path.parent / "evaluation.json").exists()):
+                              if path.parent != folder and (path.parent / "evaluation.json").exists()
+                              and not load(path.parent / "evaluation.json", {}).get("review_error")):
                 raise IdenticalDiagram("Previously evaluated animation and geometry")
             if equivalent:
                 raise IdenticalDiagram("Same compiled animation and geometry")
@@ -663,6 +664,17 @@ class LessonRun:
                     if binding.get("path") and binding.get("target"):
                         failed_paths[binding["target"]] = binding["path"]
         if last and baseline_folder and before and before.get("video"):
+            for evaluated in sorted(folder.parent.glob("*/evaluation.json"), reverse=True):
+                candidate = load(evaluated, {})
+                if candidate.get("review_status") not in {"SERVICE_UNAVAILABLE", "NOT_COMPLETED"}:
+                    continue
+                pending = load(evaluated.parent / "diagram_ir.json")
+                if not pending or not candidate.get("l0", {}).get("passed"):
+                    continue
+                try:
+                    return compile_candidate(pending)
+                except ValueError:
+                    continue
             # A passing picture may still have dropped an earlier verified annotation.
             for evaluated in sorted(folder.parent.glob("*/evaluation.json"), reverse=True):
                 candidate = load(evaluated, {})
