@@ -1025,6 +1025,8 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
     semantic_feedback = None
     structure_retries = semantic_reviews = attempt = 0
     max_structure_retries, max_semantic_reviews, max_calls = 3, 3, 7
+    if task.get("budget", 45) > 45:
+        max_calls, max_structure_retries, max_semantic_reviews = 18, 8, 5
     while attempt + semantic_reviews + 2 <= max_calls:
         attempt += 1
         context = {"task": task, "facts": facts, "timing": timing, "feedback": feedback}
