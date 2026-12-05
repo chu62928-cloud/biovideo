@@ -107,18 +107,22 @@ def validate_scene_relations(timeline, known):
                       prior_scene_id=previous["scene_id"], prior_end=previous["end"],
                       current_events=events, claim_ids=sorted(claims))
             state, at = opening, 0.
+            transitions = []
             for event in events:
                 if (not isinstance(event, dict) or not _fraction(event.get("at_frac"))
                         or event["at_frac"] <= at or not _state(event.get("to_state"))
-                        or event["to_state"] == state or not isinstance(event.get("claim_id"), str)
+                        or not isinstance(event.get("claim_id"), str)
                         or event["claim_id"] not in claims):
                     issue(field + ".events", event, "ordered observable changes after the inherited opening with a scene claim",
                           entity_id=key, current_events=events, claim_ids=sorted(claims))
                     continue
-                state, at = event["to_state"], event["at_frac"]
+                at = event["at_frac"]
+                if event["to_state"] != state:
+                    transitions.append(event)
+                    state = event["to_state"]
             if state != end:
                 issue(field + ".end", end, state, entity_id=key, current_events=events, claim_ids=sorted(claims))
-            normalized[key] = row | {"opening": opening, "visible": visible, "events": events}
+            normalized[key] = row | {"opening": opening, "visible": visible, "events": transitions}
             last[key] = {"end": end, "scene_id": sid}
         if "entity_states" in contract or last:
             inherited = {key: {"opening": row["end"], "end": row["end"], "visible": False, "events": []}

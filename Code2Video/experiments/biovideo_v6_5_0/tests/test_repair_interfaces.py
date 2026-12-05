@@ -45,3 +45,16 @@ def test_indexed_evidence_keeps_full_intervening_source_text():
     review = _complete_fact_review(raw, draft, {}, ask, lambda *_: None, 0)
     assert review["decision"] == "PASS"
     assert review["claim_checks"][0]["quote"] == draft["claims"][0]["support"]
+
+
+def test_repeated_state_is_a_hold_and_cannot_certify_a_transition():
+    from biology_expert.scene_relations import validate_scene_relations
+    def check(end):
+        scene = {"scene_id": "scene_01", "observable_contract": {"claim_ids": ["a"],
+                 "entity_states": {"item": {"opening": "held", "end": end,
+                 "events": [{"at_frac": .3, "to_state": "held", "claim_id": "a"}]}}}}
+        errors = validate_scene_relations([scene], {"a"})
+        assert scene["observable_contract"]["entity_states"]["item"]["events"] == []
+        return errors
+    assert not check("held")
+    assert check("released")[0]["field"].endswith(".end")
