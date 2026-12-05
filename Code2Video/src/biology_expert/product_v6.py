@@ -744,6 +744,23 @@ class LessonRun:
                     continue
                 prior = load(prior_path)
                 aligned_prior = align_contour_timing(scene, prior)
+                # In continuous shots use an explicit prior ending pose for the same
+                # structure when the repair baseline instead restarts it shrunken.
+                if scene.get("observable_contract", {}).get("time_jump") is not True:
+                    previous_scene = next((item for item in load(self.root / "storyboard.json", {}).get("scenes", [])
+                                           if abs(item["end"] - scene["start"]) < .001), None)
+                    prior_record = self.state.data["scenes"].get((previous_scene or {}).get("scene_id"), {})
+                    if prior_record.get("passed") and prior_record.get("attempt"):
+                        previous_ir = load(self.root / prior_record["attempt"] / "diagram_ir.json", {})
+                        poses = {row["id"]: row.get("initial_state") for row in previous_ir.get("compartments", [])}
+                        poses.update({e["target_id"]: e["to_state"] for e in previous_ir.get("events", [])
+                                      if e["type"] == "compartment_transform"})
+                        opening = []
+                        for row in aligned_prior.get("compartments", []):
+                            if row.get("initial_state") == "shrunk" and poses.get(row["id"]) in {"expanded", "normal"}:
+                                row = row | {"initial_state": "normal"}
+                            opening.append(row)
+                        aligned_prior = aligned_prior | {"compartments": opening}
                 if aligned_prior != prior:
                     try:
                         return compile_candidate(aligned_prior)
