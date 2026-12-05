@@ -372,7 +372,7 @@ class DiagramCompiler:
         pieces = []
         for sign in (-1, 1):
             extent = .17 if state == "open" else 0
-            a, b = [_on_divider(self.ir, 0, self.slots[key]+sign*v) for v in (extent, .27)]
+            a, b = [_on_divider(self.ir, 0, self.slots[key]+sign*v) for v in (extent, .30)]
             pieces.append(f"Line({point(*a)}, {point(*b)}, stroke_width=9, color='#FAF9ED').set_z_index(5)")
         return f"VGroup({', '.join(pieces)})"
 
@@ -957,7 +957,7 @@ def _build_callouts(compiler):
                        for side in (-1,1) if side*shape.x >= 0]
         elif target in compiler.slots:
             slot = compiler.slots[target]
-            options = [(side, _on_divider(ir, 0., slot+direction*.27), None, 0)
+            options = [(side, _on_divider(ir, 0., slot+direction*.30), None, 0)
                        for side in (-1, 1) if ir["orientation"] == "vertical" or side*slot >= 0
                        for direction in (side, -side)]
         elif ir.get("barrier", {}).get("id") == target:
