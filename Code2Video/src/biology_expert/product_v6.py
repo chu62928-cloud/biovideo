@@ -623,6 +623,23 @@ class LessonRun:
 
         def compile_candidate(ir, *, avoid=(), proposal=None):
             trial = SharedDiagramRegistry(registry.entries)
+            if ir.get("archetype") == "split_membrane":
+                states = scene.get("observable_contract", {}).get("entity_states", {})
+                events = list(ir["events"])
+                for channel in ir.get("channels", []):
+                    changes = states.get(channel["id"], {}).get("events", [])
+                    transitions = [i for i, event in enumerate(events)
+                                   if event["type"] == "gate_change" and event["channel_id"] == channel["id"]]
+                    if len(changes) != len(transitions):
+                        continue
+                    for index, change in zip(transitions, changes):
+                        event = events[index]
+                        if event["to_gate"] != change["to_state"]:
+                            continue
+                        end = change["at_frac"]
+                        width = event["end_frac"] - event["start_frac"]
+                        events[index] = event | {"start_frac": max(0., end-width), "end_frac": end}
+                ir = ir | {"events": events}
             check_compiled_states(scene, ir)
             relation_scene = scene
             if proposal and ir["archetype"] == "split_membrane":
