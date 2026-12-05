@@ -223,6 +223,7 @@ def visual_measurements(canvas, ir, video_hash):
     layers = sorted(ir.get("compartments", ()), key=lambda row: row.get("layer_order", 0))
     if ir.get("archetype") == "nested_compartments":
         parent = {inner["id"]: outer["id"] for outer, inner in zip(layers, layers[1:])}
+        scopes.update(row["id"] for row in layers)
     wanted = {0., raw[-1]["time_s"]}
     for event in [*ir.get("events", ()), *ir.get("state_trace", {}).get("segments", ())]:
         if "start_frac" not in event:
