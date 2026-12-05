@@ -114,7 +114,7 @@ def geometry(ir, states):
                 previous = ir["compartments"][i-1]
                 clearance = .54 if previous["id"] in occupied else .10
                 margin = clearance + {"normal": 0, "expanded": -.02, "flush_to_parent": 0,
-                                      "shrunk": .13, "detached_organic": .22}[state]
+                                      "shrunk": .13, "detached_organic": .42}[state]
                 flush = (state == "flush_to_parent" or (state in {"normal", "expanded"}
                          and states[previous["id"]] == "flush_to_parent" and previous["id"] not in occupied))
                 if flush:
@@ -320,7 +320,11 @@ class DiagramCompiler:
     def outline(self, key, shape):
         row = self.rows[key]
         outer_rigid = row["mechanical_mode"] == "rigid" and row["layer_order"] == 1
-        color = bright_outline(row["color"]) if outer_rigid else row["color"]
+        color = bright_outline(row["color"])
+        if not outer_rigid:
+            # Keep the identity hue in the fill and give its silhouette local contrast.
+            light = luminance(color) < .45
+            color = "#" + "".join(f"{round(255*(v*.65 + .35*int(light))):02X}" for v in rgb(color))
         return shape_expr(shape, color, fill=0,
                           stroke=OUTER_STROKE_WIDTH if outer_rigid else INNER_STROKE_WIDTH,
                           z=7 + (len(self.states)-row["layer_order"])/10)
