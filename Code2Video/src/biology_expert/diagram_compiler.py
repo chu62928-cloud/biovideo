@@ -1025,6 +1025,16 @@ def _build_callouts(compiler):
             if getattr(compiler, "avoid_leaders", ()) or ir["archetype"] == "split_membrane":
                 for rail in sorted((2.22, -2.22, 2.6, -2.6), key=lambda y: abs(y-far[1])):
                     options.append((near, (near[0] - choice[0]*.34, rail), (far[0], rail), far))
+            def swept_paths(path, target_choice):
+                side, _, entity, height = target_choice
+                if not entity:
+                    return [path]
+                track = sorted(compiler.geometry_tracks[entity] + compiler.node_changes[entity])
+                moments = sorted({frame for start, stop, _ in track for frame in
+                                  (start, (3*start+stop)//4, (start+stop)//2, (start+3*stop)//4, stop)})
+                return [path] + [(*path[:-1], _tracked_anchor(compiler.initial_shapes[entity], track, frame,
+                                                             side, height)) for frame in moments]
+
             def legal(path):
                 if (key in getattr(compiler, "avoid_leaders", ())
                         and len(path) == len(compiler.avoid_leaders_by_target[key])
@@ -1048,6 +1058,14 @@ def _build_callouts(compiler):
                            if earlier["target_id"] != key or earlier["appear_frac"] == label["appear_frac"]
                            for a,b in zip(other,other[1:])):
                         return False
+                for _, other_label, other_choice, other_path in paths:
+                    if other_label["target_id"] == key:
+                        continue
+                    for candidate_path in swept_paths(path, choice):
+                        for previous_path in swept_paths(other_path, other_choice):
+                            if any(_crosses(a, b, c, d) for a,b in zip(candidate_path,candidate_path[1:])
+                                   for c,d in zip(previous_path,previous_path[1:])):
+                                return False
                 return True
             path = next((path for path in options if legal(path)), None)
             if not path:
