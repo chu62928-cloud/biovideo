@@ -80,6 +80,9 @@ class CallLedger:
         return max(0, remaining)
 
     def call(self, provider, purpose, scene, metadata, send, *, retryable=None):
+        reserve = getattr(self, "first_pass_reserve", {}).get(provider, 0)
+        if reserve and self.remaining(provider) <= reserve:
+            raise BudgetExhausted(f"{provider} reserved for first passes: {self.protected_scenes}")
         if self.remaining(provider, scene, purpose) == 0:
             raise BudgetExhausted(f"{provider} budget exhausted for {scene or 'task'}")
         row = {"call_id": f"v6_{len(self.rows) + 1:03}", "provider": provider, "purpose": purpose,

@@ -472,6 +472,10 @@ class DiagramCompiler:
             wave = index % event["waves"]
             begin = start + round((end-start)*.18*wave)
             stop = end - round((end-start)*.18*(event["waves"]-1-wave))
+            # Stagger complete crossings inside the authorized time window so the
+            # first wave visibly establishes direction before the final wave arrives.
+            if event["waves"] > 1 and stop - begin > 4:
+                stop = max(begin + 3, stop - round((end-start)*.24*(1-wave/(event["waves"]-1))))
             waypoints = [item.position]
             if "through_channel" in event:
                 slot = self.slots[event["through_channel"]]

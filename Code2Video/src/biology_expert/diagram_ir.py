@@ -181,7 +181,7 @@ def _short_label(text, declared, numbers=()):
     if (len(text) > 32 or not 1 <= len(words) <= 4
             or not re.fullmatch(r"[A-Za-z0-9+−-][A-Za-z0-9 .%°+/'’−-]*", text)
             or (any(c.isdigit() for c in text) and text not in declared and not (phrases and phrases <= set(numbers) and not re.search(r"\d", NUMBER.sub("", text))))):
-        raise ValueError("Expected a declared short phrase without numerical scales")
+        raise ValueError(f"Expected a declared short phrase without numerical scales: {text!r}; use 1–4 words, at most 32 characters, and only authorized numeric labels")
 
 
 def _validate_trace(trace, declared, numbers):

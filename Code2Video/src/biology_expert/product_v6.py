@@ -161,14 +161,25 @@ class LessonRun:
                 raise ValueError("Storyboard does not match the frozen facts")
             stage = "render_and_review"
             scenes = storyboard["scenes"]
-            for index, scene in enumerate(scenes):
-                self.future_generated_scenes = sum(
-                    later["modality_route"] == GENERATIVE
-                    and not self.state.data["scenes"].get(later["scene_id"], {}).get("passed")
-                    for later in scenes[index + 1:]
-                )
+            ledger = self.models.ledger
+            try:
+                for index, scene in enumerate(scenes):
+                    pending = [later for later in scenes[index+1:] if not self.state.data["scenes"]
+                               .get(later["scene_id"], {}).get("video")]
+                    generated = sum(later["modality_route"] == GENERATIVE for later in pending)
+                    ledger.first_pass_reserve = {"deepseek": len(pending) * 2 + generated,
+                                                 "qwen": len(pending) + generated,
+                                                 "wan_t2i": generated, "wan_i2v": generated}
+                    ledger.protected_scenes = [later["scene_id"] for later in pending]
+                    self.future_generated_scenes = generated
+                    self.run_scene(self.with_entity_anchors(scene | {"visual_morphology_reference": blueprint}),
+                                   facts, first_pass=True)
+            finally:
+                ledger.first_pass_reserve = {}
+                self.future_generated_scenes = 0
+            for scene in sorted(scenes, key=lambda row: bool(self.state.data["scenes"]
+                                .get(row["scene_id"], {}).get("video"))):
                 self.run_scene(self.with_entity_anchors(scene | {"visual_morphology_reference": blueprint}), facts)
-            self.future_generated_scenes = 0
             self.dispatch_diagram_followups(scenes, facts, blueprint)
             if any(self.state.data["scenes"].get(s["scene_id"], {}).get("video") for s in scenes):
                 stage = "stitch"
@@ -270,7 +281,7 @@ class LessonRun:
         path = self.root / candidate[path_key]
         return path.is_file() and candidate.get(digest_key) == digest(path)
 
-    def run_scene(self, scene, facts):
+    def run_scene(self, scene, facts, *, first_pass=False):
         sid = scene["scene_id"]
         working = self.state.data["scenes"].get(sid)
         if working and (not working.get("video")
@@ -279,6 +290,14 @@ class LessonRun:
         if working and working["passed"]:
             return working
         scene_dir = self.root / "scenes" / sid
+        if first_pass:
+            if working:
+                return working
+            initial = self.evaluate(scene, facts, scene_dir / "initial", load(scene_dir / "prior_feedback.json"))
+            self.state.commit(sid, initial)
+            self.state.event("first_pass", "EVALUATED", {"video": initial.get("video"),
+                             "protected_scenes": getattr(self.models.ledger, "protected_scenes", [])}, sid)
+            return initial
         if working and l1_schema_needs_recheck(working, scene) and (
             self.models.ledger.remaining("qwen", sid, "l1_review")
         ):
@@ -580,6 +599,12 @@ class LessonRun:
             self.state.event("diagram_ir", "COMPILED", info, sid)
             return code
 
+        if baseline_layout and before:
+            for issue in ((before.get("l0") or {}).get("in_canvas") or {}).get("issues", []):
+                for key in issue.get("object_ids", []):
+                    binding = baseline_layout["leaders"].get(key, {})
+                    if binding.get("path") and binding.get("target"):
+                        failed_paths[binding["target"]] = binding["path"]
         if failed_paths and last is not None:
             try:
                 ir = preflight_diagram_contract(last, scene, complete_labels=True, facts=facts)
