@@ -173,7 +173,7 @@ def apply_relation_repair(proposal, targets, reply):
         contract = scene["observable_contract"]
         state_rows = contract["entity_states"] | {key: state}
         changes = {field: row[field] for field in ("states", "captions") if field in row}
-        text = {field: row[field] for field in ("initial_state", "visible_action", "end_state") if field in row}
+        text = {field: row[field] for field in ("initial_state", "visible_action", "end_state", "time_jump") if field in row}
         updated[index] = scene | changes | {"observable_contract": contract | text | {"entity_states": state_rows}}
     if seen != set(allowed):
         raise ValueError("Missing repair for a requested entity")

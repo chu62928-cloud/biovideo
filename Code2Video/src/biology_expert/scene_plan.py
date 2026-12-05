@@ -1039,12 +1039,12 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         if state_targets:
             state_claims = {key for target in state_targets for finding in target["findings"]
                             for key in finding.get("claim_ids", [])}
-            repair_context = {"targets": state_targets, "claims": [row for row in facts["claims"]
+            repair_context = {"pending_semantic_feedback": semantic_feedback, "targets": state_targets, "claims": [row for row in facts["claims"]
                               if row["id"] in state_claims], "attempt": attempt}
             repair_prompt = (
                 "Return repairs:[{scene_id,entity_id,state:{opening,end,visible,events:[{at_frac,to_state,claim_id}]}}]. "
                 "Copy each current_state, then edit only the identified transitions. An opening may inherit. "
-                "Add only visible fact-supported events. Include dependent caption or scene text only when needed."
+                "If a recap explicitly resets time, set time_jump=true and describe that reset in initial_state. Align visible_action and end_state with the state record. Add only visible fact-supported events. Include dependent caption or scene text only when needed."
             )
             for correction in range(2):
                 reply = ask("scene_plan_relation_repair", repair_prompt, repair_context)
@@ -1083,13 +1083,15 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
                                                   task["backend"], ceiling, require_mixed=require_mixed, budget_config=limits,
                                                   duration_range=duration_range)
         except PlanStructureError as error:
+            if semantic_feedback and state_targets == [] and all(e.get("entity_id") for e in error.errors):
+                max_calls = max(max_calls, 9)
             feedback = {"kind": "structure", "scene_id": error.scene_id, "field": error.field,
                         "message": str(error), "errors": error.errors}
             if last_valid_proposal is not None:
                 feedback["prior_semantic_feedback"] = semantic_feedback
                 feedback["instruction"] = (
                     "Use the last structurally valid previous_proposal as the revision baseline. "
-                    "Preserve its verified structure and address the pending semantic feedback."
+                    "Preserve its verified structure and address the pending semantic feedback. For a recap returning to an earlier time, explicitly declare time_jump=true in observable_contract and show the time reset in the scene."
                 )
             quota_error = next((row for row in error.errors if row["field"] == "max_generative_scenes"), None)
             if quota_error:
