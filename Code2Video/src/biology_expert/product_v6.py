@@ -227,6 +227,9 @@ class LessonRun:
                                          for row in working.get("relation_observations", [])))
             if contour_retry:
                 folder = folder.parent / "contour_timing_repair"
+                previous = load(folder / "evaluation.json", {})
+                if previous and not previous.get("video") and not (folder / "compiled_layout.json").exists():
+                    folder = folder.parent / "contour_timing_only"
             details = {"previous_attempt": working.get("attempt"), "attempt": self.relative(folder)}
             category = working.get("defect_category")
             route = repair_route(category, scene)
