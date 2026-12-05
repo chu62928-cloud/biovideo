@@ -1110,11 +1110,11 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
                     event("scene_plan", "DUPLICATE_PROPOSAL", {"attempt": attempt, "sha256": proposal_hash})
             if event:
                 event("scene_plan", "REJECTED", {"attempt": attempt, **feedback})
-            if structure_retries >= max_structure_retries or attempt + semantic_reviews + 2 > max_calls:
+            if (structure_retries >= max_structure_retries and not relation_targets(error.errors, normalized)) or attempt + semantic_reviews + 2 > max_calls:
                 raise
             structure_retries += 1
             if isinstance(proposal, dict) and proposal:
-                last_invalid_proposal = proposal
+                last_invalid_proposal = normalized
             previous_hash = proposal_hash
             continue
 
