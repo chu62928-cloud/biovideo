@@ -917,6 +917,7 @@ def _shape_anchor(shape, side, fraction):
 def presentation_callouts(ir, relations, seconds):
     required = {entity for relation in relations if relation["kind"] == "leader"
                 for entity in relation["entities"]}
+    required.update(event["channel_id"] for event in ir.get("events", []) if event["type"] == "gate_change")
     symbols = {row["id"]: row["label"].strip().casefold() for row in ir["particle_populations"]}
     labels = [row for row in ir["callouts"] if row["target_id"] in required or
               symbols.get(row["target_id"]) != row["text"].strip().casefold()]

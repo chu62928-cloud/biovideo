@@ -228,7 +228,7 @@ def align_contour_timing(scene, ir):
             continue
         target, parent = relation["entities"]
         state = contract.get("entity_states", {}).get(target, {})
-        if parents.get(target) != parent or not state:
+        if parents.get(target) != parent:
             continue
         pose = "flush_to_parent" if relation["kind"] == "contact" else "detached_organic"
         matching = [event for event in events if event.get("target_id") == target
@@ -236,16 +236,15 @@ def align_contour_timing(scene, ir):
         if len(matching) != 1:
             continue
         event = matching[0]
-        if state["opening"] == state["end"] and not state["events"] and relation["kind"] == "contact":
+        if state and state["opening"] == state["end"] and not state["events"] and relation["kind"] == "contact":
             if any(other is not event and other.get("type") == "compartment_transform"
                    and other.get("target_id") == target for other in events):
                 continue
             regions = [row | {"initial_state": pose} if row["id"] == target else row for row in regions]
             events.remove(event)
-        elif any(change["at_frac"] == relation["start_frac"] and change["to_state"] == state["end"]
-                 and change["claim_id"] == relation["claim_id"] for change in state["events"]):
+        elif relation["start_frac"] > 0:
             stop = relation["start_frac"]
-            if event["start_frac"] <= stop < event["end_frac"] and stop > 0:
+            if stop < event["end_frac"]:
                 start = max(0, stop - (event["end_frac"] - event["start_frac"]))
                 events[events.index(event)] = event | {"start_frac": start, "end_frac": stop}
     for target, state in contract.get("entity_states", {}).items():
@@ -359,6 +358,7 @@ def check_compiled_states(scene, ir):
             actual = [e for e in ir["events"] if e["type"] == event_type and e[target] == key]
             expected = contract["events"]
             if (row[initial] != contract["opening"] or len(actual) != len(expected)
-                    or any(a[outcome] != b["to_state"] or abs(a["end_frac"] - b["at_frac"]) > .05
+                    or any(a[outcome] != ("closed" if fields == "channels" and b["to_state"] == "inactivated" else b["to_state"])
+                           or abs(a["end_frac"] - b["at_frac"]) > .05
                            for a, b in zip(actual, expected))):
                 raise ValueError(f"Diagram state for {key} must match inherited opening and declared event times")
