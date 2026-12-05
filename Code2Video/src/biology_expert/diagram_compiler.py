@@ -318,11 +318,11 @@ class DiagramCompiler:
 
     def shape(self, key, shape):
         base_color = self.rows[key]["color"]
-        color, opacity = self.shades.get(key, (base_color, None))
+        color, opacity = self.shades.get(key, (self.rows[key].get("interior_color", base_color), None))
         if self.ir["archetype"] == "split_membrane":
             fill = Shape(shape.kind, shape.x, shape.y, shape.width-.045, shape.height-.045)
             return shape_expr(fill, color, fill=.36 if opacity is None else opacity, stroke=0, z=0)
-        return (shape_expr(shape, base_color, fill=1 if key in self.states else .54, stroke=0 if key in self.states else 4, z=self.rows[key].get("layer_order", 1))
+        return (shape_expr(shape, color, fill=1 if key in self.states else .54, stroke=0 if key in self.states else 4, z=self.rows[key].get("layer_order", 1))
                 + (f".set_fill({norm_color(color)}, {opacity})" if opacity is not None else ""))
 
     def outline(self, key, shape):

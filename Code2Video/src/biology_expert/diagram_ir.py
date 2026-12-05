@@ -68,7 +68,7 @@ Choose one archetype:
   channels [{id,label,color,initial_gate:open|closed}]. The first side is left or top.
 - molecular_interaction: nodes [{id,label,role:catalyst|substrate|regulator|product|
   complex,shape:rounded_rect|ellipse|circle|triangle|square|diamond,color}].
-Use #RRGGBB colors. Optional particle_populations [{id,label,shape:circle|triangle|
+A nested contour can specify interior_color when its enclosed material has a distinct declared color. Keep color for the outline. Use #RRGGBB colors. Optional particle_populations [{id,label,shape:circle|triangle|
 square|diamond,color,host_id,count:4..16,permeant:bool,bound_to_host:bool}].
 Optional opening_counts maps canonical host IDs to positive integers adding up to count. Use it for populations initially visible in multiple regions. Read previous_render for the ending distribution, orientation and gate states of the last scene. Preserve identifiable regions or declare a fact-supported change of view or condition. Default binding is true for impermeant interior
 populations. Keep total populations small. Events [{id,type,start_frac,end_frac,...}]
@@ -331,7 +331,10 @@ def _normalize_references(ir):
                 value = row.get(field)
                 if not isinstance(value, str):
                     continue
-                row[field] = resolve(value)
+                try:
+                    row[field] = resolve(value)
+                except ValueError as error:
+                    raise ValueError(f"{group}[{index}].{field}: {error}") from error
             if group == "particle_populations":
                 _map_opening_hosts(row, resolve)
 
@@ -497,10 +500,12 @@ def validate_diagram_ir(value, *, style_guide=(), numbers=()):
         rows = _rows(ir["compartments"], 1 if nested else 2, 6 if nested else 2, "compartments")
         for row in rows:
             _fields(row, common | ({"layer_order", "shape", "mechanical_mode"} if nested else set()),
-                    {"initial_state"} if nested else set(), "compartment")
+                    {"initial_state", "interior_color"} if nested else set(), "compartment")
             register(row)
             compartments[row["id"]] = row
             if nested:
+                if "interior_color" in row:
+                    _color(row["interior_color"])
                 _choice(row["shape"], {"rounded_rect", "ellipse"}, "shape")
                 _choice(row["mechanical_mode"], {"rigid", "deformable", "scalable"}, "mechanical_mode")
                 _choice(row.setdefault("initial_state", "normal"), STATES, "initial_state")

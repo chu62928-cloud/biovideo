@@ -394,8 +394,8 @@ visual encodings do not imply invented measurements. For uncertainty use a local
 
         prompt += "\n" + ROLE_GUIDANCE
     if measurements:
-        # Expose the appropriate observable for the relation at the sampled time.
-        # Full raw dimensions remain available in the persisted probe report.
+        # Annotate the measured geometry with its physical units and independent
+        # painted-edge evidence, preserving the observations the critic may dispute.
         measurements = json.loads(json.dumps(measurements))
         for version in measurements.values():
             if not isinstance(version, dict):
@@ -407,8 +407,10 @@ visual encodings do not imply invented measurements. For uncertainty use a local
                     continue
                 for sample in samples:
                     if row["start_frac"]*duration <= sample["time_s"] <= row["end_frac"]*duration:
-                        for entity in row["entities"]:
-                            sample.get("geometry", {}).pop(entity, None)
+                        entry = sample.get("geometry", {}).get(row["entities"][0], {})
+                        if "parent_box_edge_gaps" in entry:
+                            entry["centerline_box_gaps_scene_units"] = entry.pop("parent_box_edge_gaps")
+                        entry["painted_contour_report_id"] = row["id"]
         prompt += ("\nCanvas y increases upwards. Read a label by its leader endpoint. Stable identity "
                    "labels may be introduced in sequence unless the plan explicitly requires simultaneous "
                    "display at opening. Compare each frame with its own timestamp. ")
