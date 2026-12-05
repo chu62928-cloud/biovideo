@@ -1045,7 +1045,7 @@ class LessonRun:
             l0["passed"] = False
             l0["category"] = l0["category"] or "LAYOUT"
         save(folder / "l0.json", l0)
-        sheet = sample_sheet(movie, scene, folder / "contact_sheet.jpg", tile_width=960)
+        sheet = sample_sheet(movie, scene | {"review_tile_width": 960}, folder / "contact_sheet.jpg")
         record = {**({"entity_visual_anchor": scene["entity_visual_anchor"]} if scene.get("entity_visual_anchor") else {}),
                   "passed": False, "video": self.relative(movie), "video_sha256": digest(movie),
                   "contact_sheet": self.relative(sheet), "raw": self.relative(raw), "render_mode": mode,
@@ -1118,7 +1118,7 @@ class LessonRun:
                             and all(type(v) in (int, float) for v in window)
                             and 0 <= window[0] < window[1] <= scene["duration"]):
                         window = None
-                    detail = sample_sheet(movie, scene, folder / "disputed_detail.jpg", window, tile_width=960)
+                    detail = sample_sheet(movie, scene | {"review_tile_width": 960}, folder / "disputed_detail.jpg", window)
                     board = full_review_sheet(sheet, detail, folder / "contact_sheet_independent.jpg")
                     recheck = critic(self.models, current, facts, board, movie, supplement=supplement, **kwargs)
                     if recheck.get("video_sha256") != record["video_sha256"]:

@@ -964,7 +964,8 @@ def _build_callouts(compiler):
     text_labels = {label["text"].casefold() for label in callouts}
     for event in events.values():
         if event["type"] == "boundary_forces" and event.get("label") and event["id"] not in labelled and event["label"].casefold() not in text_labels:
-            callouts.append({"target_id": event["id"], "text": event["label"], "appear_frac": event["start_frac"]})
+            callouts.append({"target_id": event["id"], "text": event["label"], "appear_frac": event["start_frac"],
+                             "stop_frac": event["end_frac"]})
     merged = {}
     for label in sorted(callouts, key=lambda row: (row["appear_frac"], row["text"])):
         group = merged.setdefault(label["target_id"], [])

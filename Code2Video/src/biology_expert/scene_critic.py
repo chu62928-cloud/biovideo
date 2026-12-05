@@ -152,7 +152,7 @@ def contact_sheet(items, target, columns=2, *, crop=None, frame_indices=None, ti
     return target
 
 
-def sample_sheet(video, scene, target, window=None, *, tile_width=480):
+def sample_sheet(video, scene, target, window=None):
     start, end = window or (0, scene["duration"])
     times = [start + (end-start)*part for part in (.025, .34, .66, .986)]
     # Read presentation times from the video stream, including variable-rate and short final frames.
@@ -170,7 +170,7 @@ def sample_sheet(video, scene, target, window=None, *, tile_width=480):
     tiles = [{"id": f"FULL {i}", "view": "full", "time_s": round(t, 4)} for i,t in enumerate(times, 1)]
     result = contact_sheet([(video, t, f"{row['id']} | {scene['scene_id']} | {t:.2f} s")
                             for row,t in zip(tiles,times)], target, frame_indices=indices,
-                           tile_width=tile_width)
+                           tile_width=scene.get("review_tile_width", 480))
     Path(target).with_suffix(".tiles.json").write_text(json.dumps(tiles))
     return result
 
