@@ -72,7 +72,7 @@ def cut_media(tmp_path):
 
 
 @pytest.mark.parametrize("mode,expected", [("continuous", "PASS"), ("cue", "PASS"), ("missing_cue", "REVISE"),
-                                           ("incomplete", "UNMEASURED"), ("error", "UNMEASURED"),
+                                           ("incomplete", "UNMEASURED"), ("reversed", "UNMEASURED"), ("error", "UNMEASURED"),
                                            ("instrument_reset", "REVISE")])
 def test_encoded_boundary_and_fail_closed(cut_media, tmp_path, mode, expected):
     movie, scenes, clips = cut_media
@@ -81,9 +81,15 @@ def test_encoded_boundary_and_fail_closed(cut_media, tmp_path, mode, expected):
                                                             "cue": "Later"}}
     class Reviewer:
         def vision(self, purpose, prompt, image, scene, *, references):
-            assert Image.open(image).getpixel((20, 20))[0] > 245
-            assert Image.open(references[0]).getpixel((20, 20))[2] > 245
+            board = Image.open(image)
+            assert not references and board.getpixel((20, 68))[0] > 245
+            assert board.getpixel((180, 68))[2] > 245
             review = reviewed()
+            from biology_expert.state import digest
+            review["frame_tags"] = [f"{role}-{n}-{digest(image.parent / f'frame_{n:06}.png')[:5]}"
+                                    for role, n in (("BEFORE", 3), ("AFTER", 4))]
+            if mode == "reversed":
+                review["frame_tags"].reverse()
             if mode == "error":
                 raise ConnectionError("offline")
             if mode == "incomplete":

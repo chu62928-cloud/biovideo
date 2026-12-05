@@ -1,5 +1,5 @@
 """Compile validated diagrams to bounded, audited Manim scenes."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from itertools import product
 import math
@@ -100,7 +100,7 @@ def geometry(ir, states):
     if archetype == "nested_compartments":
         result = {}
         parent = Shape("rounded_rect", 0, 0, 4.4, 3)
-        occupied = {r["host_id"] for r in ir["particle_populations"]}
+        occupied = {host for r in ir["particle_populations"] for host in r.get("opening_counts", {r["host_id"]: r["count"]})}
         occupied.update(e[k] for e in ir["events"] if e["type"] == "flux" for k in ("from_host", "to_host"))
         radial_budget = sum(.54 if row["id"] in occupied else .10 for row in ir["compartments"][:-1])
         height_budget = max(3., 2*radial_budget + .7)
@@ -118,7 +118,9 @@ def geometry(ir, states):
                 if state in {"normal", "shrunk", "expanded"} and parent.kind == "rounded_rect" and kind == "ellipse":
                     # The corners of a rectangular host remain available for markers even
                     # when an elliptical child approaches the central edges.
-                    margin = min(margin, {"shrunk": .26, "normal": .10, "expanded": .05}[state])
+                    corner_margin = ({"expanded": .18, "normal": .32, "shrunk": .64}
+                                     if previous["id"] in occupied else {"shrunk": .26, "normal": .10, "expanded": .05})
+                    margin = min(margin, corner_margin[state])
                 flush = (state == "flush_to_parent" or (state in {"normal", "expanded"}
                          and states[previous["id"]] == "flush_to_parent" and previous["id"] not in occupied))
                 if flush:
@@ -267,6 +269,7 @@ class DiagramCompiler:
         self.shades = {}
         self.representatives = set()
         self.fixed = {}
+        self.opening_positions = {}
         self.destinations = {}
         self.movers = set()
         self.force_anchors = {}
@@ -437,11 +440,18 @@ class DiagramCompiler:
 
     def build_particles(self):
         for row in self.ir["particle_populations"]:
-            for index in range(row["count"]):
-                host = row["host_id"]
+            counts = row.get("opening_counts", {row["host_id"]: row["count"]})
+            hosts = [host for host, count in counts.items() for _ in range(count)]
+            offsets = Counter()
+            for index, host in enumerate(hosts):
                 name = f"particle_{len(self.particles)}"
                 radius = self.radius
-                if name in self.fixed:
+                observed = self.opening_positions.get(row["id"], {}).get(host, [])
+                slot = offsets[host]
+                offsets[host] += 1
+                if len(observed) == counts[host]:
+                    p = tuple(observed[slot])
+                elif name in self.fixed:
                     p, radius = self.fixed[name]
                 else:
                     occupied = [item.position for item in self.particles] + [p for p, _ in self.fixed.values()]
@@ -455,7 +465,7 @@ class DiagramCompiler:
                 self.particles.append(Particle(name, row, host, p, radius))
 
     def schedule(self, start, end, expression):
-        target = re.match(r"(?:(?:Transform|GrowArrow|FadeIn)\()?([a-zA-Z_]\w*)", expression)[1]
+        target = re.match(r"(?:(?:Transform|GrowArrow|FadeIn|FadeOut)\()?([a-zA-Z_]\w*)", expression)[1]
         self.actions[target].append((start, end, expression))
 
     def flux(self, event, start, end):
@@ -542,7 +552,12 @@ class DiagramCompiler:
             self.add_shape(name, f"Arrow({point(*a)}, {point(*b)}, buff=0, stroke_width=4.5, "
                                  f"color={norm_color(color)}, tip_length=.17, max_tip_length_to_length_ratio=.35).set_z_index(14)", False)
             self.force_objects[event["id"]].append(name)
-            self.schedule(start, min(end, start+5), f"FadeIn({name})")
+            if start == 0:
+                self.initial.append(name)
+            else:
+                self.schedule(start, min(end, start+5), f"FadeIn({name})")
+            if end < self.frames:
+                self.schedule(max(start+1, end-1), end, f"FadeOut({name})")
             if ux:
                 self.force_anchors.setdefault(event["id"], []).append((ux, ((a[0]+b[0])/2, (a[1]+b[1])/2), None, 0))
             elif not any(nx for nx, _ in normals):
@@ -641,6 +656,7 @@ class DiagramCompiler:
         self.build_callouts()
         if self.leaders and self.particles:
             final = DiagramCompiler(self.ir, self.frames/30, self.relations)
+            final.opening_positions = self.opening_positions
             final.callouts = self.callouts
             final.leaders = self.leaders.copy()
             final.fixed = {p.name: (p.position, p.radius) for p in self.opening_particles
@@ -841,7 +857,7 @@ class DiagramCompiler:
         self.emit(f"    lag_ratio=0), run_time={self.frames/30:.8f})")
 
 
-def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=(), relations=(), avoid_leaders=(), use_symbol_legend=False):
+def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=(), relations=(), avoid_leaders=(), use_symbol_legend=False, opening_positions=None):
     normalized = validate_diagram_ir(ir, style_guide=style_guide)
     if normalized["archetype"] == "unsupported":
         raise DiagramLayoutError("Unsupported diagram archetype")
@@ -867,6 +883,7 @@ def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=
         if normalized["archetype"] != "nested_compartments" or target not in layers or layers.index(target) == 0 or layers[layers.index(target)-1] != parent:
             raise DiagramLayoutError(f"Contour relationship {relation['id']} needs directly nested outlines")
     compiler = DiagramCompiler(normalized, expected_duration, relations)
+    compiler.opening_positions = opening_positions or {}
     if use_symbol_legend:
         compiler.callouts = presentation_callouts(normalized, relations, expected_duration)
     compiler.avoid_leaders_by_target = dict(avoid_leaders)
@@ -1037,7 +1054,7 @@ def _build_callouts(compiler):
             key = label["target_id"]
             permitted = set(crossings.get(key, ()))
             # A representative marker is drawn within its declared host.
-            permitted.update(p.row["host_id"] for p in compiler.opening_particles
+            permitted.update(p.host for p in compiler.opening_particles
                              if p.row["id"] == key and p.position == far)
             if ir["archetype"] == "nested_compartments" and key not in crossings:
                 # Preserve the existing nested-label convention during local reroutes:

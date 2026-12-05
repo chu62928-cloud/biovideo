@@ -940,7 +940,11 @@ observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_
 For an incoming cut that changes condition, viewpoint, restarts time or skips ahead, declare
 observable_contract.transition={kind:condition_change|view_change|replay|time_jump,
 allowed_change:string,cue:string}. Use a short, specific viewer-facing cue in the lesson language.
-Carry all unaffected state through the cut. For ordinary continuity omit transition.
+For condition changes, changed_population_ids may list only populations whose quantity or region
+is explicitly changed by the declared condition and supported by frozen facts. Carry all unaffected
+state through the cut. For ordinary continuity omit transition. Align the first frame of every
+caption or state label asserting an outcome with the observable event. When a later shot shows
+a process again from its earlier state at a new scale, declare replay and visibly cue the reset.
 Compose around the mechanism and its smallest important feature. Use a compact stable symbol key
 for repeated identities and reserve simultaneous leaders for spatial relationships.
 Choose any allowed_scene_counts value from timing. Use integer durations within

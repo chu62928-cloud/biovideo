@@ -844,8 +844,13 @@ def preflight_diagram_contract(ir, scene, *, complete_labels=False, facts=None):
     signals = r"\b(?:trace|curve|axes|line graph|plot|indicator|bar|meter|gauge|scale|ticks?)\b"
     positive = [clause for clause in clauses if re.search(signals, clause, re.I)
                 and not re.search(r"\b(?:no|without)\s+(?:a |any )?" + signals, clause, re.I)]
-    required_trace = bool(positive)
-    indicator = any(re.search(r"\b(?:indicator|bar|meter|gauge)\b", clause, re.I) for clause in positive)
+    # A qualitative moving level marker is an instrument. A free particle or object
+    # also called a marker does not, on its own, authorize an extra plot.
+    level_marker = any(re.search(r"\bmarker\b.{0,60}\b(?:threshold|level|peak)\b|"
+                                 r"\b(?:threshold|level)\b.{0,30}\bmarker\b", clause, re.I)
+                       for clause in clauses if not re.search(r"\b(?:no|without)\b.{0,24}\bmarker\b", clause, re.I))
+    required_trace = bool(positive) or level_marker
+    indicator = level_marker or any(re.search(r"\b(?:indicator|bar|meter|gauge)\b", clause, re.I) for clause in positive)
     claim_ids = set(contract.get("claim_ids", ()))
     claims = [row for row in (facts or {}).get("claims", []) if row.get("id") in claim_ids]
     def texts(value):

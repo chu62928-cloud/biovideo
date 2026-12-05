@@ -301,7 +301,7 @@ class PhaseModels:
             raise ValueError("Expected a structured image review")
         if purpose == "cut_continuity":
             from .video_continuity import verdict
-            if verdict(value) == "UNMEASURED":
+            if verdict(value) == "UNMEASURED" or not value.get("frame_tags"):
                 return value
         save(cached, value)
         return value

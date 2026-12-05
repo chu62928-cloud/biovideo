@@ -2,7 +2,9 @@
 import json
 import subprocess
 
-from .overlay_composer import ffmpeg
+from PIL import Image, ImageDraw
+
+from .overlay_composer import ffmpeg, font
 from .state import digest
 from .v6_state import load, save
 
@@ -13,6 +15,11 @@ TRANSITIONS = {"condition_change", "view_change", "replay", "time_jump"}
 def transition_problem(value):
     if not isinstance(value, dict) or value.get("kind") not in TRANSITIONS:
         return "declare a condition_change, view_change, replay or time_jump"
+    if "changed_population_ids" in value:
+        changed = value["changed_population_ids"]
+        if (value["kind"] != "condition_change" or not isinstance(changed, list)
+                or any(not isinstance(key, str) or not key.strip() for key in changed)):
+            return "changed_population_ids requires a list of entity IDs on a condition change"
     for field in ("allowed_change", "cue"):
         if not isinstance(value.get(field), str) or not value[field].strip():
             return f"transition.{field} requires visible, specific text"
@@ -71,6 +78,23 @@ def observed_indicator(candidate, root, opening):
                 "time_s": sample["time_s"]}
 
 
+def cut_board(images, path, frames):
+    tags = []
+    panels = []
+    for image, role, index in zip(images, ("BEFORE", "AFTER"), frames):
+        with Image.open(image) as source:
+            panels.append(source.convert("RGB"))
+        tags.append(f"{role}-{index}-{digest(image)[:5]}")
+    width, height = panels[0].size
+    board = Image.new("RGB", (2*width, height+48), "#162234")
+    draw = ImageDraw.Draw(board)
+    for column, (panel, tag) in enumerate(zip(panels, tags)):
+        board.paste(panel, (column*width, 48))
+        draw.text((column*width+4, 6), tag, fill="white", font=font(24))
+    board.save(path)
+    return tags
+
+
 def review_cuts(movie, scenes, clips, folder, models, *, indicators=None):
     folder.mkdir(parents=True, exist_ok=True)
     report = {"movie_sha256": digest(movie), "cuts": [], "passed": False}
@@ -101,8 +125,7 @@ def review_cuts(movie, scenes, clips, folder, models, *, indicators=None):
                     context["observed_indicator"] = {"end": markers[0], "opening": markers[1],
                         "coordinates": "Same fixed vertical instrument, up is increasing, scene units."}
                 row["context"] = context
-                prompt = """Audit this single cut in a science lesson. Two actual images follow in order:
-last frame, then first frame. Read each picture independently. Text below states intentions only.
+                prompt = """Audit this single cut in a science lesson. Compare the outgoing final frame to the incoming opening frame. Read each picture independently. Text below states intentions only.
 Compare distribution (which marker shapes/colors are in which regions), structure (position,
 identity, pose and opening), indicator (marker vs reference level), and transition_cue.
 For each dimension describe concrete BEFORE and AFTER image observations. Flag unexplained resets
@@ -111,11 +134,26 @@ condition change only for the affected properties, when clear to a viewer from t
 Changing titles alone does not explain a reset. Ordinary motion, reframing or an entity outside
 the new field of view is not itself a reset. For a continuous cut with no discontinuity,
 transition_cue may PASS with observations. Use ABSENT only if the dimension is visibly
-inapplicable, UNCERTAIN for unreadable evidence. Return JSON {checks:{distribution,structure,
+inapplicable, UNCERTAIN for unreadable evidence. Return JSON {frame_tags:[leftTag,rightTag],checks:{distribution,structure,
 indicator,transition_cue},fix:string}. Each check is {status:PASS|FAIL|UNCERTAIN|ABSENT,
 before:string,after:string}. If a defect exists give the specific object, state and correction
 needed in the incoming scene. Context: """ + json.dumps(context, ensure_ascii=False)
-                review = models.vision("cut_continuity", prompt, images[0], None, references=images[1:])
+                board = folder / f"cut_{boundary:06}.png"
+                tags = cut_board(images, board, row["frames"])
+                row["ordered_board"] = {"file": board.name, "sha256": digest(board), "tags": tags}
+                prompt += ("\nOne side-by-side evidence board. LEFT = outgoing BEFORE. RIGHT = incoming AFTER. "
+                           "Read the full tags printed above the pictures. Return frame_tags:[leftTag,rightTag]. "
+                           "Write all before observations about LEFT and after observations about RIGHT. "
+                           "Use the printed scene titles to anchor observations. Treat labels as annotations "
+                           "and instruments as instruments. Use the actual direction left to right for the fix.")
+                review = models.vision("cut_continuity", prompt, board, None, references=())
+                if isinstance(review, dict) and "frame_tags" not in review:
+                    review = models.vision("cut_continuity", prompt + "\nThe prior response omitted frame_tags. "
+                                          "Transcribe both tags as the first field, then independently reassess.",
+                                          board, None, references=())
+                if review.get("frame_tags") != tags:
+                    row.update(review=review, error="Evidence order not verified")
+                    continue
                 row.update(review=review, status=verdict(review))
                 if comparable and transition is None and abs(markers[0]["y"]-markers[1]["y"]) > max(
                         m["height"] for m in markers):

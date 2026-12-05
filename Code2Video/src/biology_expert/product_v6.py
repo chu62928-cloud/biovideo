@@ -23,6 +23,8 @@ from .transport import http_status
 from .v6_models import BudgetExhausted, PhaseModels, decode_diagram_response
 from .textbook_figures import build_morphology_reference, scoped_references
 from .v6_research import freeze_facts, research_scene_gap
+from .cut_revision import revise_cut_plan
+from .cut_state import closing_state, inherit_opening, observed_positions
 from .video_continuity import observed_indicator, review_cuts
 from .v6_state import RunState, TERMINAL, advance_working, load, save
 from .visual_spec import VisualSpecCompiler
@@ -161,7 +163,8 @@ class LessonRun:
             if storyboard["fact_sheet_sha256"] != digest(facts):
                 raise ValueError("Storyboard does not match the frozen facts")
             stage = "render_and_review"
-            scenes = storyboard["scenes"]
+            storyboard = self.active_storyboard(storyboard)
+            scenes = list(storyboard["scenes"])
             ledger = self.models.ledger
             try:
                 for index, scene in enumerate(scenes):
@@ -593,6 +596,30 @@ class LessonRun:
         return len((current.get("in_canvas") or {}).get("issues", [])) < len(
             (previous.get("in_canvas") or {}).get("issues", []))
 
+    def prior_cut_state(self, scene):
+        board = load(self.root / "storyboard.json", {})
+        order = [s["scene_id"] for s in board.get("scenes", [])]
+        if scene["scene_id"] not in order or order[0] == scene["scene_id"]:
+            return {}
+        sid = order[order.index(scene["scene_id"])-1]
+        candidate = self.state.data["scenes"].get(sid, {})
+        if not candidate.get("passed") or not candidate.get("raw") or not self.valid_artifact(candidate, "video", "video_sha256"):
+            return {}
+        raw_dir = (self.root / candidate["raw"]).parent
+        visual = load(raw_dir / "visual.json", {})
+        if visual.get("raw") != candidate["raw"] or not self.valid_artifact(visual, "raw", "raw_sha256"):
+            return {}
+        settings = load(raw_dir / "canvas_audit_settings.json", {})
+        declaration = settings.get("declaration") or {}
+        end = closing_state(declaration)
+        if end.get("archetype") == "split_membrane":
+            samples = load(raw_dir / "render_canvas_l0.json", {}).get("visual_samples", [])
+            if samples:
+                end["positions"] = observed_positions(samples[-1], end["populations"])
+        return {"scene_id": sid, "video_sha256": candidate["video_sha256"],
+                "raw_sha256": visual["raw_sha256"], "declaration_sha256": digest(declaration),
+                "diagram_end": end}
+
     def generate_diagram_ir(self, scene, facts, folder, before):
         sid = scene["scene_id"]
         registry_path = self.diagram_registry_path
@@ -615,6 +642,7 @@ class LessonRun:
         if last is None:
             candidates = sorted(folder.parent.glob("*/diagram_ir.json"), key=lambda path: path.stat().st_mtime_ns)
             last = load(candidates[-1]) if candidates else None
+        predecessor = self.prior_cut_state(scene)
         history = self.prior_repair_errors(folder) if before else []
         inputs = scene_context(scene, facts) | {
             "attempt": self.relative(folder), "expected_duration": scene["duration"],
@@ -622,7 +650,7 @@ class LessonRun:
                                   if row["status"] == "FAIL"],
             "last_valid_ir": last, "repair_feedback": before.get("actionable_fix") if before else None,
             "prior_repair_errors": history, "prior_repair_errors_sha256": digest(history),
-            "registered_diagrams": registry.entries,
+            "registered_diagrams": registry.entries, "previous_render": predecessor,
         }
         if history:
             save(folder / "prior_repair_errors.json", history)
@@ -659,6 +687,11 @@ class LessonRun:
                                         transfer["start_frac"] < start < transfer["end_frac"] <= event["end_frac"]):
                                     events[j] = transfer | {"end_frac": start}
                 ir = ir | {"events": events}
+            outgoing = predecessor.get("diagram_end") or {}
+            original_ir = ir
+            contract = scene.get("observable_contract", {})
+            ir = inherit_opening(ir, outgoing, contract)
+            positions = outgoing.get("positions", {}) if original_ir is not ir and not contract.get("transition") else {}
             check_compiled_states(scene, ir)
             relation_scene = scene
             if proposal and ir["archetype"] == "split_membrane":
@@ -687,7 +720,8 @@ class LessonRun:
             relations = compiled_relations(relation_scene, ir)
             code = compile_diagram_ir_to_manim(ir, trial, scene["duration"],
                                                style_guide=scene.get("entity_style_guide", []),
-                                               relations=relations, avoid_leaders=avoid, use_symbol_legend=True)
+                                               relations=relations, avoid_leaders=avoid, use_symbol_legend=True,
+                                               **({"opening_positions": positions} if positions else {}))
             code.resolved_relations = relations
             layout = {"source_sha256": normalized_code_sha256(code),
                       "declaration_sha256": digest(ir), "leaders": code.leader_bindings,
@@ -710,6 +744,11 @@ class LessonRun:
             self.state.event("diagram_ir", "COMPILED", info, sid)
             return code
 
+        if before and before.get("cut_feedback") and last and predecessor.get("diagram_end"):
+            try:
+                return compile_candidate(last)
+            except ValueError as error:
+                inputs["opening_repair_diagnostic"] = str(error)
         if baseline_layout and before:
             for issue in ((before.get("l0") or {}).get("in_canvas") or {}).get("issues", []):
                 for key in issue.get("object_ids", []):
@@ -1006,7 +1045,7 @@ class LessonRun:
             l0["passed"] = False
             l0["category"] = l0["category"] or "LAYOUT"
         save(folder / "l0.json", l0)
-        sheet = sample_sheet(movie, scene, folder / "contact_sheet.jpg")
+        sheet = sample_sheet(movie, scene, folder / "contact_sheet.jpg", tile_width=960)
         record = {**({"entity_visual_anchor": scene["entity_visual_anchor"]} if scene.get("entity_visual_anchor") else {}),
                   "passed": False, "video": self.relative(movie), "video_sha256": digest(movie),
                   "contact_sheet": self.relative(sheet), "raw": self.relative(raw), "render_mode": mode,
@@ -1079,7 +1118,7 @@ class LessonRun:
                             and all(type(v) in (int, float) for v in window)
                             and 0 <= window[0] < window[1] <= scene["duration"]):
                         window = None
-                    detail = sample_sheet(movie, scene, folder / "disputed_detail.jpg", window)
+                    detail = sample_sheet(movie, scene, folder / "disputed_detail.jpg", window, tile_width=960)
                     board = full_review_sheet(sheet, detail, folder / "contact_sheet_independent.jpg")
                     recheck = critic(self.models, current, facts, board, movie, supplement=supplement, **kwargs)
                     if recheck.get("video_sha256") != record["video_sha256"]:
@@ -1325,6 +1364,16 @@ class LessonRun:
         self.state.event("scene_evaluation", "PASS" if record["passed"] else "REVISE", record, scene["scene_id"])
         return record
 
+    def active_storyboard(self, board):
+        for original in board["scenes"]:
+            record = self.state.data["scenes"].get(original["scene_id"], {})
+            revision = record.get("approved_cut_revision")
+            if revision and revision["parent_sha256"] == digest(board):
+                board = load(self.root / revision["file"])
+                if digest(board) != revision["sha256"] or board["review"]["decision"] != "PASS":
+                    raise ValueError("Approved cut revision no longer matches its storyboard")
+        return board
+
     def repair_cuts(self, scenes, facts, blueprint, video, media):
         # A candidate must pass scene review, resolve its cut, and preserve every
         # previously passed cut before it can replace the working scene.
@@ -1338,7 +1387,8 @@ class LessonRun:
             sid = scene["scene_id"]
             baseline = self.state.data["scenes"][sid]
             review = cut.get("review", {})
-            feedback = {"cut": cut["scenes"], "checks": review.get("checks"), "fix": review.get("fix"),
+            feedback = {"frame_evidence": cut.get("evidence", []), "source_report": media["continuity"]["report"],
+                        "previous_render": self.prior_cut_state(scene), "cut": cut["scenes"], "checks": review.get("checks"), "fix": review.get("fix"),
                         "instrument": cut.get("indicator_reset"), "contract": cut.get("context")}
             folder = self.root / "scenes" / sid / ("cut_repair_" + digest(feedback)[:16])
             budget = self.models.ledger
@@ -1349,12 +1399,28 @@ class LessonRun:
                                  "defect_category": "MOTION"}
             prepared = self.with_entity_anchors(scene | {"visual_morphology_reference": blueprint})
             try:
+                trial_scenes = list(scenes)
+                plan_binding = None
+                cue = (review.get("checks") or {}).get("transition_cue", {})
+                if cue.get("status") == "FAIL":
+                    board = self.active_storyboard(load(self.root / "storyboard.json"))
+                    proposed = revise_cut_plan(board, sid, feedback, facts, self.task, self.ask)
+                    path = folder / "proposed_storyboard.json"
+                    save(path, proposed)
+                    if proposed["review"]["decision"] != "PASS":
+                        self.state.event("cut_plan_revision", "REVISE", proposed["review"], sid)
+                        continue
+                    trial_scenes = proposed["scenes"]
+                    scene = trial_scenes[index + 1]
+                    prepared = self.with_entity_anchors(scene | {"visual_morphology_reference": blueprint})
+                    plan_binding = {"file": self.relative(path), "sha256": digest(proposed),
+                                    "parent_sha256": digest(board)}
                 after = self.evaluate(prepared, facts, folder, before,
                                       "visual_spec" if scene["modality_route"] == GENERATIVE else "manim")
                 if not after.get("passed") or after.get("video_sha256") == baseline["video_sha256"]:
                     continue
                 assembly = folder / "assembly"
-                _, info = self.stitch(scenes, replacements={sid: after}, assembly=assembly)
+                _, info = self.stitch(trial_scenes, replacements={sid: after}, assembly=assembly)
                 new = load(self.root / info["continuity"]["report"])
                 if (new.get("error") or any(row["status"] == "UNMEASURED" for row in new["cuts"])
                     or len(new["cuts"]) != len(report["cuts"]) or new["cuts"][index]["status"] != "PASS"
@@ -1362,6 +1428,9 @@ class LessonRun:
                            for a, b in zip(report["cuts"], new["cuts"]))):
                     self.state.event("cut_repair", "ROLLED_BACK", {"cut": index, "report": info["continuity"]}, sid)
                     continue
+                if plan_binding:
+                    after = after | {"approved_cut_revision": plan_binding}
+                    scenes[:] = trial_scenes
                 self.state.commit(sid, after)
                 video, media = self.stitch(scenes)
                 if media["continuity"]["passed"]:

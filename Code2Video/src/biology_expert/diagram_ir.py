@@ -70,7 +70,7 @@ Choose one archetype:
   complex,shape:rounded_rect|ellipse|circle|triangle|square|diamond,color}].
 Use #RRGGBB colors. Optional particle_populations [{id,label,shape:circle|triangle|
 square|diamond,color,host_id,count:4..16,permeant:bool,bound_to_host:bool}].
-Use exterior or a compartment id. Default binding is true for impermeant interior
+Optional opening_counts maps canonical host IDs to positive integers adding up to count. Use it for populations initially visible in multiple regions. Read previous_render for the ending distribution, orientation and gate states of the last scene. Preserve identifiable regions or declare a fact-supported change of view or condition. Default binding is true for impermeant interior
 populations. Keep total populations small. Events [{id,type,start_frac,end_frac,...}]
 with fractions in [0,1]. Types and additional fields:
 flux: species_id,from_host,to_host,count,waves (2 or 3), cross_barrier (boundary id)
@@ -255,6 +255,8 @@ def _reserve_source_particles(events, populations):
     for row in populations:
         if not isinstance(row, dict) or type(row.get("count")) is not int or not 4 <= row["count"] <= 16:
             continue
+        if "opening_counts" in row:
+            continue
         stock = Counter()
         host = row.get("host_id")
         if not isinstance(host, str):
@@ -305,6 +307,17 @@ def _normalize_references(ir):
         if isinstance(row.get("id"), str) and row["id"] in aliases:
             row["id"] = aliases[row["id"]]
     reserved = set(ids) | set(aliases.values()) | {"exterior"}
+    def resolve(value):
+        if value in aliases:
+            return aliases[value]
+        if value in reserved:
+            return value
+        matches = owners[identity(value.replace("_", " "))]
+        if len(matches) > 1:
+            raise ValueError(f"ambiguous object reference {value!r}")
+        match = next(iter(matches), value)
+        return aliases.get(match, match)
+
     for group, fields in (
             ("particle_populations", ("host_id",)),
             ("events", ("actor_id", "target_id", "species_id", "channel_id", "through_channel",
@@ -318,15 +331,19 @@ def _normalize_references(ir):
                 value = row.get(field)
                 if not isinstance(value, str):
                     continue
-                if value in aliases:
-                    row[field] = aliases[value]
-                elif value not in reserved:
-                    matches = owners[identity(value.replace("_", " "))]
-                    if len(matches) > 1:
-                        raise ValueError(f"{group}[{index}].{field}: ambiguous object reference {value!r}")
-                    if matches:
-                        match = next(iter(matches))
-                        row[field] = aliases.get(match, match)
+                row[field] = resolve(value)
+            if group == "particle_populations":
+                _map_opening_hosts(row, resolve)
+
+
+def _map_opening_hosts(row, resolve):
+    counts = row.get("opening_counts")
+    if isinstance(counts, dict):
+        resolved = {resolve(host): count for host, count in counts.items()}
+        if len(resolved) != len(counts):
+            raise ValueError("opening_counts contains duplicate aliases for one host")
+        row["opening_counts"] = resolved
+
 
 
 def normalize_diagram_ir(value, style_guide=()):
@@ -368,6 +385,8 @@ def normalize_diagram_ir(value, style_guide=()):
             for group, fields in (("particle_populations", ("host_id",)), ("events", ("from_host", "to_host",
                                   "target_id")), ("callouts", ("target_id",))):
                 for row in ir.get(group, []) if isinstance(ir.get(group), list) else []:
+                    if group == "particle_populations" and isinstance(row, dict):
+                        _map_opening_hosts(row, lambda host: aliases.get(host, host))
                     for field in fields:
                         if isinstance(row, dict) and isinstance(row.get(field), str) and row[field] in aliases:
                             row[field] = aliases[row[field]]
@@ -518,7 +537,7 @@ def validate_diagram_ir(value, *, style_guide=(), numbers=()):
     stock = Counter()
     hosts = set(compartments) | {"exterior"}
     for row in _rows(ir.setdefault("particle_populations", []), 0, 6, "particle_populations"):
-        _fields(row, common | {"host_id", "shape", "count", "permeant"}, {"bound_to_host"}, "population")
+        _fields(row, common | {"host_id", "shape", "count", "permeant"}, {"bound_to_host", "opening_counts"}, "population")
         register(row)
         _choice(row["host_id"], hosts, "host_id")
         _choice(row["shape"], {"circle", "triangle", "square", "diamond"}, "particle shape")
@@ -528,7 +547,13 @@ def validate_diagram_ir(value, *, style_guide=(), numbers=()):
         if type(row["bound_to_host"]) is not bool:
             raise ValueError("bound_to_host must be boolean")
         species[row["id"]] = row
-        stock[row["id"], row["host_id"]] = row["count"]
+        counts = row.get("opening_counts", {row["host_id"]: row["count"]})
+        if (not isinstance(counts, dict) or not counts or set(counts) - hosts or
+                any(type(n) is not int or n <= 0 for n in counts.values()) or
+                sum(counts.values()) != row["count"]):
+            raise ValueError("opening_counts must allocate the population total to known hosts")
+        for host, n in counts.items():
+            stock[row["id"], host] = n
     if sum(stock.values()) > 64:
         raise ValueError("Use no more than 64 total particles")
 

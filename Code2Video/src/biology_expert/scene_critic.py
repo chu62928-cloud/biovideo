@@ -131,8 +131,8 @@ def l0_feedback(report):
     return " ".join(notes + ([report["error"]] if report.get("error") else []))
 
 
-def contact_sheet(items, target, columns=2, *, crop=None, frame_indices=None):
-    tile_w, tile_h, label_h = 480, 270, 32
+def contact_sheet(items, target, columns=2, *, crop=None, frame_indices=None, tile_width=480):
+    tile_w, tile_h, label_h = tile_width, tile_width*9//16, 32
     rows = (len(items)+columns-1)//columns
     board = Image.new("RGB", (tile_w*columns, (tile_h+label_h)*rows), "#080d15")
     draw = ImageDraw.Draw(board)
@@ -140,7 +140,7 @@ def contact_sheet(items, target, columns=2, *, crop=None, frame_indices=None):
         seek = ("-ss", f"{time:.4f}") if frame_indices is None else ()
         select = "" if frame_indices is None else f"select=eq(n\\,{frame_indices[index]}),"
         raw = ffmpeg(*seek, "-i", video, "-frames:v", 1,
-                     "-vf", select + (crop + "," if crop else "") + "scale=480:-2",
+                     "-vf", select + (crop + "," if crop else "") + f"scale={tile_w}:-2",
                      "-threads", 1, "-f", "image2pipe", "-vcodec", "png", "-")
         with Image.open(io.BytesIO(raw)) as actual:
             image = ImageOps.pad(actual.convert("RGB"), (tile_w, tile_h), color="#080d15")
@@ -152,7 +152,7 @@ def contact_sheet(items, target, columns=2, *, crop=None, frame_indices=None):
     return target
 
 
-def sample_sheet(video, scene, target, window=None):
+def sample_sheet(video, scene, target, window=None, *, tile_width=480):
     start, end = window or (0, scene["duration"])
     times = [start + (end-start)*part for part in (.025, .34, .66, .986)]
     # Read presentation times from the video stream, including variable-rate and short final frames.
@@ -169,7 +169,8 @@ def sample_sheet(video, scene, target, window=None):
     indices, times = zip(*selected)
     tiles = [{"id": f"FULL {i}", "view": "full", "time_s": round(t, 4)} for i,t in enumerate(times, 1)]
     result = contact_sheet([(video, t, f"{row['id']} | {scene['scene_id']} | {t:.2f} s")
-                            for row,t in zip(tiles,times)], target, frame_indices=indices)
+                            for row,t in zip(tiles,times)], target, frame_indices=indices,
+                           tile_width=tile_width)
     Path(target).with_suffix(".tiles.json").write_text(json.dumps(tiles))
     return result
 
@@ -274,6 +275,7 @@ def visual_measurements(canvas, ir, video_hash):
                      "gate_opening": {r["id"]: round(r["opening"], 4) for r in objects if "opening" in r},
                      "label_boxes": {r["id"]: [round(v, 4) for v in r["box"]] for r in objects if r["kind"] == "label"}})
     return {"source": "render_canvas_probe", "video_sha256": video_hash,
+            "region_labels": {r["id"]: r["label"] for r in layers if r.get("label")},
             "units": "Manim canvas units (box edge gaps are not stroke clearances)",
             "safe_box": canvas.get("safe_box"), "first_visible_force_s": arrows, "samples": rows,
             "label_clearance_issues": [item for item in canvas.get("issues", ())
@@ -302,6 +304,9 @@ def evidence_conflict(review, tiles, measured):
         return None
     if kind == "reference_timing":
         ref = finding.get("reference_id")
+        if any(row.get("id") == ref and row.get("kind") in {"contact", "separation"}
+               for row in measured.get("relationships", [])):
+            return "Contour citation requires painted gap and penetration in pixels; reference_y is a different measurement"
         observed = sample.get("reference_y", {}).get(ref) if isinstance(ref, str) else None
         cited = finding.get("reference_y")
         if observed is not None and (type(cited) not in (int, float) or abs(observed-cited) > .02):
@@ -389,6 +394,24 @@ visual encodings do not imply invented measurements. For uncertainty use a local
 
         prompt += "\n" + ROLE_GUIDANCE
     if measurements:
+        # Expose the appropriate observable for the relation at the sampled time.
+        # Full raw dimensions remain available in the persisted probe report.
+        measurements = json.loads(json.dumps(measurements))
+        for version in measurements.values():
+            if not isinstance(version, dict):
+                continue
+            samples = version.get("samples", [])
+            duration = max((s["time_s"] for s in samples), default=0)
+            for row in version.get("relationships", []):
+                if row.get("kind") not in {"contact", "separation"} or row.get("status") not in {"PASS", "FAIL"}:
+                    continue
+                for sample in samples:
+                    if row["start_frac"]*duration <= sample["time_s"] <= row["end_frac"]*duration:
+                        for entity in row["entities"]:
+                            sample.get("geometry", {}).pop(entity, None)
+        prompt += ("\nCanvas y increases upwards. Read a label by its leader endpoint. Stable identity "
+                   "labels may be introduced in sequence unless the plan explicitly requires simultaneous "
+                   "display at opening. Compare each frame with its own timestamp. ")
         prompt += ("\nRender observations. Use timestamps and relative changes together with the full video "
                    "tiles. Box gaps measure bounding geometry and do not prove contact. "
                    "Use relationships for independently measured painted contour contact/separation; do not infer "
@@ -402,7 +425,7 @@ visual encodings do not imply invented measurements. For uncertainty use a local
                    "reference_id,reference_y}. kind is frame_edge, reference_timing, or other. "
                    "Use full candidate frames for layout. Crops show detail only. Use measured reference_y "
                    "and gate_opening at matching times, never estimate reference coordinates from tile pixels. "
-                   "All full frames show the current candidate. OLD and CURRENT crops compare different renders at the same time. "
+                   "Candidate temporal order is defined by the timestamp on each tile. Inspect the opening and final FULL tiles independently. OLD and CURRENT crops compare versions at the same time. "
                    "Judge temporal changes only across candidate frames in timestamp order. "
                    "If the crucial time is between tiles request UNCERTAIN with time_range. "
                    "Distinguish measured geometry from perceptual legibility. Tiles: " + json.dumps(tiles))
