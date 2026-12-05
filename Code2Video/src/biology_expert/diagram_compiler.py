@@ -115,10 +115,10 @@ def geometry(ir, states):
                 clearance = .54 if previous["id"] in occupied else .10
                 margin = clearance + {"normal": 0, "expanded": -.02, "flush_to_parent": 0,
                                       "shrunk": .13, "detached_organic": .42}[state]
-                if state == "expanded" and parent.kind == "rounded_rect" and kind == "ellipse":
+                if state in {"shrunk", "expanded"} and parent.kind == "rounded_rect" and kind == "ellipse":
                     # The corners of a rectangular host remain available for markers even
                     # when an elliptical child approaches the central edges.
-                    margin = min(margin, .28)
+                    margin = min(margin, .26 if state == "shrunk" else .08)
                 flush = (state == "flush_to_parent" or (state in {"normal", "expanded"}
                          and states[previous["id"]] == "flush_to_parent" and previous["id"] not in occupied))
                 if flush:
@@ -379,6 +379,9 @@ class DiagramCompiler:
     def safe_point(self, host, bound, occupied, *, outer=False, prefer=None, radius=None, kind="circle"):
         radius = self.radius if radius is None else radius
         clearance_required = particle_extent(kind, radius) + (.20 if kind != "circle" else .14)
+        if self.ir["archetype"] == "nested_compartments" and host in self.shapes:
+            # Clear both the painted marker and the structural outline in narrow tissue bands.
+            clearance_required = particle_extent(kind, radius) + .09
         base = self.shapes.get(host)
         if base:
             zones = [(base.x-base.width/2, base.x+base.width/2, base.y-base.height/2, base.y+base.height/2)]
