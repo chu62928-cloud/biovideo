@@ -1084,7 +1084,9 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
                                                   task["backend"], ceiling, require_mixed=require_mixed, budget_config=limits,
                                                   duration_range=duration_range)
         except PlanStructureError as error:
-            if semantic_feedback and state_targets == [] and all(e.get("entity_id") for e in error.errors):
+            if any(e["field"] == "observable_contract.relations" for e in error.errors):
+                max_structure_retries = max(max_structure_retries, 4)
+            if semantic_feedback and not state_targets and all(e.get("entity_id") for e in error.errors):
                 max_calls = max(max_calls, 12)
             feedback = {"kind": "structure", "scene_id": error.scene_id, "field": error.field,
                         "message": str(error), "errors": error.errors}

@@ -64,6 +64,10 @@ def validate_scene_relations(timeline, known):
             start, end = row.get("start_frac"), row.get("end_frac")
             provenance = row.get("claim_id")
             crossing = row.get("allow_crossing", [])
+            if isinstance(kind, str) and kind not in RELATION_TYPES:
+                issue("relations", row, f"supported geometry relations: {sorted(RELATION_TYPES)}; "
+                      "describe other mechanisms in visible_action, scene states and captions for independent review")
+                continue
             if isinstance(kind, str) and kind in RELATION_TYPES - {"leader"} and isinstance(provenance, str) and provenance not in claims:
                 issue("relations", row, f"relation {key} cites {provenance}; its scene claim_ids are {sorted(claims)}. "
                       "Bind to a supported scene claim or explicitly include the relevant frozen claim in this scene.")
