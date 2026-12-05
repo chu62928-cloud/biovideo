@@ -689,6 +689,11 @@ class LessonRun:
                                          {"attempt": self.relative(folder), "fields": local_fields,
                                           "candidate_sha256": digest(proposal)}, sid)
                     proposal = deepcopy(kept) | {key: proposal[key] for key in local_fields if key in proposal}
+                if last and before and before.get("video") and isinstance(proposal, dict) and (
+                        proposal.get("archetype") == last.get("archetype") and isinstance(proposal.get("callouts"), list)):
+                    # Preserve verified label intervals across a mechanism-only revision.
+                    if before.get("defect_category") in {"MOTION", "MORPHOLOGY"}:
+                        proposal = proposal | {"callouts": deepcopy(last.get("callouts", []))}
                 ir = preflight_diagram_contract(proposal, scene, complete_labels=True, facts=facts)
             except ValueError as error:
                 reason = str(error)
