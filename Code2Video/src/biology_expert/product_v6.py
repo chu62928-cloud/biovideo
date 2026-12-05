@@ -545,7 +545,10 @@ class LessonRun:
                       candidate.get("review_error") or "", "defect_category": candidate.get("defect_category")}
             for level in ("l0", "l1", "final_review"):
                 if candidate.get(level):
-                    record[level] = candidate[level]
+                    report = candidate[level]
+                    record[level] = {key: report[key] for key in (
+                        "passed", "category", "checks", "verdict", "actionable_fix", "visual_finding", "time_range"
+                    ) if key in report}
             if candidate.get("checks"):
                 record["checks"] = candidate["checks"]
             if rolled_back:
