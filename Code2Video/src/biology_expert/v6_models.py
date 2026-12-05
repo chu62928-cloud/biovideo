@@ -56,7 +56,7 @@ class CallLedger:
         if any(name not in LIMIT_OPTIONS or type(value) is not int or value < 1
                for name, value in limits.items()):
             raise ValueError("Invalid budget overrides")
-        self.caps = CAPS | {"deepseek": min(deepseek_limit, CAPS["deepseek"])}
+        self.caps = CAPS | {"deepseek": deepseek_limit}
         for provider in ("wan_t2i", "wan_i2v", "qwen"):
             self.caps[provider] = limits.get(provider + "_limit", self.caps[provider])
         self.qwen_caps = QWEN_SCENE_CAPS | {

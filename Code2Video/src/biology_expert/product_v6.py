@@ -241,6 +241,16 @@ class LessonRun:
                         working = candidate
                         folder = folder.parent / "complete_outline_review"
                         corrected_review = True
+            if (folder / "decision.json").exists() and self.task.get("budget_overrides", {}).get("video_review_limit", 2) > 2:
+                # Carry the most recent independent diagnosis into a new candidate.
+                reviewed = load(folder / "evaluation.json", {})
+                if reviewed.get("video_sha256") == working.get("video_sha256") and reviewed.get("actionable_fix"):
+                    working = working | {"actionable_fix": reviewed["actionable_fix"]}
+                index = 1
+                while (folder.parent / f"additional_repair_{index}" / "decision.json").exists():
+                    index += 1
+                folder = folder.parent / f"additional_repair_{index}"
+                corrected_review = False
             details = {"previous_attempt": working.get("attempt"), "attempt": self.relative(folder)}
             category = working.get("defect_category")
             route = repair_route(category, scene)

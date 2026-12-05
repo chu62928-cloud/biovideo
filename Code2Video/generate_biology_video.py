@@ -51,7 +51,7 @@ def main():
         parser.error("--request is required for a new task")
     engine = args.engine or (existing.get("engine", "v5.1") if existing else
                              ("v6" if 15 <= args.duration <= 40 and args.workflow == "agent" else "v5.1"))
-    duration_range, max_budget = ((15, 40), 45) if engine == "v6" else ((6, 120), 10)
+    duration_range, max_budget = ((15, 40), 150) if engine == "v6" else ((6, 120), 10)
     budget = (args.budget if args.budget is not None else
               existing.get("budget", max_budget) if existing else min(max_budget, 40))
     if not duration_range[0] <= args.duration <= duration_range[1] or not 1 <= budget <= max_budget:
@@ -74,7 +74,13 @@ def main():
             task["scene_max_duration"] = cutoff
     elif limit_overrides(args):
         parser.error("Provider quota overrides require V6")
-    if existing and task != existing:
+    budget_update = bool(existing and engine == "v6" and
+                         all(task.get(k) == existing.get(k) for k in task.keys() | existing.keys()
+                             if k not in {"budget", "budget_overrides"})
+                         and task["budget"] >= existing["budget"]
+                         and all(value >= existing.get("budget_overrides", {}).get(key, 0)
+                                 for key, value in task.get("budget_overrides", {}).items()))
+    if existing and task != existing and not budget_update:
         changed = ", ".join(sorted(key for key in task.keys() | existing.keys()
                                    if task.get(key) != existing.get(key)))
         parser.error("Resume configuration differs from task.json in: " + changed)
@@ -91,8 +97,11 @@ def main():
     root.mkdir(exist_ok=True, parents=True)
     with (root / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if task_path.exists() and (not args.resume or task != load(task_path)):
+        if task_path.exists() and (not args.resume or (existing if budget_update else task) != load(task_path)):
             raise ValueError("Existing task: resume with identical configuration")
+        if budget_update and task != existing:
+            with (root / "budget_updates.jsonl").open("a") as stream:
+                stream.write(json.dumps({"before": existing, "after": task}) + "\n")
         save(task_path, task)
         evidence = root / "evidence.json"
         if args.evidence_cache and not evidence.exists():
