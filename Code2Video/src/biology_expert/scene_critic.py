@@ -198,7 +198,7 @@ def repair_sheet(baseline, candidate, sheet, duration, target, window=None):
     middle = min(duration-1/30, max(0., (start+stop)/2))
     crops = [(baseline, middle, "OLD VERSION"), (candidate, middle, "CURRENT VERSION"),
              (candidate, 0., "CURRENT OPENING"),
-             (candidate, max(0., duration-1/30), "CURRENT END")]
+             (candidate, max(0., duration-2/30), "CURRENT END")]
     closeups = contact_sheet([(video, t, f"{name} | {t:.2f} s") for video, t, name in crops],
                              target, crop="crop=iw*0.46:ih*0.64:iw*0.27:ih*0.18")
     with Image.open(sheet) as full, Image.open(closeups) as detail:
