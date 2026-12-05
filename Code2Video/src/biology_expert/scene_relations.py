@@ -167,6 +167,13 @@ def apply_relation_repair(proposal, targets, reply):
             state = target["current_state"] | {field: state}
         if not isinstance(state, dict):
             raise ValueError(f"{sid}.{key}.state requires a state object with opening, events and end")
+        scene_fields = ("initial_state", "visible_action", "end_state", "time_jump")
+        for field in scene_fields:
+            if field in state:
+                if field in row and row[field] != state[field]:
+                    raise ValueError(f"Conflicting {field} in transition repair")
+                row = row | {field: state[field]}
+                state = {k: v for k, v in state.items() if k != field}
         seen.add((sid, key))
         index = int(sid.removeprefix("scene_")) - 1
         scene = updated[index]
