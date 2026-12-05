@@ -312,6 +312,17 @@ class LessonRun:
         if working and working["passed"]:
             return working
         scene_dir = self.root / "scenes" / sid
+        if (working and not first_pass and working.get("render_mode") == "DEGRADED_STATIC"
+                and scene["modality_route"] == GENERATIVE and self.wan_slots("wan_i2v", sid)):
+            source = self.root / working["attempt"]
+            rejections = [load(path, {}) for path in source.glob("i2v_*/rejected.json")]
+            recovery = scene_dir / "billing_recovery"
+            if (any(row.get("provider_code") == "INSUFFICIENT_BALANCE_FOR_POSTPAY_ORDER" for row in rejections)
+                    and self.approved_keyframe(source)[0] and not (recovery / "evaluation.json").exists()):
+                recovered = self.evaluate(scene, facts, recovery, working, "billing_recovery")
+                if recovered.get("render_mode") == "WAN_I2V" and recovered.get("video"):
+                    self.state.commit(sid, recovered)
+                    return recovered
         if first_pass:
             if working:
                 return working
@@ -730,7 +741,7 @@ class LessonRun:
                         raise ValueError("No topology-approved fallback image")
                     mode, raw = self.fallback(sid, scene, folder, key, "I2V retries exhausted", approval=approval)
                 elif scene["modality_route"] == GENERATIVE:
-                    mode, raw = self.generate_visual(scene, facts, folder, before, repair=route == "visual_spec")
+                    mode, raw = self.generate_visual(scene, facts, folder, before, repair=route in {"visual_spec", "billing_recovery"})
                 else:
                     inputs = scene_context(scene, facts)
                     prior_code = None

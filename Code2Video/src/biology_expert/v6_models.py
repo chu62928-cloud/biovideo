@@ -70,7 +70,10 @@ class CallLedger:
         rows = [row for row in self.rows if row["provider"] == provider]
         remaining = self.caps[provider] - len(rows)
         if scene and provider in self.scene_caps:
-            count = sum(row["scene_id"] == scene for row in rows)
+            count = sum(row["scene_id"] == scene and not (
+                provider == "wan_i2v" and row.get("status") == "error"
+                and row.get("provider_code") == "INSUFFICIENT_BALANCE_FOR_POSTPAY_ORDER"
+            ) for row in rows)
             remaining = min(remaining, self.scene_caps[provider] - count)
         if provider == "qwen" and scene and purpose is not None:
             if purpose not in QWEN_SCENE_CAPS:
