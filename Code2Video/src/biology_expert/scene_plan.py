@@ -1084,7 +1084,7 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
                                                   duration_range=duration_range)
         except PlanStructureError as error:
             if semantic_feedback and state_targets == [] and all(e.get("entity_id") for e in error.errors):
-                max_calls = max(max_calls, 9)
+                max_calls = max(max_calls, 12)
             feedback = {"kind": "structure", "scene_id": error.scene_id, "field": error.field,
                         "message": str(error), "errors": error.errors}
             if last_valid_proposal is not None:
