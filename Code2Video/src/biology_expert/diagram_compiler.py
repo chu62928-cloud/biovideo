@@ -950,10 +950,9 @@ def _build_callouts(compiler):
                        for side in (-1,1) if side*shape.x >= 0]
         elif target in compiler.slots:
             slot = compiler.slots[target]
-            options = [(side, _on_divider(ir, side*.04 if ir["orientation"] == "vertical" else offset,
-                                         slot+(offset if ir["orientation"] == "vertical" else side*.30)), None, 0)
-                       for side in (-1,1) if ir["orientation"] == "vertical" or side*slot >= 0
-                       for offset in (.30, -.30)]
+            options = [(side, _on_divider(ir, 0., slot+direction*.27), None, 0)
+                       for side in (-1, 1) if ir["orientation"] == "vertical" or side*slot >= 0
+                       for direction in (side, -side)]
         elif ir.get("barrier", {}).get("id") == target:
             vertical = ir["orientation"] == "vertical"
             options = [(side, (.30*side, along) if vertical else (side*along, .30*edge), None, 0)
