@@ -630,6 +630,20 @@ class LessonRun:
                 actual = ir["compartments"]
                 aliases = {a["id"]: b["id"] for a, b in zip(declared, actual)
                            if isinstance(a, dict) and a.get("id") and a.get("label") == b["label"]}
+                # Repairs can use canonical side IDs after the initial declaration used
+                # planning IDs. Recover only unambiguous bindings with the same side label.
+                by_label = {row["label"]: row["id"] for row in actual}
+                history_ids = {}
+                for path in folder.parent.glob("*/diagram_ir_candidate_*.json"):
+                    prior = load(path, {})
+                    if not isinstance(prior, dict) or prior.get("archetype") != "split_membrane":
+                        continue
+                    for row in prior.get("compartments", []):
+                        if isinstance(row, dict) and row.get("label") in by_label and isinstance(row.get("id"), str):
+                            history_ids.setdefault(row["id"], set()).add(by_label[row["label"]])
+                for original, sides in history_ids.items():
+                    if len(sides) == 1 and original not in aliases:
+                        aliases[original] = next(iter(sides))
                 contract = scene["observable_contract"]
                 rows = [row | {"entities": [aliases.get(key, key) for key in row["entities"]]}
                         for row in contract.get("relations", [])]
@@ -645,6 +659,7 @@ class LessonRun:
             if before and any(load(path, {}).get("source_sha256") == layout["source_sha256"]
                               for path in folder.parent.glob("*/compiled_layout.json")
                               if path.parent != folder and (path.parent / "evaluation.json").exists()
+                              and load(path.parent / "evaluation.json", {}).get("video")
                               and not load(path.parent / "evaluation.json", {}).get("review_error")):
                 raise IdenticalDiagram("Previously evaluated animation and geometry")
             if equivalent:
