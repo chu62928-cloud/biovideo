@@ -615,7 +615,12 @@ class LessonRun:
         if last is not None and aligned != last:
             try:
                 ir = preflight_diagram_contract(aligned, scene, complete_labels=True, facts=facts)
-                return compile_candidate(ir, avoid=failed_paths)
+                if failed_paths:
+                    try:
+                        return compile_candidate(ir, avoid=failed_paths)
+                    except ValueError as layout_error:
+                        self.state.event("diagram_ir", "COMBINED_REPAIR_REJECTED", {"reason": str(layout_error)}, sid)
+                return compile_candidate(ir)
             except ValueError as error:
                 self.state.event("diagram_ir", "CONTOUR_TIMING_REJECTED", {"reason": str(error)}, sid)
         if failed_paths and last is not None:
