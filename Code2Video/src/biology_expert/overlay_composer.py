@@ -159,6 +159,8 @@ def legend_strip(entries):
         box = (x, y-8, x+16, y+8)
         if shape == "circle":
             draw.ellipse(box, fill=color, outline="white")
+        elif shape == "hexagon":
+            draw.regular_polygon((x+8, y, 10), n_sides=6, fill=color, outline="white")
         elif shape == "square":
             draw.rectangle(box, fill=color, outline="white")
         else:

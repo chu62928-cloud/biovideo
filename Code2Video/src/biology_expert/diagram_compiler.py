@@ -188,6 +188,9 @@ def shape_expr(shape, color, *, fill=.22, stroke=3, z=0):
                 f"corner_radius={min(.14, shape.width/6, shape.height/6):.5f})")
     elif kind in {"ellipse", "circle", "rectangle"}:
         expr = f"{'Rectangle' if kind == 'rectangle' else 'Ellipse'}(width={shape.width:.5f}, height={shape.height:.5f})"
+    elif kind == "hexagon":
+        vertices = [point(shape.width/2*math.cos(i*math.pi/3), shape.height/2*math.sin(i*math.pi/3)) for i in range(6)]
+        expr = f"Polygon({', '.join(vertices)})"
     elif kind == "triangle":
         expr = f"Triangle().scale({shape.width/1.73:.5f})"
     else:

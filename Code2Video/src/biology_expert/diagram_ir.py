@@ -69,7 +69,7 @@ Choose one archetype:
 - molecular_interaction: nodes [{id,label,role:catalyst|substrate|regulator|product|
   complex,shape:rounded_rect|ellipse|circle|triangle|square|diamond,color}].
 A nested contour can specify interior_color when its enclosed material has a distinct declared color. Keep color for the outline. Use #RRGGBB colors. Optional particle_populations [{id,label,shape:circle|triangle|
-square|diamond,color,host_id,count:4..16,permeant:bool,bound_to_host:bool}].
+square|diamond|hexagon,color,host_id,count:4..16,permeant:bool,bound_to_host:bool}].
 Optional opening_counts maps canonical host IDs to positive integers adding up to count. Use it for populations initially visible in multiple regions. Read previous_render for the ending distribution, orientation and gate states of the last scene. Preserve identifiable regions or declare a fact-supported change of view or condition. Default binding is true for impermeant interior
 populations. Keep total populations small. Events [{id,type,start_frac,end_frac,...}]
 with fractions in [0,1]. Types and additional fields:
@@ -545,7 +545,7 @@ def validate_diagram_ir(value, *, style_guide=(), numbers=()):
         _fields(row, common | {"host_id", "shape", "count", "permeant"}, {"bound_to_host", "opening_counts"}, "population")
         register(row)
         _choice(row["host_id"], hosts, "host_id")
-        _choice(row["shape"], {"circle", "triangle", "square", "diamond"}, "particle shape")
+        _choice(row["shape"], {"circle", "triangle", "square", "diamond", "hexagon"}, "particle shape")
         if type(row["count"]) is not int or not 4 <= row["count"] <= 16 or type(row["permeant"]) is not bool:
             raise ValueError("Population count must be 4–16 and permeant must be boolean")
         row.setdefault("bound_to_host", not row["permeant"] and row["host_id"] != "exterior")
@@ -720,7 +720,13 @@ class SharedDiagramRegistry:
                     if name in entry and name in row:
                         row[name] = entry[name]
                 if canonical in guides:
-                    row["label"] = guides[canonical]["entity"]
+                    if field == "particle_populations":
+                        shapes = re.findall(r"\b(circle|triangle|square|diamond|hexagon)s?\b",
+                                            guides[canonical].get("geometry", "").lower())
+                        if len(set(shapes)) == 1:
+                            row["shape"] = entry["shape"] = shapes[0]
+                    else:
+                        row["label"] = guides[canonical]["entity"]
                     color = guides[canonical].get("color")
                     if isinstance(color, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", color):
                         row["color"] = color
