@@ -19,6 +19,9 @@ For machine-checkable visual requirements, add observable_contract.relations:
 [{id,kind,entities,start_frac,end_frac,claim_id,side,mode}]. Use diagram IDs for
 entities and reuse these IDs when compiling. For contact/separation put the inner
 entity first, outer second; side is left/right/top/bottom/all, mode point/edge.
+Use contact/separation only for directly nested outlines. A distinct structure
+crossing a divider belongs in presentation.spanning_entities with its exact label.
+Give its observable changes a state record and depict its opening or motion on the timeline.
 Link physical relations to a frozen claim. Declare the times when the relation
 must hold, rather than the whole approach. Other visual requirements remain in
 the observable contract. For a leader, put the annotated drawing ID in entities

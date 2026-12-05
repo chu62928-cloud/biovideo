@@ -78,7 +78,9 @@ or through_channel (channel id). Nested transfer can cross multiple layers. The
 optional cross_barrier names one of the crossed layers. Declare every species_id
 in particle_populations. Use the reserved host exterior for outside medium and
 never draw the outside medium as a compartment. Transport begins with the species in from_host and leaves at least two
-particles there; repeated transfers must conserve particles. Open a channel first.
+particles there; repeated transfers must conserve particles. For gated transport declare
+the channel in channels. Finish its opening event before starting transport through it.
+Label the species_id for moving particles and the channel_id for the gate itself.
 compartment_transform: target_id,to_state (non-normal state; never deform rigid layers).
 compartment_tint: target_id,to_shade (lighter|darker|neutral|#RRGGBB). Use when the
 scene states or observable_contract require a filled region to change shade.
