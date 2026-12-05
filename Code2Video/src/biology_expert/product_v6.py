@@ -230,11 +230,24 @@ class LessonRun:
                 previous = load(folder / "evaluation.json", {})
                 if previous and not previous.get("video") and not (folder / "compiled_layout.json").exists():
                     folder = folder.parent / "contour_timing_only"
+            corrected_review = False
+            if contour_retry:
+                candidate = load(folder / "evaluation.json", {})
+                if candidate.get("l0", {}).get("passed") and (candidate.get("l1") or {}).get("verdict") == "REVISE":
+                    measured = candidate.get("visual_measurements", {}).get("samples", [])
+                    recorded = {key for sample in measured for key in sample["geometry"]}
+                    layers = {row["id"] for row in prior_ir.get("compartments", [])}
+                    if layers - recorded and self.valid_artifact(candidate, "video", "video_sha256"):
+                        working = candidate
+                        folder = folder.parent / "complete_outline_review"
+                        corrected_review = True
             details = {"previous_attempt": working.get("attempt"), "attempt": self.relative(folder)}
             category = working.get("defect_category")
             route = repair_route(category, scene)
             if category == "LAYOUT" and working["checks"].get("layout") is False:
                 route = "overlay"
+            if corrected_review:
+                route = "l1_schema_recheck"
             check = _repaired_check(category, working)
             reason = None
             if (folder / "decision.json").is_file():
@@ -243,7 +256,7 @@ class LessonRun:
                 reason = "deepseek_budget"
             elif not self.models.ledger.remaining("qwen", sid, "l1_review"):
                 reason = "l1_review_limit_or_budget"
-            elif route not in {"manim", "overlay"} or not check:
+            elif route not in {"manim", "overlay", "l1_schema_recheck"} or not check:
                 reason = "no_supported_diagram_repair_route"
             elif route == "overlay" and not working.get("raw"):
                 reason = "missing_raw_plate"
@@ -832,7 +845,8 @@ class LessonRun:
                   "passed": False, "video": self.relative(movie), "video_sha256": digest(movie),
                   "contact_sheet": self.relative(sheet), "raw": self.relative(raw), "render_mode": mode,
                   "l0": l0, "checks": l0["checks"], "defect_category": l0["category"]}
-        measurements = visual_measurements(canvas, load(folder / "diagram_ir.json", {}),
+        ir_folder = self.root / before["attempt"] if route == "l1_schema_recheck" else folder
+        measurements = visual_measurements(canvas, load(ir_folder / "diagram_ir.json", {}),
                                            record["video_sha256"])
         if relations:
             record["relation_observations"] = relations
@@ -861,7 +875,7 @@ class LessonRun:
         )
         if (before and (before.get("video_sha256") == record["video_sha256"] or same_motion_plate)
                 and before.get("defect_category") in {"MORPHOLOGY", "MOTION", "LAYOUT"}
-                and not before.get("review_error")):
+                and route != "l1_schema_recheck" and not before.get("review_error")):
             return self.save_candidate(scene, folder, record | {
                 "repair_validation": "NO_VISUAL_CHANGE", "defect_category": before["defect_category"],
                 "checks": before["checks"], "actionable_fix": before.get("actionable_fix"),
