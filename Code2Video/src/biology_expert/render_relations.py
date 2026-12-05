@@ -146,6 +146,46 @@ def sample_relations(camera, frame, timestamp, duration, declarations, leaders, 
             continue
         if row["kind"] not in ("contact", "separation"):
             continue
+        if (row["kind"] == "separation" and set(row["entities"]) == {"side_a", "side_b"}
+                and not any(key in active for key in row["entities"])):
+            pair = [shapes.get(key) for key in row["entities"]]
+            if any(obj is None for obj in pair):
+                observations.append(row | {"status": "UNMEASURED", "reason": "missing region"})
+                continue
+            # Inspect the actual painted region interiors on parallel image scanlines.
+            boxes = [camera.points_to_pixel_coords(obj, np.array([obj.get_corner([-1,-1,0]),
+                     obj.get_corner([1,1,0])])) for obj in pair]
+            centers = np.array([box.mean(axis=0) for box in boxes])
+            axis = int(np.argmax(np.abs(centers[0]-centers[1])))
+            ordered = sorted(zip(boxes, pair), key=lambda item: item[0][:,axis].mean())
+            across = 1-axis
+            low = max(box[:,across].min() for box in boxes)
+            high = min(box[:,across].max() for box in boxes)
+            gaps = []
+            for scan in np.linspace(low+.25*(high-low), high-.25*(high-low), 9).astype(int):
+                line = frame[scan,:,:3] if axis == 0 else frame[:,scan,:3]
+                visible = []
+                for box, obj in ordered:
+                    left, right = sorted(box[:,axis])
+                    center = int((left+right)/2)
+                    rgb = line[center].astype(int)
+                    if max(rgb) < 8:
+                        break
+                    mask = np.max(np.abs(line[left:right+1].astype(int)-rgb),axis=1) < 9
+                    positions = np.flatnonzero(mask) + left
+                    if len(positions) < (right-left)*.4:
+                        break
+                    visible.append(positions)
+                if len(visible) == 2:
+                    gaps.append(int(visible[1][0]-visible[0][-1]-1))
+            if len(gaps) < 5:
+                value = {"status":"UNMEASURED","reason":"insufficient visible region scanlines"}
+            else:
+                violation = max(0, RASTER_TOLERANCE_PX+1-min(gaps))
+                value = {"status":"FAIL" if violation else "PASS","violation":violation,
+                         "min_gap_px":min(gaps),"visible_scanlines":len(gaps)}
+            observations.append(row | value)
+            continue
         pair = [active.get(key) for key in row["entities"]]
         if any(obj is None for obj in pair):
             value = {"status": "UNMEASURED", "reason": "bound contours unavailable"}

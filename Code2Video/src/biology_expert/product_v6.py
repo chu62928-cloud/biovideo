@@ -621,10 +621,20 @@ class LessonRun:
         baseline_folder = self.root / before["attempt"] if before and before.get("attempt") else None
         baseline_layout = load(baseline_folder / "compiled_layout.json") if baseline_folder else None
 
-        def compile_candidate(ir, *, avoid=()):
+        def compile_candidate(ir, *, avoid=(), proposal=None):
             trial = SharedDiagramRegistry(registry.entries)
             check_compiled_states(scene, ir)
-            relations = compiled_relations(scene, ir)
+            relation_scene = scene
+            if proposal and ir["archetype"] == "split_membrane":
+                declared = proposal.get("compartments", [])
+                actual = ir["compartments"]
+                aliases = {a["id"]: b["id"] for a, b in zip(declared, actual)
+                           if isinstance(a, dict) and a.get("id") and a.get("label") == b["label"]}
+                contract = scene["observable_contract"]
+                rows = [row | {"entities": [aliases.get(key, key) for key in row["entities"]]}
+                        for row in contract.get("relations", [])]
+                relation_scene = scene | {"observable_contract": contract | {"relations": rows}}
+            relations = compiled_relations(relation_scene, ir)
             code = compile_diagram_ir_to_manim(ir, trial, scene["duration"],
                                                style_guide=scene.get("entity_style_guide", []),
                                                relations=relations, avoid_leaders=avoid)
@@ -729,7 +739,7 @@ class LessonRun:
                 break
             valid = True
             try:
-                return compile_candidate(ir, avoid=failed_paths)
+                return compile_candidate(ir, avoid=failed_paths, proposal=proposal)
             except ValueError as error:
                 if isinstance(error, IdenticalDiagram):
                     identical += 1

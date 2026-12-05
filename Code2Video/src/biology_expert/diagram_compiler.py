@@ -847,6 +847,9 @@ def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=
             continue
         target, parent = relation["entities"]
         layers = [row["id"] for row in normalized.get("compartments", [])]
+        if (normalized["archetype"] == "split_membrane" and relation["kind"] == "separation"
+                and set(relation["entities"]) == {"side_a", "side_b"} and relation["side"] == "all"):
+            continue
         if normalized["archetype"] != "nested_compartments" or target not in layers or layers.index(target) == 0 or layers[layers.index(target)-1] != parent:
             raise DiagramLayoutError(f"Contour relationship {relation['id']} needs directly nested outlines")
     compiler = DiagramCompiler(normalized, expected_duration, relations)
