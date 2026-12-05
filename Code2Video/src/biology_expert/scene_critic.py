@@ -375,7 +375,9 @@ visual encodings do not imply invented measurements. For uncertainty use a local
     if measurements:
         prompt += ("\nRender observations. Use timestamps and relative changes together with the full video "
                    "tiles. Box gaps measure bounding geometry and do not prove contact. "
-                   "Empty or absent observations are unmeasured. "
+                   "Use relationships for independently measured painted contour contact/separation; do not infer "
+                   "contact from centerline box gaps. A measured pass does not certify readability or timing outside "
+                   "the sampled window. Empty or absent observations are unmeasured. "
                    + json.dumps(measurements, ensure_ascii=False))
     manifest = Path(sheet).with_suffix(".tiles.json")
     tiles = json.loads(manifest.read_text()) if manifest.is_file() else []

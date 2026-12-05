@@ -53,6 +53,10 @@ code, positions, sizes, waits, or undeclared fields. If the mechanism cannot be
 expressed, return {"archetype":"unsupported"}. Keep neutral, short callouts and
 express every required visual action as a timed event. Preserve registered structure
 identity, shapes and colors. Separate events that animate the same object.
+Use the diagram IDs named by the frozen relationship records. A contact record for
+nested outlines uses a transform to flush_to_parent before the declared contact window.
+Use detached_organic or another appropriately separated supported state for separation.
+Match the declared opening and transition times when implementing a tracked state.
 For declared spanning_entities use matching labeled channels across the barrier.
 A closed steady baseline uses declared closed channels and no flux events.
 Choose one archetype:

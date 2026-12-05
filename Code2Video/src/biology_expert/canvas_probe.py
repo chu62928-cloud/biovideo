@@ -8,8 +8,10 @@ import numpy as np
 from manim import Dot, Ellipse, Polygon, Rectangle, RegularPolygon, Arrow, MarkupText, Text, VMobject, config
 
 if __package__:
+    from .render_relations import sample_relations
     from .canvas_geometry import TEXT_PADDING, frame_sample_times, geometry_motion, implausible_duration, inspect_frame, needs_timeline_padding
 else:
+    from render_relations import sample_relations
     from canvas_geometry import TEXT_PADDING, frame_sample_times, geometry_motion, implausible_duration, inspect_frame, needs_timeline_padding
 
 
@@ -104,6 +106,14 @@ class CanvasAuditMixin:
             self._audit_positions.update((start + margin, (start+end)/2, end-margin))
         self._audit_phase = settings["phase"]
         self._audit_evidence = []
+        self._audit_relations = settings.get("relations", [])
+        self._audit_leaders = settings.get("leaders", {})
+        self._audit_relation_samples = []
+        self._audit_tail_frame = None
+        for relation in self._audit_relations:
+            stop = self._audit_duration * relation["end_frac"]
+            start = self._audit_duration * relation["start_frac"]
+            self._audit_positions.update((start, (start+stop)/2, max(start, stop-1/float(config.frame_rate))))
         if self._audit_phase == "render":
             period = 1 / float(config.frame_rate)
             for row in settings.get("declaration", {}).get("events", []):
@@ -131,16 +141,20 @@ class CanvasAuditMixin:
             while self._audit_remaining and self._audit_remaining[0] < end - 1e-6:
                 taken.append(self._audit_remaining.pop(0))
             periodic = int(end*5 + 1e-6) > int(start*5 + 1e-6)
-            if taken or periodic or not self._audit_frames:
+            precise = any(row["start_frac"] <= start / self._audit_duration < row["end_frac"]
+                          for row in self._audit_relations if row["kind"] == "leader")
+            if self._audit_relations:
+                self._audit_tail_frame = frame
+            if taken or periodic or precise or not self._audit_frames:
                 observed = taken or [start]
                 for timestamp in observed:
                     frame_time = start + min(num_frames - 1, max(0, int((timestamp-start)*fps))) / fps
-                    self._audit_frame(frame_time)
+                    self._audit_frame(frame_time, frame)
             return old_add(frame, num_frames=num_frames)
 
         self.renderer.add_frame = audited_add
 
-    def _audit_frame(self, timestamp):
+    def _audit_frame(self, timestamp, frame=None):
         if timestamp in self._audit_frames:
             return
         self._audit_frames.append(timestamp)
@@ -149,15 +163,31 @@ class CanvasAuditMixin:
         bound = {id(obj): (key, kind, label) for key, (kind, label, obj) in
                  getattr(self, "_audit_objects", {}).items()} if self._audit_phase == "render" else {}
         observed = {}
+        visible = {}
         for obj in self.mobjects:
             for member in obj.get_family():
                 if id(member) in bound and (isinstance(member, Text) or visible_paint(member)
                         or any(visible_paint(child) for child in member.submobjects)):
                     key, kind, label = bound[id(member)]
+                    visible[key] = (kind, label, member)
                     observed[key] = {"kind": kind, "id": label, "box": shape_box(member)}
                     if kind == "gate" and len(member.submobjects) == 2:
                         a, b = [shape_box(part) for part in member.submobjects]
                         observed[key]["opening"] = max(0., a[0]-b[2], b[0]-a[2], a[1]-b[3], b[1]-a[3])
+        if bound and frame is not None and (self._audit_relations or self._audit_leaders):
+            rows = sample_relations(self.camera, frame, timestamp, self._audit_duration,
+                                    self._audit_relations, self._audit_leaders, list(visible.values()))
+            if rows:
+                self._audit_relation_samples.append({"time_s": round(timestamp, 4), "observations": rows})
+        identifiers = {}
+        for item in objects:
+            bound_object = bound.get(id(item.get("object")))
+            if bound_object:
+                _, kind, key = bound_object
+                item["object_id"] = key
+                if kind == "leader":
+                    item["leader_id"] = key
+            identifiers[item["name"]] = item.get("object_id")
         if bound:
             self._audit_evidence.append({"time_s": round(timestamp, 4), "objects": observed})
         for item in objects:
@@ -183,7 +213,10 @@ class CanvasAuditMixin:
         self._audit_finished_tracks.extend((name, samples) for _, name, samples in self._audit_tracks.values())
         self._audit_tracks = active
         for issue in inspect_frame(objects, self._audit_safe_box, timestamp):
-            identity = (issue["type"], tuple(issue["objects"]))
+            stable = [identifiers.get(name) for name in issue["objects"]]
+            if any(stable):
+                issue["object_ids"] = stable
+            identity = (issue["type"], tuple(key or name for key, name in zip(stable, issue["objects"])))
             if identity not in self._audit_seen and len(self._audit_issues) < 120:
                 self._audit_seen.add(identity)
                 self._audit_issues.append(issue)
@@ -215,7 +248,7 @@ class CanvasAuditMixin:
             for timestamp in critical:
                 if last_start <= timestamp < last_end:
                     offset = math.floor((timestamp - last_start) / frame_period + 1e-6)
-                    self._audit_frame(last_start + offset * frame_period)
+                    self._audit_frame(last_start + offset * frame_period, self._audit_tail_frame)
         missing = [t for t in critical if not any(abs(t-frame) <= frame_period+1e-6
                                                   for frame in self._audit_frames)]
         if not self._audit_frames or missing:
@@ -234,5 +267,6 @@ class CanvasAuditMixin:
             "critical_times": [round(t, 4) for t in critical], "issues": issues,
             "object_motion": geometry_motion(tracks),
             "safe_box": self._audit_safe_box, "visual_samples": self._audit_evidence,
+            "relation_samples": self._audit_relation_samples,
             "checks": {"text_padding": TEXT_PADDING, "shape_overlap_fraction": .08, "min_text_luminance": .35, "frame_margin": .12},
         }, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -7,6 +7,7 @@ import re
 from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation
 from .canvas_geometry import luminance
 from .state import digest
+from .scene_relations import RELATION_PROMPT, apply_relation_repair, relation_targets, validate_scene_relations
 from .v6_models import CAPS
 
 GENERATIVE = "GENERATIVE_VISUAL"
@@ -121,7 +122,9 @@ its structural response with clear observable phase order. Block contradictory
 captions or a premature result. The first visual_state and initial_state must
 describe the same opening in meaning; accept paraphrases.
 4. For successive diagrams of the same subject, preserve shared geometry, ordered
-layers and topology. The previous observable_contract.end_state is the required
+layers and topology. Check entity_states against the prose opening, visible events and
+captions. Reject an undocumented change or an event without frozen evidence. Honor a
+declared time jump only when the elapsed time is part of the explanation. The previous observable_contract.end_state is the required
 baseline for the next observable_contract.initial_state. A matching inherited
 opening pose is never a premature state. A new outcome of the current shot
 appearing before its own driving transition is a premature state. Accept
@@ -870,6 +873,8 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         report_board("scenes[*].modality_route", sorted(routes), f"at least one {DIAGRAM}")
     if require_mixed and GENERATIVE not in routes:
         report_board("scenes[*].modality_route", sorted(routes), f"at least one {GENERATIVE} for mixed evaluation")
+    if not errors:
+        errors.extend(validate_scene_relations(timeline, known))
     if errors:
         raise PlanStructureError(errors)
     return {"fact_sheet_sha256": digest(facts), "entity_style_guide": styles, "scenes": timeline,
@@ -966,7 +971,7 @@ For every diagram supply observable_contract.presentation with simultaneous_pane
 renderer (compiled or freeform), and spanning_entities (exact visible labels for
 structures required to physically span a separate divider). The divider and its enclosing
 outline are boundaries. List only a distinct structure crossing the boundary; use [] if none is required."""
-    prompt += "\n" + MODALITY_BUDGET_GUIDANCE
+    prompt += "\n" + RELATION_PROMPT + "\n" + MODALITY_BUDGET_GUIDANCE
     limits = _wan_limits(task.get("budget_overrides"))
     ceiling = task.get("scene_max_duration", 10)
     require_mixed = task.get("require_mixed", False)
@@ -996,10 +1001,23 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         if morphology_reference:
             context["visual_morphology_reference"] = morphology_reference
         baseline = last_valid_proposal if last_valid_proposal is not None else last_invalid_proposal
+        if feedback and relation_targets(feedback.get("errors", []), last_invalid_proposal):
+            baseline = last_invalid_proposal
         if baseline is not None:
             context["previous_proposal"] = baseline
         targets = _label_repair_targets(baseline, feedback.get("errors", [])) if feedback and baseline is last_invalid_proposal and baseline is not None else []
-        if targets:
+        state_targets = relation_targets(feedback.get("errors", []), baseline) if feedback else []
+        if state_targets:
+            state_claims = {key for target in state_targets for finding in target["findings"]
+                            for key in finding.get("claim_ids", [])}
+            reply = ask("scene_plan_relation_repair",
+                        "Return repairs:[{scene_id,entity_id,state,initial_state,visible_action,end_state}]. "
+                        "Change only the specified transitions. Preserve inherited opening and add a visible, "
+                        "fact-supported event where needed. Include states and captions only if timings need to change.",
+                        {"targets": state_targets, "claims": [row for row in facts["claims"] if row["id"] in state_claims],
+                         "attempt": attempt})
+            proposal = apply_relation_repair(baseline, state_targets, reply)
+        elif targets:
             reply = ask("scene_plan_label_repair",
                         'Return {"labels":[string]} in target order. Write concise condition labels of 1–48 '
                         'characters (aim for 30), preserving the relevant state, direction and qualifier. '

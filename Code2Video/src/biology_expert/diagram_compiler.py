@@ -5,7 +5,15 @@ from itertools import product
 import math
 import re
 
+from .canvas_geometry import _segment_intersects
 from .diagram_ir import numeric_phrases, validate_diagram_ir
+
+# Manim's Cairo camera paints strokes at 0.01 scene units per width unit.
+# The target is edge-to-edge contact between the painted contours.
+OUTER_STROKE_WIDTH = 5.5
+INNER_STROKE_WIDTH = 3
+CAIRO_STROKE_SCALE = .01
+HALF_OUTPUT_PIXEL = 8 / 720 / 2
 
 SAFE_X_MAX = 6.72
 RAIL_INNER_X = 3.95
@@ -110,7 +118,8 @@ def geometry(ir, states):
                 flush = (state == "flush_to_parent" or (state in {"normal", "expanded"}
                          and states[previous["id"]] == "flush_to_parent" and previous["id"] not in occupied))
                 if flush:
-                    margin = .035
+                    outer_stroke = OUTER_STROKE_WIDTH if previous["layer_order"] == 1 and previous["mechanical_mode"] == "rigid" else INNER_STROKE_WIDTH
+                    margin = (outer_stroke + INNER_STROKE_WIDTH) * CAIRO_STROKE_SCALE / 2 - HALF_OUTPUT_PIXEL
                 width, height = parent.width-2*margin, parent.height-2*margin
                 if min(width, height) < .35:
                     raise DiagramLayoutError("Nested layers exceed the available radial capacity")
@@ -218,8 +227,12 @@ class Particle:
 
 
 class DiagramCompiler:
-    def __init__(self, ir, seconds):
+    def __init__(self, ir, seconds, relations=()):
         self.ir = ir
+        self.relations = list(relations)
+        self.callout_bindings = {}
+        self.leader_bindings = {}
+        self.barrier_names = []
         self.frames = round(seconds*30)
         if self.frames <= 0 or abs(self.frames/30-seconds) > .02:
             raise DiagramLayoutError("Scene duration is not representable at 30 fps")
@@ -304,7 +317,7 @@ class DiagramCompiler:
         outer_rigid = row["mechanical_mode"] == "rigid" and row["layer_order"] == 1
         color = bright_outline(row["color"]) if outer_rigid else row["color"]
         return shape_expr(shape, color, fill=0,
-                          stroke=5.5 if outer_rigid else 3,
+                          stroke=OUTER_STROKE_WIDTH if outer_rigid else INNER_STROKE_WIDTH,
                           z=7 + (len(self.states)-row["layer_order"])/10)
 
     def build_structures(self):
@@ -326,6 +339,7 @@ class DiagramCompiler:
             size = _on_divider(self.ir, .60, hi-lo)
             self.add_shape(f"band_{len(self.initial)}", shape_expr(
                 Shape("rectangle", *middle, *size), barrier["color"], fill=.28, stroke=0, z=2))
+            self.barrier_names.append(self.initial[-1])
             for offset in (-.30, .30):
                 line = "Line" if barrier["style"] == "bilayer" else "DashedLine"
                 self.add_shape(f"edge_{len(self.initial)}", f"{line}({point(*_on_divider(self.ir, offset, lo))}, "
@@ -605,16 +619,17 @@ class DiagramCompiler:
         self.prepare()
         self.build_callouts()
         if self.leaders and self.particles:
-            final = DiagramCompiler(self.ir, self.frames/30)
+            final = DiagramCompiler(self.ir, self.frames/30, self.relations)
             final.leaders = self.leaders.copy()
             final.fixed = {p.name: (p.position, p.radius) for p in self.opening_particles
                            if p.name in self.movers or p.name in self.reserved or p.position in self.representatives}
             final.representatives = self.representatives.copy()
             final.destinations = self.destinations.copy()
             final.prepare()
-            _emit_callouts(final, self.solution)
+            _emit_callouts(final, self.solution, self.leader_paths)
             source = final.finish()
             self.audit_targets = final.audit_targets
+            self.leader_bindings = final.leader_bindings
             return source
         return self.finish()
 
@@ -624,6 +639,9 @@ class DiagramCompiler:
             self.build_trace(self.ir["state_trace"])
         self.audit_targets = {name: ["outline", key] for key, name in self.names.items()
                               if key in self.shapes}
+        self.audit_targets.update({f"outline_{self.names[key]}": ["contour", key] for key in self.states})
+        self.audit_targets.update({name: ["boundary", self.ir["barrier"]["id"]] for name in self.barrier_names})
+        self.audit_targets.update(self.callout_bindings)
         self.audit_targets.update({name: ["label", label] for name, label in self.label_targets.items()})
         for event_id, names in self.force_objects.items():
             self.audit_targets.update({name: ["force_arrow", event_id] for name in names})
@@ -789,7 +807,7 @@ class DiagramCompiler:
             if cursor < self.frames:
                 parts.append(f"Wait({(self.frames-cursor)/30:.8f})")
             # Delayed callouts enter the scene only when their FadeIn is set up.
-            group = ", group=Group()" if target.startswith("callout_") else ""
+            group = ", group=Group()" if target.startswith(("callout_", "leader_")) else ""
             tracks.append(f"Succession({', '.join(parts)}{group})" if len(parts) > 1 else parts[0])
         if not tracks:
             self.emit(f"self.wait({self.frames/30:.8f})")
@@ -800,7 +818,7 @@ class DiagramCompiler:
         self.emit(f"    lag_ratio=0), run_time={self.frames/30:.8f})")
 
 
-def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=()):
+def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=(), relations=(), avoid_leaders=()):
     normalized = validate_diagram_ir(ir, style_guide=style_guide)
     if normalized["archetype"] == "unsupported":
         raise DiagramLayoutError("Unsupported diagram archetype")
@@ -815,18 +833,29 @@ def compile_diagram_ir_to_manim(ir, registry, expected_duration, *, style_guide=
             labels.append(normalized[field]["label"])
     numeric_labels = [label for label in labels if (phrases := numeric_phrases(label))
                       and phrases <= normalized.numbers]
-    compiler = DiagramCompiler(normalized, expected_duration)
+    for relation in relations:
+        if relation["kind"] not in ("contact", "separation"):
+            continue
+        target, parent = relation["entities"]
+        layers = [row["id"] for row in normalized.get("compartments", [])]
+        if normalized["archetype"] != "nested_compartments" or target not in layers or layers.index(target) == 0 or layers[layers.index(target)-1] != parent:
+            raise DiagramLayoutError(f"Contour relationship {relation['id']} needs directly nested outlines")
+    compiler = DiagramCompiler(normalized, expected_duration, relations)
+    compiler.avoid_leaders_by_target = dict(avoid_leaders)
+    compiler.avoid_leaders = set(compiler.avoid_leaders_by_target)
     source = compiler.compile()
-    return CompiledDiagram(source, labels, numeric_labels, compiler.audit_targets, normalized)
+    return CompiledDiagram(source, labels, numeric_labels, compiler.audit_targets, normalized,
+                           compiler.leader_bindings)
 
 
 class CompiledDiagram(str):
-    def __new__(cls, source, labels, numeric_labels=(), audit_targets=None, declaration=None):
+    def __new__(cls, source, labels, numeric_labels=(), audit_targets=None, declaration=None, leader_bindings=None):
         value = super().__new__(cls, source)
         value.labels = tuple(labels)
         value.numeric_labels = frozenset(numeric_labels)
         value.audit_targets = audit_targets or {}
         value.declaration = declaration or {}
+        value.leader_bindings = leader_bindings or {}
         return value
 
 
@@ -914,6 +943,9 @@ def _build_callouts(compiler):
                        for side in (-1,1)
                        for along in ((1.4, -1.4, 1.23, -1.23) if vertical else (2.51, 2.35, 2.18))
                        for edge in ((1,) if vertical else (1, -1))]
+            if vertical:
+                options += [(side, (.30*side, edge*1.56), None, 0)
+                            for edge in (1,-1) for side in (-1,1)]
         else:
             options = [(1 if p.position[0]>=0 else -1, p.position, None, 0)
                        for p in compiler.opening_particles if p.row["id"] == target
@@ -924,6 +956,8 @@ def _build_callouts(compiler):
             raise DiagramLayoutError(f"No stationary callout anchor for {key}")
         rows.append((index, label, options))
     solution = None
+    crossings = {row["entities"][0]: row.get("allow_crossing", []) for row in compiler.relations
+                 if row["kind"] == "leader"}
     from itertools import islice
     compiler.representatives = set()
     if ir["archetype"] == "split_membrane":
@@ -946,32 +980,79 @@ def _build_callouts(compiler):
                 near = (side*3.80, y)
                 far = choice[1]
                 located.append((index,label,choice,near,far))
-        if any(_crosses(a,b,c,d) for i,(_,_,_,a,b) in enumerate(located)
-               for _,_,_,c,d in located[i+1:]):
+        paths = []
+        for index, label, choice, near, far in located:
+            key = label["target_id"]
+            permitted = set(crossings.get(key, ()))
+            # A representative marker is drawn within its declared host.
+            permitted.update(p.row["host_id"] for p in compiler.opening_particles
+                             if p.row["id"] == key and p.position == far)
+            obstacles = {name: shape for name, shape in compiler.initial_shapes.items()
+                         if name != (choice[2] or key) and name not in permitted}
+            # Choose the route over the same shapes at interpolated motion checkpoints.
+            sample_shapes = [obstacles]
+            for name, shape in obstacles.items():
+                previous = shape
+                for _, _, changed in compiler.geometry_tracks[name] + compiler.node_changes[name]:
+                    for part in (.25, .5, .75, 1):
+                        box = Shape(changed.kind, *(getattr(previous, attr)*(1-part) + getattr(changed, attr)*part
+                                                     for attr in ("x", "y", "width", "height")))
+                        sample_shapes.append({name: box})
+                    previous = changed
+            options = [(near, far)]
+            if getattr(compiler, "avoid_leaders", ()) or ir["archetype"] == "split_membrane":
+                for rail in sorted((2.22, -2.22, 2.6, -2.6), key=lambda y: abs(y-far[1])):
+                    options.append((near, (near[0] - choice[0]*.34, rail), (far[0], rail), far))
+            def legal(path):
+                if (key in getattr(compiler, "avoid_leaders", ())
+                        and len(path) == len(compiler.avoid_leaders_by_target[key])
+                        and all(abs(x-y) < .0001 for a,b in zip(path, compiler.avoid_leaders_by_target[key]) for x,y in zip(a,b))):
+                    return False
+                for p, q in zip(path, path[1:]):
+                    for stage in sample_shapes:
+                        for shape in stage.values():
+                            # A nested target may require an explicitly declared crossing.
+                            # Existing unspecified nested diagrams keep their inherited routing.
+                            if ir["archetype"] == "nested_compartments" and key not in crossings and key not in getattr(compiler, "avoid_leaders", ()):
+                                continue
+                            box = (shape.x-shape.width/2+.01, shape.y-shape.height/2+.01,
+                                   shape.x+shape.width/2-.01, shape.y+shape.height/2-.01)
+                            if _segment_intersects(p, q, box, inset=0):
+                                return False
+                    if any(_crosses(p,q,a,b) or min(segment_distance(v,a,b) for v in (p,q)) < .12
+                           or min(segment_distance(v,p,q) for v in (a,b)) < .12 for a,b in compiler.corridors):
+                        return False
+                    if any(_crosses(p,q,a,b) for _,_,_,other in paths for a,b in zip(other,other[1:])):
+                        return False
+                return True
+            path = next((path for path in options if legal(path)), None)
+            if not path:
+                break
+            paths.append((index, label, choice, path))
+        if len(paths) != len(located):
             continue
-        if any(_crosses(a,b,c,d) or min(segment_distance(p,c,d) for p in (a,b)) < .12
-               or min(segment_distance(p,a,b) for p in (c,d)) < .12
-               for _,_,_,a,b in located for c,d in compiler.corridors):
-            continue
-        representatives = {far for _,label,_,_,far in located if
+        representatives = {path[-1] for _,label,_,path in paths if
                            label["target_id"] in {r["id"] for r in ir["particle_populations"]}}
-        if any(p != b and segment_distance(p,a,b) < compiler.radius+.14
-               for _,_,_,a,b in located for p in representatives):
+        if any(p != path[-1] and segment_distance(p,a,b) < compiler.radius+.14
+               for _,_,_,path in paths for a,b in zip(path,path[1:]) for p in representatives):
             continue
         compiler.representatives = representatives
-        solution = located
+        solution = paths
         break
     if solution is None:
-        raise DiagramLayoutError("No non-crossing callout layout clear of stationary particles")
-    compiler.solution = solution
-    _emit_callouts(compiler, solution)
+        raise DiagramLayoutError("No non-crossing callout layout for targets: " + ", ".join(label["target_id"] for _,label,_ in rows))
+    compiler.solution = [(index, label, choice, path[0], path[-1])
+                         for index, label, choice, path in solution]
+    compiler.leader_paths = {index: path for index, _, _, path in solution}
+    _emit_callouts(compiler, compiler.solution, compiler.leader_paths)
 
 
-def _emit_callouts(compiler, solution):
+def _emit_callouts(compiler, solution, paths):
     ir = compiler.ir
     events = {event["id"]: event for event in ir["events"]}
-    for index,label,(side,_,key,fraction),near,far in solution:
-        compiler.leaders.append((near,far))
+    for index, label, (side, _, key, fraction), near, far in solution:
+        path = paths[index]
+        compiler.leaders.extend(zip(path, path[1:]))
         label_name, leader = f"label_{index}",f"leader_{index}"
         appear = round(label["appear_frac"]*compiler.frames)
         event = events.get(label["target_id"])
@@ -1004,7 +1085,17 @@ def _emit_callouts(compiler, solution):
             raise DiagramLayoutError("Callout lacks 0.4 seconds of fully visible time")
         group = f"callout_{index}"
         compiler.rail_text(label_name, label["text"], side, near[1])
-        compiler.add_shape(leader, _leader(near,far), False)
+        compiler.add_shape(leader, _leader(*path[:-1], far), False)
+        target = label["target_id"]
+        observation_id = f"leader:{target}:{index}"
+        compiler.callout_bindings[leader] = ["leader", observation_id]
+        compiler.leader_bindings[observation_id] = {
+            "target": target, "path": path, "active_from_frac": appear / compiler.frames,
+            "active_to_frac": stop / compiler.frames, "index": index,
+            "route": "polyline" if len(path) > 2 else "straight",
+            "check_obstacles": ir["archetype"] != "nested_compartments" or any(
+                row["kind"] == "leader" and row["entities"] == [target] for row in compiler.relations),
+        }
         members = [leader, label_name]
         if label["target_id"] == "exterior":
             marker = f"region_{index}"
@@ -1020,15 +1111,19 @@ def _emit_callouts(compiler, solution):
             compiler.retired.append(group)
         if key:
             for start, end, updated in compiler.node_changes[key]:
-                if start >= appear + (0 if initial else fade) and end <= stop - (fade if later else 0):
-                    compiler.actions[group].append((start, end, f"Transform({leader}, {_leader(near, _shape_anchor(updated, side, fraction))})"))
+                if start >= appear and end <= stop:
+                    compiler.actions[leader].append((start, end, f"Transform({leader}, {_leader(*path[:-1], _shape_anchor(updated, side, fraction))})"))
             for start, end, updated in compiler.geometry_tracks[key]:
-                if start < appear + (0 if initial else fade) or end > stop - (fade if later else 0):
+                if start < appear or end > stop:
                     continue
                 anchor = _shape_anchor(updated, side, fraction)
-                compiler.leaders.append((near, anchor))
-                compiler.actions[group].append((start, end, f"Transform({leader}, {_leader(near, anchor)})"))
+                compiler.leaders.append((path[-2], anchor))
+                compiler.actions[leader].append((start, end, f"Transform({leader}, {_leader(*path[:-1], anchor)})"))
 
 
-def _leader(near, far):
-    return f"Line({point(*near)}, {point(*far)}, stroke_width=2, color='#CBD5E1').set_z_index(8)"
+def _leader(*path):
+    if len(path) == 2:
+        near, far = path
+        return f"Line({point(*near)}, {point(*far)}, stroke_width=2, color='#CBD5E1').set_z_index(8)"
+    vertices = ", ".join(point(*p) for p in path)
+    return f"VMobject().set_points_as_corners([{vertices}]).set_stroke('#CBD5E1', 2).set_z_index(8)"

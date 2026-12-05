@@ -16,6 +16,7 @@ from .diagram_renderer import (diagram_prompt, normalized_code_sha256, preflight
                                unwrap_code_fence, validate_manim)
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg
 from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet, visual_measurements, repair_sheet, full_review_sheet
+from .scene_relations import check_compiled_states, compiled_relations, comparison, observations, prior_leader_paths
 from .scene_plan import MACRO, GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
 from .state import digest
 from .transport import http_status
@@ -40,6 +41,8 @@ def repair_route(category, scene):
 
 
 def _repaired_check(category, before):
+    if before["checks"].get("rendered_relations") is False:
+        return "rendered_relations"
     return {"LAYOUT": "in_canvas_layout" if before["checks"].get("in_canvas_layout") is False else
                       "visual_clarity_pass" if before["checks"].get("visual_clarity_pass") is False else
                       "no_embedded_text_pass" if before["checks"].get("no_embedded_text_pass") is False else
@@ -57,6 +60,10 @@ def l1_schema_needs_recheck(candidate, scene):
     return (candidate.get("l0", {}).get("passed") is True and review.get("verdict") == "UNCERTAIN"
             and any(type(checks.get(field)) is not bool
                     for field in ("morphology_pass", "mechanism_pass", visual_flag)))
+
+
+class IdenticalDiagram(ValueError):
+    """The audited compiler inputs resolve to the same animation."""
 
 
 class LessonRun:
@@ -212,7 +219,7 @@ class LessonRun:
             reason = None
             if (folder / "decision.json").is_file():
                 reason = "followup_limit"
-            elif not self.models.ledger.remaining("deepseek"):
+            elif not self.models.ledger.remaining("deepseek") and not prior_leader_paths(working):
                 reason = "deepseek_budget"
             elif not self.models.ledger.remaining("qwen", sid, "l1_review"):
                 reason = "l1_review_limit_or_budget"
@@ -229,7 +236,7 @@ class LessonRun:
             advance = advance_working(working, after, check) or self.improves_diagram_l0(working, after) or (
                 after["passed"] and all(after["checks"].get(k) is True
                                        for k, v in working["checks"].items() if v is True))
-            if after.get("repair_validation") == "NO_VISUAL_CHANGE":
+            if after.get("repair_validation") in {"NO_VISUAL_CHANGE", "REGRESSION"}:
                 advance = False
             decision = details | {"route": route, "category": category,
                                   "repair_validation": after.get("repair_validation"),
@@ -393,7 +400,7 @@ class LessonRun:
         advance = advance_working(working, after, before_key) or self.improves_diagram_l0(working, after) or (
             after["passed"] and not working["passed"] and
             all(after["checks"].get(k) is True for k, v in working["checks"].items() if v is True))
-        if after.get("repair_validation") == "NO_VISUAL_CHANGE":
+        if after.get("repair_validation") in {"NO_VISUAL_CHANGE", "REGRESSION"}:
             advance = False
         decision.update(status="COMMITTED" if advance else "ROLLED_BACK",
                         repair_validation=after.get("repair_validation"),
@@ -501,6 +508,11 @@ class LessonRun:
     def improves_diagram_l0(self, before, after):
         if after.get("diagram_pipeline") != "ir_compiler" or not after.get("video"):
             return False
+        if after.get("relation_comparison"):
+            if any(row["status"] == "REGRESSION" for row in after["relation_comparison"]):
+                return False
+            if after.get("repair_validation") == "IMPROVED":
+                return all(after["checks"].get(key) is True for key, value in before["checks"].items() if value is True)
         previous, current = before.get("l0") or {}, after.get("l0") or {}
         if not previous or not current or previous.get("passed"):
             return False
@@ -535,13 +547,49 @@ class LessonRun:
         history = self.prior_repair_errors(folder) if before else []
         inputs = scene_context(scene, facts) | {
             "attempt": self.relative(folder), "expected_duration": scene["duration"],
+            "relation_findings": [row for row in (before or {}).get("relation_observations", [])
+                                  if row["status"] == "FAIL"],
             "last_valid_ir": last, "repair_feedback": before.get("actionable_fix") if before else None,
             "prior_repair_errors": history, "prior_repair_errors_sha256": digest(history),
             "registered_diagrams": registry.entries,
         }
         if history:
             save(folder / "prior_repair_errors.json", history)
+        failed_paths = prior_leader_paths(before or {})
+        baseline_folder = self.root / before["attempt"] if before and before.get("attempt") else None
+        baseline_layout = load(baseline_folder / "compiled_layout.json") if baseline_folder else None
+
+        def compile_candidate(ir, *, avoid=()):
+            trial = SharedDiagramRegistry(registry.entries)
+            check_compiled_states(scene, ir)
+            relations = compiled_relations(scene, ir)
+            code = compile_diagram_ir_to_manim(ir, trial, scene["duration"],
+                                               style_guide=scene.get("entity_style_guide", []),
+                                               relations=relations, avoid_leaders=avoid)
+            layout = {"source_sha256": normalized_code_sha256(code),
+                      "declaration_sha256": digest(ir), "leaders": code.leader_bindings}
+            equivalent = baseline_layout and baseline_layout["source_sha256"] == layout["source_sha256"]
+            if equivalent:
+                raise IdenticalDiagram("Same compiled animation and geometry")
+            save(folder / "compiled_layout.json", layout)
+            save(folder / "diagram_ir.json", ir)
+            save(registry_path, trial.entries)
+            info = {"pipeline": "ir_compiler", "archetype": ir["archetype"], "ir": self.relative(folder / "diagram_ir.json"),
+                    "targeted_leaders": list(avoid), "compiled_layout": self.relative(folder / "compiled_layout.json")}
+            save(metadata, info)
+            self.state.event("diagram_ir", "COMPILED", info, sid)
+            return code
+
+        if failed_paths and last is not None:
+            try:
+                ir = preflight_diagram_contract(last, scene, complete_labels=True, facts=facts)
+                return compile_candidate(ir, avoid=failed_paths)
+            except ValueError as error:
+                self.state.event("diagram_ir", "TARGETED_LAYOUT_REJECTED",
+                                 {"attempt": self.relative(folder), "objects": list(failed_paths),
+                                  "reason": str(error)}, sid)
         failures = []
+        identical = 0
         valid = False
         previous_candidate, local_fields = None, []
         for attempt in (1, 2):
@@ -575,25 +623,21 @@ class LessonRun:
                 failures.append("Model declared unsupported")
                 break
             valid = True
-            save(folder / "diagram_ir.json", ir)
-            inputs["last_valid_ir"] = ir
             try:
-                trial = SharedDiagramRegistry(registry.entries)
-                code = compile_diagram_ir_to_manim(ir, trial, scene["duration"],
-                                                   style_guide=scene.get("entity_style_guide", []))
+                return compile_candidate(ir, avoid=failed_paths)
             except ValueError as error:
+                if isinstance(error, IdenticalDiagram):
+                    identical += 1
+                    self.state.event("diagram_ir", "NO_VISUAL_CHANGE", {"attempt": self.relative(folder),
+                                     "stage": "before_render", "reason": str(error)}, sid)
                 previous_candidate = proposal
                 reason = str(error)
                 local_fields = ["callouts"] if "callout" in reason.casefold() else []
                 failures.append(reason)
                 self.state.event("diagram_ir", "LAYOUT_REJECTED",
-                                 {"attempt": self.relative(folder), "reason": str(error)}, sid)
-                continue
-            save(registry_path, trial.entries)
-            info = {"pipeline": "ir_compiler", "archetype": ir["archetype"], "ir": self.relative(folder / "diagram_ir.json")}
-            save(metadata, info)
-            self.state.event("diagram_ir", "COMPILED", info, sid)
-            return code
+                                 {"attempt": self.relative(folder), "reason": reason}, sid)
+        if identical and before and before.get("video"):
+            raise IdenticalDiagram("No candidate changes the compiled animation")
         repair_without_video = (folder.name in {"repair_1", "diagram_followup"}
                                 and (before or {}).get("video_sha256") is None
                                 and len(failures) == 2)
@@ -688,6 +732,10 @@ class LessonRun:
                     raise ValueError("No audited visual plate available")
                 save(folder / "visual.json", {"render_mode": mode, "raw": self.relative(raw),
                                               "raw_sha256": digest(raw)})
+            except IdenticalDiagram as error:
+                return self.save_candidate(scene, folder, {"passed": False, "checks": before["checks"],
+                    "defect_category": before["defect_category"], "repair_validation": "NO_VISUAL_CHANGE",
+                    "actionable_fix": str(error), "relation_observations": before.get("relation_observations", [])})
             except (SyntaxError, ValueError, RuntimeError, OSError, KeyError, TimeoutExpired, APIError, requests.RequestException) as error:
                 category = "MORPHOLOGY" if scene["modality_route"] == GENERATIVE else "CODE"
                 return self.save_candidate(scene, folder, {
@@ -720,6 +768,18 @@ class LessonRun:
         canvas = load(raw.parent / "render_canvas_l0.json", {"pass": False, "issues": [
             {"type": "missing_in_canvas_audit"}]}) if mode == "MANIM" else None
         l0 = l0_check(movie, raw, scene["duration"], geometry, canvas)
+        relations = observations(scene, canvas, video_sha256=digest(movie))
+        # Only visual relations the compiler owns are eligible for mechanical enforcement.
+        # State and generative observations still require their independent reviews.
+        explicit = {row["id"] for row in scene.get("observable_contract", {}).get("relations", [])}
+        relation_failures = [row for row in relations if row["status"] == "FAIL" and (
+            row["kind"] in {"contact", "separation", "state"} or row["id"] in explicit)]
+        if relations and any(row["kind"] in {"contact", "separation", "state"} or row["id"] in explicit
+                             for row in relations if row["status"] != "UNMEASURED"):
+            l0["checks"]["rendered_relations"] = not relation_failures
+        if relation_failures:
+            l0["passed"] = False
+            l0["category"] = l0["category"] or "LAYOUT"
         save(folder / "l0.json", l0)
         sheet = sample_sheet(movie, scene, folder / "contact_sheet.jpg")
         record = {**({"entity_visual_anchor": scene["entity_visual_anchor"]} if scene.get("entity_visual_anchor") else {}),
@@ -728,6 +788,19 @@ class LessonRun:
                   "l0": l0, "checks": l0["checks"], "defect_category": l0["category"]}
         measurements = visual_measurements(canvas, load(folder / "diagram_ir.json", {}),
                                            record["video_sha256"])
+        if relations:
+            record["relation_observations"] = relations
+            measurements = measurements | {"relationships": relations}
+        differences = comparison((before or {}).get("relation_observations", []), relations) if before else []
+        if differences:
+            record["relation_comparison"] = differences
+            statuses = {row["status"] for row in differences}
+            if "REGRESSION" in statuses:
+                record["repair_validation"] = "REGRESSION"
+            elif statuses & {"RESOLVED", "IMPROVED"}:
+                record["repair_validation"] = "IMPROVED"
+            self.state.event("scene_relationships", record.get("repair_validation", "OBSERVED"),
+                             {"attempt": self.relative(folder), "comparisons": differences}, sid)
         previous = (before or {}).get("visual_measurements") or {}
         if measurements or previous:
             report = {"candidate": measurements, "baseline": previous}
@@ -751,7 +824,9 @@ class LessonRun:
             return self.save_candidate(scene, folder, record | {"passed": False,
                 "actionable_fix": "Only a static illustration is available; mechanism unverified."})
         if not l0["passed"]:
-            return self.save_candidate(scene, folder, record | {"actionable_fix": l0_feedback(l0)})
+            return self.save_candidate(scene, folder, record | {
+                "actionable_fix": l0_feedback(l0) + (" Verify rendered relationships: " + json.dumps(
+                    relation_failures[:4], ensure_ascii=False) if relation_failures else "")})
         try:
             supplement = load(folder / "supplemental_evidence.json") if route == "research" else None
             refs = scoped_references(current, self.morphology_report, self.root) if mode == "WAN_I2V" else []

@@ -921,6 +921,11 @@ def render_diagram(code, folder, labels=(), facts=None, scene=None):
         raise RuntimeError("The existing Manim sandbox launcher is required")
     runtime_script = folder / "runtime_lesson.py"
     declaration = original.declaration if isinstance(original, CompiledDiagram) else {}
+    relations, leaders = [], {}
+    if declaration and scene is not None:
+        from .scene_relations import compiled_relations
+        relations = compiled_relations(scene, declaration)
+        leaders = original.leader_bindings
     if scene is not None and isinstance(original, CompiledDiagram) and original.audit_targets:
         # Add stable bindings only to trusted compiler output, after AST validation.
         bindings = ", ".join(f"{key!r}: ({value[0]!r}, {value[1]!r}, {key})"
@@ -930,7 +935,7 @@ def render_diagram(code, folder, labels=(), facts=None, scene=None):
     runtime_script.write_text(STANDARD_IMPORTS + code, encoding="utf-8")
     sandbox_script = runtime_script
     if scene is not None:
-        for filename in ("canvas_geometry.py", "canvas_probe.py"):
+        for filename in ("canvas_geometry.py", "canvas_probe.py", "render_relations.py"):
             shutil.copyfile(Path(__file__).with_name(filename), folder / filename)
         # Extend the trusted sandbox probe before the authored scene is imported.
         with (folder / "canvas_probe.py").open("a", encoding="utf-8") as audit_source:
@@ -973,6 +978,8 @@ def inspect_frame(objects, safe_box, time_s):
             (folder / "canvas_audit_settings.json").write_text(json.dumps({
                 "phase": phase, "duration": scene["duration"], "states": scene.get("states", []),
                 "declaration": declaration if phase == "render" else {},
+                "relations": relations if phase == "render" else [],
+                "leaders": leaders if phase == "render" else {},
             }), encoding="utf-8")
         try:
             output = subprocess.run(
