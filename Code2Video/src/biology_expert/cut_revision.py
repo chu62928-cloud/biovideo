@@ -30,11 +30,14 @@ Use the existing field shapes, state IDs, durations and frozen claim IDs. Return
         raise ValueError("Cut revision produced no planning change")
     normalized = validate_plan(proposal, facts, task["duration"], task.get("backend","auto"),
                                task.get("scene_max_duration",10), budget_config=task.get("budget_overrides"),
-                               duration_range=board.get("duration_range"))
+                               duration_range=board.get("duration_range"),
+                               reviewed_fallbacks={s["scene_id"] for s in board["scenes"] if s.get("renderer_fallback")})
     # Scope normalization to the edited scene. Historical normalizations elsewhere do not constitute edits.
     if normalized["scenes"][index]["scene_id"] != scene_id:
         raise ValueError("Cut revision changed scene order")
     proposal["scenes"][index] = normalized["scenes"][index]
+    if scene.get("renderer_fallback"):
+        proposal["scenes"][index]["renderer_fallback"] = scene["renderer_fallback"]
     proposal.pop("review", None)
     count = sum(s["modality_route"] == GENERATIVE for s in proposal["scenes"])
     maximum = proposal["max_generative_scenes"]

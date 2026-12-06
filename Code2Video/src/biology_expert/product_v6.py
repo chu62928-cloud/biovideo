@@ -23,6 +23,8 @@ from .transport import http_status
 from .v6_models import BudgetExhausted, PhaseModels, decode_diagram_response
 from .textbook_figures import build_morphology_reference, scoped_references
 from .v6_research import freeze_facts, research_scene_gap
+from .renderer_choice import SUITABILITY, generation_available, proposed_scene
+from .scene_plan import PLAN_AUDIT, validate_plan, _grade_plan_audit
 from .cut_revision import revise_cut_plan
 from .cut_state import closing_state, inherit_opening, observed_positions
 from .video_continuity import observed_indicator, review_cuts
@@ -103,7 +105,7 @@ class LessonRun:
         return scene
 
     def register_entity_anchors(self, scene, spec, keyframe, approval):
-        if (scene.get("modality_route") != GENERATIVE or approval.get("passed") is not True
+        if (scene.get("trial_renderer") or scene.get("modality_route") != GENERATIVE or approval.get("passed") is not True
             or approval.get("spatial_topology_pass") is not True
             or approval.get("keyframe_sha256") != digest(keyframe)):
             return
@@ -185,6 +187,7 @@ class LessonRun:
                                 .get(row["scene_id"], {}).get("video"))):
                 self.run_scene(self.with_entity_anchors(scene | {"visual_morphology_reference": blueprint}), facts)
             self.dispatch_diagram_followups(scenes, facts, blueprint)
+            scenes = self.try_generated_replacements(storyboard, facts, blueprint)["scenes"]
             if any(self.state.data["scenes"].get(s["scene_id"], {}).get("video") for s in scenes):
                 stage = "stitch"
                 video, media = self.stitch(scenes)
@@ -217,6 +220,106 @@ class LessonRun:
         }
         self.state.finish(outcome)
         return outcome
+
+    def try_generated_replacements(self, board, facts, blueprint):
+        for index, scene in enumerate(board["scenes"]):
+            sid = scene["scene_id"]
+            working = self.state.data["scenes"].get(sid, {})
+            ledger = self.models.ledger
+            if not working or working.get("passed") or not generation_available(scene, board, self.task, ledger):
+                continue
+            # Preserve the measurable contract. A generative plate has no object masks.
+            if any(r.get("kind") in {"contact", "separation", "leader"}
+                   for r in scene.get("observable_contract", {}).get("relations", [])):
+                self.state.event("renderer_switch", "KEEP_MANIM", {"reason": "required_object_geometry_measurement"}, sid)
+                continue
+            root = self.root / "scenes" / sid
+            evidence = []
+            for path in sorted(root.glob("*/evaluation.json")):
+                row = load(path)
+                if (row.get("render_mode") == "MANIM" and row.get("l1", {}).get("verdict") == "REVISE"
+                        and row.get("defect_category") in {"MORPHOLOGY", "MOTION"}
+                        and row.get("actionable_fix") and self.valid_artifact(row, "video", "video_sha256")):
+                    evidence.append({key: row[key] for key in ("attempt", "video_sha256", "actionable_fix")})
+            # A structured capability rejection plus a verified freeform visual
+            # failure also establishes that both low-cost routes were tried.
+            freeform_failure = any(load(self.root / item["attempt"] / "diagram_pipeline.json", {}).get(
+                "pipeline") == "fallback_freeform" for item in evidence)
+            if not evidence or (len({row["video_sha256"] for row in evidence}) < 2 and not freeform_failure):
+                continue
+            folder = root / ("renderer_switch_" + digest([board, evidence])[:16])
+            decision_path = folder / "suitability.json"
+            try:
+                choice = load(decision_path)
+                if choice is None:
+                    choice = self.ask("renderer_suitability", SUITABILITY,
+                                      {"scene": scene, "attempts": evidence, "facts": facts})
+                    save(decision_path, choice)
+                replacement = proposed_scene(scene, choice, evidence)
+                if replacement is None:
+                    self.state.event("renderer_switch", "KEEP_MANIM", choice, sid)
+                    continue
+                path = folder / "storyboard.json"
+                proposal = load(path)
+                if proposal is None:
+                    candidate = deepcopy(board)
+                    candidate["scenes"][index] = replacement
+                    validated = validate_plan(candidate, facts, self.task["duration"], self.task["backend"],
+                                              self.task.get("scene_max_duration", 10),
+                                              budget_config=self.task.get("budget_overrides"),
+                                              duration_range=board.get("duration_range"),
+                                              reviewed_fallbacks={s["scene_id"] for s in candidate["scenes"]
+                                                                 if s.get("renderer_fallback")})
+                    candidate["scenes"][index] = validated["scenes"][index] | {"renderer_fallback": replacement["renderer_fallback"]}
+                    candidate.pop("review", None)
+                    audit = _grade_plan_audit(self.ask("scene_plan_review", PLAN_AUDIT +
+                        "\nVerify every frozen claim and motion can be demonstrated by this paid route. "
+                        "Reject essential exact symbols or required labels that the new plate cannot deliver.",
+                        {"task": self.task, "fact_sheet": facts, "current_proposal": candidate,
+                         "original_scene": scene, "renderer_decision": choice}))
+                    proposal = candidate | {"review": audit}
+                    save(path, proposal)
+                if proposal["review"]["decision"] != "PASS":
+                    self.state.event("renderer_switch", "PLAN_REJECTED", proposal["review"], sid)
+                    continue
+                prepared = self.with_entity_anchors(proposal["scenes"][index] |
+                                                    {"visual_morphology_reference": blueprint, "trial_renderer": True})
+                after = self.evaluate(prepared, facts, folder)
+                if (after.get("render_mode") != "WAN_I2V" or not after.get("passed")
+                        or not after.get("l0", {}).get("passed") or after.get("l1", {}).get("verdict") != "PASS"):
+                    self.state.event("renderer_switch", "ROLLED_BACK", {"attempt": self.relative(folder)}, sid)
+                    continue
+                key, approval = self.approved_keyframe(folder)
+                if key:
+                    spec = load(key.parent / "approved_spec.json")
+                    if spec:
+                        self.register_entity_anchors(proposal["scenes"][index], spec, key, approval)
+                binding = {"file": self.relative(path), "sha256": digest(proposal), "parent_sha256": digest(board)}
+                self.state.commit(sid, after | {"approved_cut_revision": binding})
+                board = proposal
+                self.state.event("renderer_switch", "ACCEPTED", binding, sid)
+            except (ValueError, RuntimeError, OSError, APIError, requests.RequestException) as error:
+                self.state.event("renderer_switch", "FAILED", {"reason": str(error)[:600]}, sid)
+        return board
+
+    def geometry_reference(self, scene):
+        presentation, _ = diagram_presentation(scene)
+        if not presentation.get("required_geometry"):
+            return None
+        needed = {r["entity"]: r["geometry"] for r in scene.get("entity_style_guide", [])}
+        for sid, row in reversed(list(self.state.data["scenes"].items())):
+            if (sid == scene["scene_id"] or not row.get("passed") or row.get("render_mode") != "MANIM"
+                    or row.get("diagram_pipeline") == "ir_compiler" or not row.get("raw")
+                    or not self.valid_artifact(row, "video", "video_sha256")):
+                continue
+            original = load(self.root / "storyboard.json", {})
+            prior = next((s for s in original.get("scenes", []) if s["scene_id"] == sid), {})
+            shared = [r["entity"] for r in prior.get("entity_style_guide", [])
+                      if needed.get(r["entity"]) == r["geometry"]]
+            source = (self.root / row["raw"]).parent / "lesson.py"
+            if shared and source.is_file():
+                return {"scene_id": sid, "shared_entities": shared, "source": source.read_text()[:24000]}
+        return None
 
     def dispatch_diagram_followups(self, scenes, facts, blueprint):
         states = self.state.data["scenes"]
@@ -983,6 +1086,10 @@ class LessonRun:
                                          {"source_sha256": digest(code)}, sid)
                     else:
                         prompt = diagram_prompt(scene.get("diagram_labels", ()))
+                        reference = self.geometry_reference(scene)
+                        if reference:
+                            inputs["verified_geometry_reference"] = reference
+                            prompt += "\nReuse the shapes, positions and connections of shared entities from verified_geometry_reference. Implement only the current timeline and allowlisted text."
                         purpose = "diagram_repair" if before else "diagram_code"
                         if before and (before.get("defect_category") == "LAYOUT" or (
                             before.get("l1", {}).get("checks", {}).get("mechanism_pass") is True
@@ -1384,13 +1491,16 @@ class LessonRun:
         return record
 
     def active_storyboard(self, board):
-        for original in board["scenes"]:
-            record = self.state.data["scenes"].get(original["scene_id"], {})
-            revision = record.get("approved_cut_revision")
-            if revision and revision["parent_sha256"] == digest(board):
-                board = load(self.root / revision["file"])
-                if digest(board) != revision["sha256"] or board["review"]["decision"] != "PASS":
-                    raise ValueError("Approved cut revision no longer matches its storyboard")
+        revisions = []
+        for record in self.state.data["scenes"].values():
+            revisions.extend(record.get("plan_revision_history", []))
+            if record.get("approved_cut_revision"):
+                revisions.append(record["approved_cut_revision"])
+        by_parent = {r["parent_sha256"]: r for r in revisions}
+        while revision := by_parent.pop(digest(board), None):
+            board = load(self.root / revision["file"])
+            if digest(board) != revision["sha256"] or board["review"]["decision"] != "PASS":
+                raise ValueError("Approved plan revision no longer matches its storyboard")
         return board
 
     def repair_cuts(self, scenes, facts, blueprint, video, media):
@@ -1448,8 +1558,13 @@ class LessonRun:
                     self.state.event("cut_repair", "ROLLED_BACK", {"cut": index, "report": info["continuity"]}, sid)
                     continue
                 if plan_binding:
-                    after = after | {"approved_cut_revision": plan_binding}
+                    history = list(baseline.get("plan_revision_history", []))
+                    if baseline.get("approved_cut_revision"):
+                        history.append(baseline["approved_cut_revision"])
+                    after = after | {"approved_cut_revision": plan_binding, "plan_revision_history": history}
                     scenes[:] = trial_scenes
+                elif baseline.get("approved_cut_revision"):
+                    after = after | {k: baseline[k] for k in ("approved_cut_revision", "plan_revision_history") if k in baseline}
                 self.state.commit(sid, after)
                 video, media = self.stitch(scenes)
                 if media["continuity"]["passed"]:

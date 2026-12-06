@@ -34,8 +34,11 @@ ROUTING_TAXONOMY = """Route by what the viewer must actually see.
 PROGRAMMATIC_DIAGRAM is for all microscopic mechanisms, including 2D cellular and
 subcellular cross-sections, smooth flexible boundary deformation, gradients,
 directional particle flow, force vectors, rigid boundary limits and comparisons.
-GENERATIVE_VISUAL is exclusively for natural macro organism, organ or tissue posture
-of an intact organism or whole organ seen externally. Use one dominant movement."""
+Use Manim first for a schematic or precise sequence. GENERATIVE_VISUAL fits natural macro organism, organ or tissue posture
+and realistic continuous deformation that cannot be depicted faithfully by compiled or freeform Manim.
+State the visible property that requires generation in route_reason. Use one dominant movement.
+Use freeform Manim for anatomical cutaways with exact connected paths, named labels, directed arrows or
+measured relationships. Leave visual_scale unspecified for organ-level explanatory diagrams."""
 
 PRESERVE_GENERATIVE = """Preserve GENERATIVE_VISUAL when simplifying natural macro
 action. Use one dominant physical change in a dedicated shot. Never downgrade
@@ -44,7 +47,7 @@ the macro action to PROGRAMMATIC_DIAGRAM."""
 SCALE_SEPARATION = """Keep microscopic mechanism and natural whole-organism or organ
 posture change in different shots. Use a dedicated GENERATIVE_VISUAL shot with one dominant action
 for macro posture. PROGRAMMATIC_DIAGRAM may depict complete microscopic cross-sections
-but never whole organisms or whole organs, even as silhouettes or insets.
+and internal organ schematics when the required visible relationships are represented accurately.
 Use micro_cellular for microscopic sections and macro_organism for natural external views."""
 
 SLOT_ALLOCATION = """Allocate one or two generated macro shots when required and zero
@@ -140,8 +143,10 @@ PLAN_AUDIT += "\n" + DIAGRAM_LABEL_POLICY + "\n" + ROUTING_TAXONOMY + "\n" + PRE
 This is a mandatory rejection criterion. If any PROGRAMMATIC_DIAGRAM depicts
 natural macro posture change or mixes it with a microscopic mechanism, return
 REVISE and direct a split. Also return REVISE if a required macro change has no dedicated
-generated shot, or if a microscopic mechanism is assigned to GENERATIVE_VISUAL.
-Never require their reassignment to generation. A required macro action
+generated shot, or if a microscopic mechanism is assigned to GENERATIVE_VISUAL without an
+evidence-backed renderer fallback supplied by the runtime. For an evidenced fallback check
+whether the exact frozen action is independently verifiable from the generated footage.
+A required macro action
 'reserved for a separate shot' must appear in another actual shot.
 """
 
@@ -752,13 +757,13 @@ def compute_max_generative_scenes(budget_config, total_scenes):
                       limits["wan_i2v_limit"] - 1))
 
 
-def validate_plan(value, facts, total_duration, backend="auto", scene_max_duration=10, *, budget_config=None, duration_range=None):
+def validate_plan(value, facts, total_duration, backend="auto", scene_max_duration=10, *, budget_config=None, duration_range=None, reviewed_fallbacks=()):
     normalized, normalizations = _normalize_plan(value, duration_range, scene_max_duration)
     return _validate_normalized_plan(normalized, normalizations, facts, total_duration, backend, scene_max_duration,
-                                     budget_config=budget_config, duration_range=duration_range)
+                                     budget_config=budget_config, duration_range=duration_range, reviewed_fallbacks=reviewed_fallbacks)
 
 
-def _validate_normalized_plan(value, normalizations, facts, total_duration, backend, ceiling, require_mixed=False, *, budget_config=None, duration_range=None):
+def _validate_normalized_plan(value, normalizations, facts, total_duration, backend, ceiling, require_mixed=False, *, budget_config=None, duration_range=None, reviewed_fallbacks=()):
     errors = []
     report_board = _reporter(errors, "storyboard")
     if not isinstance(value, dict):
@@ -854,17 +859,17 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             for label_index, label in enumerate(labels):
                 if not _text(label) or len(label.strip()) > 35:
                     report(f"diagram_labels[{label_index}]", _length(label), "1–35 characters")
-        if route == DIAGRAM and isinstance(contract, dict):
-            presentation, problem = diagram_presentation(scene)
-            if problem:
-                report("observable_contract.presentation", contract.get("presentation"), problem)
-            elif presentation["simultaneous_panels"] > 1 or "presentation" in contract:
-                scene = scene | {"observable_contract": contract | {"presentation": presentation}}
         scoped_guide = (scope_entity_style_guide(scene, styles)
                         if style_valid and len(errors) == previous_errors else [])
+        if route == DIAGRAM and isinstance(contract, dict):
+            presentation, problem = diagram_presentation(scene, scoped_guide)
+            if problem:
+                report("observable_contract.presentation", contract.get("presentation"), problem)
+            elif presentation["simultaneous_panels"] > 1 or "presentation" in contract or presentation.get("required_geometry"):
+                scene = scene | {"observable_contract": contract | {"presentation": presentation}}
         visual_scale = (infer_visual_scale(scene, scoped_guide) if route == GENERATIVE
                         and len(errors) == previous_errors else scale if route == DIAGRAM else None)
-        if route == GENERATIVE and visual_scale == MICRO:
+        if route == GENERATIVE and visual_scale == MICRO and sid not in reviewed_fallbacks:
             report("modality_route", route, "PROGRAMMATIC_DIAGRAM for microscopic mechanisms")
         if route == DIAGRAM and visual_scale == MACRO:
             report("modality_route", route, "GENERATIVE_VISUAL for natural whole-organism or whole-organ views")

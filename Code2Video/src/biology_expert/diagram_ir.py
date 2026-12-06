@@ -18,9 +18,23 @@ trace. Two regions of the same divider are one panel. For an optional recap pref
 one mechanism progressing through time. If independent simultaneous panels are
 essential, declare their count and use the freeform renderer. Preserve every
 required spatial relation, including spanning a divider, throughout the shot.
-A stationary closed passage requires neither a transfer nor an opening event."""
+A stationary closed passage requires neither a transfer nor an opening event.
+Use freeform Manim for branched paths, paired independent bodies, custom hinged or
+domed sheets, and transfer along a continuous conduit. A nested stack of contours
+does not implement these relationships. Set required_geometry to a list drawn from
+branched_path, paired_bodies, shaped_sheet, conduit_flow when applicable. Keep the
+same recognizable topology for recurring visible structures across the sequence.
+Use contact only where the frozen science requires the specified degree of contact."""
 
-def diagram_presentation(scene):
+CUSTOM_GEOMETRY = {
+    "branched_path": re.compile(r"\b(?:branch(?:ed|ing)|bifurcat(?:ed|ing|ion))\b", re.I),
+    "paired_bodies": re.compile(r"\b(?:paired|bilateral)\b", re.I),
+    "shaped_sheet": re.compile(r"\b(?:domed?|hinged|arched)[ -](?:shaped[ -])?(?:flexible[ -])?(?:sheet|plate|surface|boundary)\b", re.I),
+    "conduit_flow": re.compile(r"\b(?:along|through) (?:a |an |the )?(?:curved |branching )?(?:tube|conduit|duct)\b", re.I),
+}
+
+
+def diagram_presentation(scene, guide=None):
     contract = scene.get("observable_contract") or {}
     if not isinstance(contract, dict):
         return {}, None
@@ -44,7 +58,21 @@ def diagram_presentation(scene):
     relations = spec.get("spanning_entities", [])
     if not isinstance(relations, list) or any(not isinstance(label, str) or not label.strip() for label in relations):
         return {}, "spanning_entities must list entity labels"
-    return {"simultaneous_panels": count, "renderer": renderer, "spanning_entities": relations}, None
+    required = spec.get("required_geometry", [])
+    if not isinstance(required, list) or any(not isinstance(k, str) or k not in CUSTOM_GEOMETRY for k in required):
+        return {}, "required_geometry must list supported geometry requirements"
+    visible = contract.get("entity_states") or {}
+    visible = visible if isinstance(visible, dict) else {}
+    guide = scene.get("entity_style_guide", []) if guide is None else guide
+    hidden = {key for key, state in visible.items() if isinstance(state, dict) and state.get("visible") is False}
+    descriptions = [row["geometry"] for row in guide if isinstance(row, dict)
+                    and isinstance(row.get("geometry"), str) and row.get("entity") not in hidden]
+    description = " ".join([text, str(scene.get("design", "")), *descriptions])
+    required = sorted(set(required) | {k for k, pattern in CUSTOM_GEOMETRY.items() if pattern.search(description)})
+    presentation = {"simultaneous_panels": count, "renderer": renderer, "spanning_entities": relations}
+    if required:
+        presentation.update(renderer="freeform", required_geometry=required)
+    return presentation, None
 
 
 IR_PROMPT = """Return one coordinate-free JSON diagram for this scene, using the
