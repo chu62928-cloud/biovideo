@@ -1186,6 +1186,13 @@ class LessonRun:
         if relations and any(row["kind"] in {"contact", "separation", "state"} or row["id"] in explicit
                              for row in relations if row["status"] != "UNMEASURED"):
             l0["checks"]["rendered_relations"] = not relation_failures
+        # Explicit painted-contour requirements need bound measurements even on
+        # a freeform plate. A visual verdict cannot supply a missing measurement.
+        missing_contours = [row for row in relations if row["id"] in explicit
+                            and row["kind"] in {"contact", "separation"} and row["status"] == "UNMEASURED"]
+        if missing_contours:
+            relation_failures.extend(missing_contours)
+            l0["checks"]["rendered_relations"] = False
         if relation_failures:
             l0["passed"] = False
             l0["category"] = l0["category"] or "LAYOUT"
@@ -1239,7 +1246,7 @@ class LessonRun:
                     relation_failures[:4], ensure_ascii=False) if relation_failures else "")})
         try:
             supplement = load(folder / "supplemental_evidence.json") if route == "research" else None
-            refs = scoped_references(current, self.morphology_report, self.root) if mode == "WAN_I2V" else []
+            refs = scoped_references(current, self.morphology_report, self.root)
             kwargs = {"references": refs} if refs else {}
             if measurements:
                 kwargs["measurements"] = {"candidate": measurements, "baseline": previous}

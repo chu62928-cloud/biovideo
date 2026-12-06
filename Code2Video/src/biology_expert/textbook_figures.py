@@ -18,6 +18,11 @@ from .v6_state import load, save
 ROLE_GUIDANCE = """Image 1 is the candidate to review. Image 2 is a textbook
 anatomical reference. Check relevant contours, structures and topology of state
 change. Ignore the textbook layout, background, callouts, lettering and 2D style.
+First identify the required structures by their outlines and relative positions in the actual
+candidate. Check whether one painted structure cuts across or hides another structure that
+should remain visible from this viewpoint. A label or a matching color alone cannot establish
+identity. Distinguish ordinary contact in a section from implausible penetration. Reject misleading
+geometry even when movement direction and captions are correct.
 The candidate must still satisfy every existing review criterion and its scene contract."""
 
 
@@ -110,12 +115,16 @@ def rank_figures(figures, request, facts, *, filtered=None):
         subject = alt or words
         apparatus = bool(subject & APPARATUS_TERMS and not subject & ANATOMY_TERMS)
         score = relevance + 2 * len(core_hits) - 3 * len(background_hits) + 2 * bool(subject & ANATOMY_TERMS) - 4 * apparatus
-        ranked.append((score, figure, subject, apparatus))
-    ranked.sort(key=lambda item: item[0], reverse=True)
+        # This index is consumed by morphology reviews. Captions of plots and
+        # tables often mention many target terms without depicting any structure.
+        quantitative = re.search(r"\b(?:graph[s]?|chart[s]?|table[s]?|scatterplot[s]?|bar plot[s]?)\b",
+                                 figure["alt_text"], re.I)
+        ranked.append((score, figure, subject, apparatus, bool(quantitative)))
+    ranked.sort(key=lambda item: (item[4], -item[0]))
     ordered = [item[1] for item in ranked]
     if scope & MICRO_TERMS and scope & MACRO_TERMS:
-        micro = next((row[1] for row in ranked if not row[3] and row[2] & MICRO_TERMS), None)
-        macro = next((row[1] for row in ranked if not row[3] and row[2] & MACRO_TERMS and not row[2] & MICRO_TERMS), None)
+        micro = next((row[1] for row in ranked if not row[3] and not row[4] and row[2] & MICRO_TERMS), None)
+        macro = next((row[1] for row in ranked if not row[3] and not row[4] and row[2] & MACRO_TERMS and not row[2] & MICRO_TERMS), None)
         if micro and macro:
             ordered = [micro, macro, *(figure for figure in ordered if figure not in (micro, macro))]
     return ordered
