@@ -226,7 +226,9 @@ class LessonRun:
             sid = scene["scene_id"]
             working = self.state.data["scenes"].get(sid, {})
             ledger = self.models.ledger
-            if not working or working.get("passed") or not generation_available(scene, board, self.task, ledger):
+            if not working or working.get("passed") or scene["modality_route"] == GENERATIVE:
+                continue
+            if ledger.remaining("deepseek") < 2 or not ledger.remaining("qwen", sid, "l1_review"):
                 continue
             # Preserve the measurable contract. A generative plate has no object masks.
             if any(r.get("kind") in {"contact", "separation", "leader"}
@@ -237,9 +239,12 @@ class LessonRun:
             evidence = []
             for path in sorted(root.glob("*/evaluation.json")):
                 row = load(path)
-                if (row.get("render_mode") == "MANIM" and row.get("l1", {}).get("verdict") == "REVISE"
-                        and (row.get("defect_category") in {"MORPHOLOGY", "MOTION"}
-                             or row["l1"].get("morphology_pass") is False or row["l1"].get("mechanism_pass") is False)
+                review = row.get("l1") or {}
+                failed_visual = (review.get("verdict") == "REVISE" and
+                                 (row.get("defect_category") in {"MORPHOLOGY", "MOTION"}
+                                  or review.get("morphology_pass") is False or review.get("mechanism_pass") is False))
+                failed_motion = row.get("l0", {}).get("checks", {}).get("motion") is False
+                if (row.get("render_mode") == "MANIM" and (failed_visual or failed_motion)
                         and row.get("actionable_fix") and self.valid_artifact(row, "video", "video_sha256")):
                     evidence.append({key: row[key] for key in ("attempt", "video_sha256", "actionable_fix")})
             # A structured capability rejection plus a verified freeform visual
@@ -249,14 +254,16 @@ class LessonRun:
             if not evidence or (len({row["video_sha256"] for row in evidence}) < 2 and not freeform_failure):
                 continue
             folder = root / ("renderer_switch_" + digest([board, evidence])[:16])
-            decision_path = folder / "suitability.json"
+            paid = generation_available(scene, board, self.task, ledger)
+            decision_path = folder / ("suitability.json" if paid else "manim_only.json")
             try:
                 choice = load(decision_path)
                 if choice is None:
-                    choice = self.ask("renderer_suitability", SUITABILITY,
-                                      {"scene": scene, "attempts": evidence, "facts": facts})
+                    instruction = SUITABILITY if paid else SUITABILITY + "\nOnly KEEP_MANIM is available for this shot. Provide a concrete executable fix."
+                    choice = self.ask("renderer_suitability", instruction,
+                                      {"scene": scene, "attempts": evidence, "facts": facts, "wan_available": paid})
                     save(decision_path, choice)
-                replacement = proposed_scene(scene, choice, evidence)
+                replacement = proposed_scene(scene, choice, evidence) if paid else None
                 if replacement is None:
                     self.state.event("renderer_switch", "KEEP_MANIM", choice, sid)
                     fix = choice.get("manim_fix") or choice.get("physical_action")
