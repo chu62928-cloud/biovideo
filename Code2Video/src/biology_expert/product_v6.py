@@ -238,7 +238,8 @@ class LessonRun:
             for path in sorted(root.glob("*/evaluation.json")):
                 row = load(path)
                 if (row.get("render_mode") == "MANIM" and row.get("l1", {}).get("verdict") == "REVISE"
-                        and row.get("defect_category") in {"MORPHOLOGY", "MOTION"}
+                        and (row.get("defect_category") in {"MORPHOLOGY", "MOTION"}
+                             or row["l1"].get("morphology_pass") is False or row["l1"].get("mechanism_pass") is False)
                         and row.get("actionable_fix") and self.valid_artifact(row, "video", "video_sha256")):
                     evidence.append({key: row[key] for key in ("attempt", "video_sha256", "actionable_fix")})
             # A structured capability rejection plus a verified freeform visual
