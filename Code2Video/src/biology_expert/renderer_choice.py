@@ -2,12 +2,14 @@
 from .scene_plan import GENERATIVE, MIN_SCENE_DURATION
 
 SUITABILITY = """Assess the frozen shot and actual failed Manim attempts. Return JSON
-{decision:KEEP_MANIM|TRY_WAN,reason:string,physical_action:string,failed_attempt:string}.
+{decision:KEEP_MANIM|TRY_WAN,reason:string,physical_action:string,manim_fix:string,failed_attempt:string}.
 Prefer Manim for paths, directional symbols, precise timings, measured relationships or graphs.
 Choose TRY_WAN only for a recognizable physical structure or natural deformation that
 the failed drawings could not show, if every frozen requirement can be independently
 verified on footage. Do not change the scientific scale, drop a mechanism or replace
 a symbolic measurement by plausible-looking motion. Cite one supplied attempt path.
+For KEEP_MANIM give one actionable manim_fix for the original failed time window, preserving
+the same facts and neighboring structures. For TRY_WAN describe only the verifiable physical action.
 Ordinary layout, code, caption, infrastructure or timing faults should stay on Manim."""
 
 

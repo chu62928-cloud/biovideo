@@ -259,6 +259,17 @@ class LessonRun:
                 replacement = proposed_scene(scene, choice, evidence)
                 if replacement is None:
                     self.state.event("renderer_switch", "KEEP_MANIM", choice, sid)
+                    fix = choice.get("manim_fix") or choice.get("physical_action")
+                    if (choice.get("decision") == "KEEP_MANIM" and isinstance(fix, str) and fix.strip()
+                            and choice.get("failed_attempt") in {item["attempt"] for item in evidence}
+                            and working.get("attempt")):
+                        # This is the final cheap candidate; a cached evaluation also binds retries on resume.
+                        baseline = working | {"actionable_fix": fix}
+                        diagram_scene = scene | {"visual_morphology_reference": blueprint}
+                        after = self.evaluate(diagram_scene, facts, folder / "manim", baseline, "manim")
+                        if (after.get("passed") and after.get("l0", {}).get("passed")
+                                and after.get("l1", {}).get("verdict") == "PASS"):
+                            self.state.commit(sid, after)
                     continue
                 path = folder / "storyboard.json"
                 proposal = load(path)
