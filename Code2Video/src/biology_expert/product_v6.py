@@ -29,6 +29,8 @@ from .cut_revision import revise_cut_plan
 from .cut_state import closing_state, inherit_opening, observed_positions
 from .video_continuity import observed_indicator, review_cuts
 from .v6_state import RunState, TERMINAL, advance_working, load, save
+from .shared_paths import GUIDANCE as SHARED_PATH_GUIDANCE, compile_paths
+from .visible_relations import measure_video
 from .visual_spec import VisualSpecCompiler
 from .wan_visual_engine import (WanError, WanVisualEngine, compact_retry_needed,
                                 review_keyframe, wan_error_details)
@@ -46,6 +48,8 @@ def repair_route(category, scene):
 
 
 def _repaired_check(category, before):
+    if before["checks"].get("visible_relations") is False:
+        return "visible_relations"
     if before["checks"].get("rendered_relations") is False:
         return "rendered_relations"
     return {"LAYOUT": "in_canvas_layout" if before["checks"].get("in_canvas_layout") is False else
@@ -324,7 +328,7 @@ class LessonRun:
                 continue
             refs = scoped_references(scene, self.morphology_report, self.root)
             folder = root / ("renderer_switch_" + digest([board, evidence, [digest(ref) for ref in refs]])[:16])
-            paid = not precise and generation_available(scene, board, self.task, ledger)
+            paid = not precise and not scene.get("observable_contract", {}).get("visible_relations") and generation_available(scene, board, self.task, ledger)
             # Regenerate the evidence board from the hash-verified movie rather than
             # accepting an unrelated or manually replaced contact sheet.
             visual = next((item for item in reversed(evidence)
@@ -557,6 +561,12 @@ class LessonRun:
                         or not self.valid_artifact(working, "video", "video_sha256")):
             working = None
         if working and working["passed"]:
+            required = scene.get("observable_contract", {}).get("visible_relations")
+            if required and working.get("l0", {}).get("visible_relation_contract") != digest([required,scene.get("entity_style_guide", [])]):
+                directory = self.root / "scenes" / sid / ("relation_recheck_" + digest([working["video_sha256"],required,scene.get("entity_style_guide", [])])[:16])
+                checked = self.evaluate(scene, facts, directory, working, "relation_recheck")
+                self.state.commit(sid, checked)
+                return checked
             canvas = (working.get("l0") or {}).get("in_canvas") or {}
             if (working.get("render_mode") == "MANIM" and working.get("diagram_pipeline") != "ir_compiler"
                     and scene.get("entity_style_guide") and "paint_audit_version" not in canvas and working.get("attempt")):
@@ -868,7 +878,23 @@ class LessonRun:
         presentation, problem = diagram_presentation(scene)
         if problem:
             raise ValueError(problem)
-        if presentation.get("renderer") == "freeform":
+        if before and before.get("checks", {}).get("visible_relations") is False and not scene.get("diagram_labels"):
+            context = scene_context(scene, facts) | {"repair": before.get("actionable_fix")}
+            for _ in range(2):
+                if not self.models.ledger.remaining("deepseek"):
+                    break
+                spec = self.ask("shared_path_repair", SHARED_PATH_GUIDANCE, context)
+                if spec.get("unsupported") is True:
+                    break
+                try:
+                    code = compile_paths(spec, scene)
+                    save(folder / "shared_paths.json", spec)
+                    save(metadata, {"pipeline": "shared_paths", "attempt": self.relative(folder)})
+                    return code
+                except (KeyError, ValueError, TypeError, AttributeError) as error:
+                    context = context | {"previous_spec": spec, "compiler_error": str(error)[:600]}
+                    self.state.event("shared_path_repair", "INVALID", {"reason": str(error)[:600]}, sid)
+        if presentation.get("renderer") == "freeform" or scene.get("observable_contract", {}).get("visible_relations"):
             info = {"pipeline": "fallback_freeform", "attempt": self.relative(folder),
                     "presentation": presentation, "reasons": ["Frozen presentation requires freeform"]}
             save(metadata, info)
@@ -1170,7 +1196,9 @@ class LessonRun:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / "evaluation.json"
         previous = load(path)
-        if previous and (not previous.get("video")
+        required = scene.get("observable_contract", {}).get("visible_relations")
+        cached_contract = (previous or {}).get("l0", {}).get("visible_relation_contract")
+        if previous and (not required or cached_contract == digest([required, scene.get("entity_style_guide", [])])) and (not previous.get("video")
                          or self.valid_artifact(previous, "video", "video_sha256")):
             return previous
         sid = scene["scene_id"]
@@ -1179,7 +1207,7 @@ class LessonRun:
             mode, raw = artifact["render_mode"], self.root / artifact["raw"]
         else:
             try:
-                if route in {"overlay", "research", "l1_schema_recheck"} and before.get("raw"):
+                if route in {"overlay", "research", "l1_schema_recheck", "relation_recheck"} and before.get("raw"):
                     mode, raw = before["render_mode"], self.root / before["raw"]
                 elif route == "degraded_static":
                     choices = [self.approved_keyframe(path) for path in (folder.parent / "repair_1",
@@ -1226,7 +1254,13 @@ class LessonRun:
                             inputs["verified_geometry_reference"] = reference
                             prompt += "\nReuse the shapes, positions and connections of shared entities from verified_geometry_reference. Implement only the current timeline and allowlisted text."
                         purpose = "diagram_repair" if before else "diagram_code"
-                        if before and any(issue.get("type") == "structure_occlusion" for issue in (
+                        if scene.get("observable_contract", {}).get("visible_relations"):
+                            prompt += ("\nGive each region an opaque flat fill in its exact palette color. For boundary_follows "
+                                       "reuse one ordered path for both the filled silhouette edge and its neighboring stroke "
+                                       "through every pose. For terminal_inside join each branch to the trunk and extend its "
+                                       "tip visibly inside its assigned region, beyond the contour by several stroke widths. "
+                                       "Preserve recognizable profiles. Apply the measured fix to shapes, not labels.")
+                        elif before and any(issue.get("type") == "structure_occlusion" for issue in (
                                 (before.get("l0", {}).get("in_canvas") or {}).get("issues") or [])):
                             prompt += "\nRepair the foreground and background shape paths and layer placement identified by the measured obstruction. Preserve their recognizable profiles throughout motion. Use the supplied textbook morphology."
                         elif before and (before.get("defect_category") == "LAYOUT" or (
@@ -1296,6 +1330,21 @@ class LessonRun:
         canvas = load(raw.parent / "render_canvas_l0.json", {"pass": False, "issues": [
             {"type": "missing_in_canvas_audit"}]}) if mode == "MANIM" else None
         l0 = l0_check(movie, raw, scene["duration"], geometry, canvas)
+        visible_feedback = []
+        required = scene.get("observable_contract", {}).get("visible_relations", [])
+        if required:
+            readings = measure_video(raw, scene) if mode == "MANIM" else {}
+            save(folder / "visible_relations.json", {"raw_sha256": digest(raw), "rows": readings})
+            for relation in required:
+                row = readings.get(relation["id"], {})
+                if not row.get("passed"):
+                    first = next((v for v in row.get("samples", []) if v["status"] != "PASS"), None)
+                    visible_feedback.append({"required": relation, "first_failure": first or "unmeasured"})
+            l0["checks"]["visible_relations"] = not visible_feedback
+            l0["visible_relation_contract"] = digest([required, scene.get("entity_style_guide", [])])
+            if visible_feedback:
+                l0["passed"] = False
+                l0["category"] = "MORPHOLOGY"
         relations = observations(scene, canvas, video_sha256=digest(movie))
         # Only visual relations the compiler owns are eligible for mechanical enforcement.
         # State and generative observations still require their independent reviews.
@@ -1351,7 +1400,7 @@ class LessonRun:
         )
         if (before and (before.get("video_sha256") == record["video_sha256"] or same_motion_plate)
                 and before.get("defect_category") in {"MORPHOLOGY", "MOTION", "LAYOUT"}
-                and route != "l1_schema_recheck" and not before.get("review_error")):
+                and route not in {"l1_schema_recheck","relation_recheck"} and not before.get("review_error")):
             return self.save_candidate(scene, folder, record | {
                 "repair_validation": "NO_VISUAL_CHANGE", "defect_category": before["defect_category"],
                 "checks": before["checks"], "actionable_fix": before.get("actionable_fix"),
@@ -1361,7 +1410,7 @@ class LessonRun:
                 "actionable_fix": "Only a static illustration is available; mechanism unverified."})
         if not l0["passed"]:
             return self.save_candidate(scene, folder, record | {
-                "actionable_fix": l0_feedback(l0) + (" Verify rendered relationships: " + json.dumps(
+                "actionable_fix": l0_feedback(l0) + (" Fix the measured structural relationship: " + json.dumps(visible_feedback) if visible_feedback else "") + (" Verify rendered relationships: " + json.dumps(
                     relation_failures[:4], ensure_ascii=False) if relation_failures else "")})
         try:
             supplement = load(folder / "supplemental_evidence.json") if route == "research" else None

@@ -8,6 +8,7 @@ from .video_continuity import transition_problem
 from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation
 from .canvas_geometry import luminance
 from .state import digest
+from .visible_relations import contract_error as visible_relation_error
 from .scene_relations import RELATION_PROMPT, apply_relation_repair, relation_targets, validate_scene_relations
 from .v6_models import CAPS
 
@@ -214,6 +215,10 @@ def scope_entity_style_guide(scene, full_guide, *, inherit_layers=True):
               *(contract.get(key) for key in ("initial_state", "visible_action", "end_state"))]
     fields.extend(state.get(key) for state in scene.get("states", [])
                   for key in ("visual_state", "condition_label"))
+    declared = contract.get("visible_relations", [])
+    if isinstance(declared, list):
+        fields.extend(row.get(key) for row in declared if isinstance(row, dict)
+                      for key in ("source", "target"))
     mentions = [_entity_tokens(field) for field in fields if isinstance(field, str)]
     names = [(item, _entity_tokens(item["entity"])) for item in full_guide]
     # A standalone head noun can refer to an entity only when it is unique.
@@ -861,6 +866,11 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
                     report(f"diagram_labels[{label_index}]", _length(label), "1–35 characters")
         scoped_guide = (scope_entity_style_guide(scene, styles)
                         if style_valid and len(errors) == previous_errors else [])
+        if isinstance(contract, dict) and "visible_relations" in contract:
+            problem = visible_relation_error(contract["visible_relations"], scoped_guide, span)
+            if problem or (contract["visible_relations"] and route != DIAGRAM):
+                report("observable_contract.visible_relations", contract["visible_relations"],
+                       problem or "palette-bound programmatic diagram")
         if isinstance(contract, dict) and "allowed_projection" in contract:
             permitted = contract["allowed_projection"]
             names = {row["entity"] for row in scoped_guide}
@@ -968,6 +978,13 @@ def plan(task, facts, ask, event=None, *, morphology_reference=()):
 title, design, duration, modality_route, visual_scale?, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
+For a flat diagram whose educational goal requires a connected branching path entering each depicted
+region, or an interface that must follow a visible region boundary, declare observable_contract.visible_relations.
+Each row has id, kind (terminal_inside or boundary_follows), source and target (distinct exact style guide
+entities with unique flat colors), targets (number of separate target regions), start and end in scene seconds.
+For boundary_follows include side (top, bottom, left, right in the image). Use only when the visible relation
+is scientifically required. A terminal_inside relation needs one continuous path with a distinct terminal
+inside each target. Both relations are measured on actual frames and can be implemented with freeform geometry.
 When a required viewpoint intentionally partially covers another structure, declare
 observable_contract.allowed_projection as [{front,back,start,end,reason}] using exact style entity names
 and scene seconds. Only declare a scientifically justified projection. Review the relative positions
@@ -1188,7 +1205,7 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         audit_context = {"task": audit_task, "fact_sheet": facts, "current_proposal": storyboard, **quota}
         if morphology_reference:
             audit_context["visual_morphology_reference"] = morphology_reference
-        raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\nReject unsupported allowed_projection exceptions. Use renderer_evidence when present. A required contact or separation measurement needs compiler-bound contours; flag a conflicting freeform or generated route. Distinguish required scientific relationships from an arbitrary drafting choice. The subject must be recognizable from its identifying landmarks without reading the labels. Flag a route mismatch that prevents the stated teaching goal; request a feasible representation or split complementary goals across shots while retaining every fact. Evaluate whether recognizable geometry or measurable precision is the teaching objective; require a feasible renderer and explicit route reason." + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
+        raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\nReject unsupported allowed_projection exceptions. Use renderer_evidence when present. If a diagram depends on visible branch entry or a shared interface that fits the visible_relations schema, require its declaration; do not accept a visual claim with no measurable relation. A required contact or separation measurement needs compiler-bound contours; flag a conflicting freeform or generated route. Distinguish required scientific relationships from an arbitrary drafting choice. The subject must be recognizable from its identifying landmarks without reading the labels. Flag a route mismatch that prevents the stated teaching goal; request a feasible representation or split complementary goals across shots while retaining every fact. Evaluate whether recognizable geometry or measurable precision is the teaching objective; require a feasible renderer and explicit route reason." + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
         audit = _grade_plan_audit(raw_audit)
         conflicts = renderer_measurement_conflicts(storyboard)
         if conflicts:
