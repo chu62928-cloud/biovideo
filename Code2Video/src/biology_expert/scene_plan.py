@@ -46,7 +46,7 @@ the macro action to PROGRAMMATIC_DIAGRAM."""
 
 SCALE_SEPARATION = """Keep microscopic mechanism and natural whole-organism or organ
 posture change in different shots. Use a dedicated GENERATIVE_VISUAL shot with one dominant action
-for macro posture. PROGRAMMATIC_DIAGRAM may depict complete microscopic cross-sections
+for natural views of whole organisms or whole organs. PROGRAMMATIC_DIAGRAM may depict complete microscopic cross-sections
 and internal organ schematics when the required visible relationships are represented accurately.
 Use micro_cellular for microscopic sections and macro_organism for natural external views."""
 
@@ -146,7 +146,7 @@ REVISE and direct a split. Also return REVISE if a required macro change has no 
 generated shot, or if a microscopic mechanism is assigned to GENERATIVE_VISUAL without an
 evidence-backed renderer fallback supplied by the runtime. For an evidenced fallback check
 whether the exact frozen action is independently verifiable from the generated footage.
-A required macro action
+When assessing precise diagram relationships, keep them measurable. Never require their reassignment to generation. A required macro action
 'reserved for a separate shot' must appear in another actual shot.
 """
 
