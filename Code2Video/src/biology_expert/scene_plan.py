@@ -861,6 +861,16 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
                     report(f"diagram_labels[{label_index}]", _length(label), "1–35 characters")
         scoped_guide = (scope_entity_style_guide(scene, styles)
                         if style_valid and len(errors) == previous_errors else [])
+        if isinstance(contract, dict) and "allowed_projection" in contract:
+            permitted = contract["allowed_projection"]
+            names = {row["entity"] for row in scoped_guide}
+            if not isinstance(permitted, list) or any(
+                not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k] in names for k in ("front", "back"))
+                or row["front"] == row["back"] or not _text(row.get("reason"))
+                or not all(_number(row.get(k)) for k in ("start", "end")) or not _number(duration)
+                or not 0 <= row["start"] < row["end"] <= duration for row in permitted
+            ):
+                report("allowed_projection", permitted, "distinct scoped foreground and background entities, reason and valid scene seconds")
         if route == DIAGRAM and isinstance(contract, dict):
             presentation, problem = diagram_presentation(scene, scoped_guide)
             if problem:
@@ -919,6 +929,22 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             **({"duration_range": [minimum, maximum], "total_duration": start} if duration_range else {})}
 
 
+def renderer_measurement_conflicts(board):
+    blockers = []
+    for scene in board["scenes"]:
+        contract = scene.get("observable_contract", {})
+        required = [r["id"] for r in contract.get("relations", []) if r["kind"] in {"contact", "separation"}]
+        if not required:
+            continue
+        presentation, _ = diagram_presentation(scene)
+        if scene["modality_route"] == GENERATIVE or presentation.get("renderer") == "freeform":
+            blockers.append(f"{scene['scene_id']}: {', '.join(required)} requires bound painted contours. "
+                            "This renderer cannot measure them. Keep required relations on a measurable "
+                            "diagram, and depict recognizable form or deformation in a compatible shot. "
+                            "Check each relation against the frozen claims before revising the storyboard.")
+    return blockers
+
+
 def _grade_plan_audit(response):
     blocker_field = "blocker_issues" if "blocker_issues" in response else "issues"
     blockers = response.get(blocker_field, [])
@@ -942,6 +968,10 @@ def plan(task, facts, ask, event=None, *, morphology_reference=()):
 title, design, duration, modality_route, visual_scale?, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
+When a required viewpoint intentionally partially covers another structure, declare
+observable_contract.allowed_projection as [{front,back,start,end,reason}] using exact style entity names
+and scene seconds. Only declare a scientifically justified projection. Review the relative positions
+and contours of the key visible entities against the textbook morphology reference.
 For an incoming cut that changes condition, viewpoint, restarts time or skips ahead, declare
 observable_contract.transition={kind:condition_change|view_change|replay|time_jump,
 allowed_change:string,cue:string}. Use a short, specific viewer-facing cue in the lesson language.
@@ -1007,7 +1037,7 @@ axis values. An explanatory caption supplements a visible mechanism. For a genui
 change of conditions within the scene, declare non-overlapping states and bind any
 state-specific captions to their state_id (omit it for all-scene captions).
 """ + "\n" + DIAGRAM_LABEL_POLICY + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION + "\n" + CAUSAL_SEQUENCE + "\n" + MICROSCOPIC_STRUCTURE
-    prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide.
+    prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide. The biological scale is determined by the visible subject, independent of stylization. Omit visual_scale for organ-level internal schematics; a cross-section does not make an organ cellular.
 Prefer the immediately preceding compatible generated shot. Set continuity_from_scene_id
 to an earlier generated scene ID when the same physical
 subject persists and the prior end pose directly matches this initial state, even
@@ -1156,8 +1186,14 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         quota = {"current_generative_scenes": current, "max_generative_scenes": maximum,
                  "remaining_generative_slots": max(0, maximum - current)}
         audit_context = {"task": audit_task, "fact_sheet": facts, "current_proposal": storyboard, **quota}
-        raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
+        if morphology_reference:
+            audit_context["visual_morphology_reference"] = morphology_reference
+        raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\nReject unsupported allowed_projection exceptions. Use renderer_evidence when present. A required contact or separation measurement needs compiler-bound contours; flag a conflicting freeform or generated route. Distinguish required scientific relationships from an arbitrary drafting choice. The subject must be recognizable from its identifying landmarks without reading the labels. Flag a route mismatch that prevents the stated teaching goal; request a feasible representation or split complementary goals across shots while retaining every fact. Evaluate whether recognizable geometry or measurable precision is the teaching objective; require a feasible renderer and explicit route reason." + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
         audit = _grade_plan_audit(raw_audit)
+        conflicts = renderer_measurement_conflicts(storyboard)
+        if conflicts:
+            audit["decision"] = "REVISE"
+            audit["blocker_issues"].extend(conflicts)
         if event:
             event("scene_plan_review", audit["decision"], {"attempt": attempt, "semantic_review_round": semantic_reviews, **quota, **audit})
         if audit["decision"] == "PASS":

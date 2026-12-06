@@ -138,7 +138,72 @@ class LessonRun:
 
     def ask(self, purpose, instruction, context):
         scene = context.get("scene", {}).get("scene_id")
+        if purpose == "scene_plan_review" and self.morphology_report and context.get("current_proposal"):
+            context = self.plan_renderer_evidence(context)
+            review = self.models.ask(purpose, instruction, context, scene)
+            conflicts = []
+            shots = {shot["scene_id"]: shot for shot in context["current_proposal"]["scenes"]}
+            for row in context.get("renderer_evidence", {}).get("scenes", []):
+                shot = shots[row["scene_id"]]
+                if shot.get("visual_scale") == "micro_cellular" and row.get("depicted_scale") == "organ_or_organism":
+                    conflicts.append(f"{shot['scene_id']}: The referenced subject is at organ or organism scale. "
+                                     "Correct the cellular scale declaration and retain recognizable landmarks "
+                                     "in the appropriate schematic or natural view.")
+            if conflicts:
+                audit = _grade_plan_audit(review)
+                return audit | {"decision": "REVISE", "blocker_issues": audit["blocker_issues"] + conflicts}
+            return review
         return self.models.ask(purpose, instruction, context, scene)
+
+    def plan_renderer_evidence(self, context):
+        board = context["current_proposal"]
+        refs = []
+        pictured = {}
+        for shot in board["scenes"]:
+            paths = scoped_references(shot, self.morphology_report, self.root)
+            if paths:
+                pictured[shot["scene_id"]] = digest(paths[0])
+                if paths[0] not in refs:
+                    refs.append(paths[0])
+        if not refs:
+            return context
+        brief = {"request": self.task.get("request"), "scenes": board["scenes"], "reference_by_scene": pictured,
+                 "ordered_images": [digest(ref) for ref in refs]}
+        cache = self.root / "planning_evidence" / (digest({"version": 3, **brief}) + ".json")
+        finding = load(cache)
+        if finding is None and self.models.ledger.remaining("qwen"):
+            try:
+                finding = self.models.vision("renderer_suitability",
+                    "Assess drawing feasibility from the scripts and the corresponding textbook images. "
+                    "Return JSON {scenes:[{scene_id,preferred_renderer:MANIM|WAN,visible_goal,reason,depicted_scale:organ_or_organism|cellular|other,"
+                    "required_precise_measurement}]}. Prefer Manim if simple geometry faithfully depicts "
+                    "the teaching objective. Consider Wan for recognizable complex shape and deformation. "
+                    "Identify conflicting measurement and appearance needs for the planner. "
+                    "A label or exact numeric indicator can accompany an unrecognizable drawing. Identify the "
+                    "minimum distinguishing profile and landmarks a learner would need without labels. Infer biological "
+                    "scale from the subject and references independently of the script scale label and drawing style. "
+                    "Explicit contour measurements require bound geometry; arbitrary freeform shapes and "
+                    "generated plates cannot currently prove those measurements. Ground each recommendation in an identifiable structure or motion. " + json.dumps(brief),
+                    refs[0], None, references=refs[1:])
+                rows = finding.get("scenes")
+                if (isinstance(rows, list) and len(rows) == len(board["scenes"])
+                        and all(isinstance(row, dict) and row.get("preferred_renderer") in {"MANIM", "WAN"}
+                                and row.get("depicted_scale") in {"organ_or_organism", "cellular", "other"}
+                                and isinstance(row.get("reason"), str) and row["reason"].strip() for row in rows)
+                        and {row.get("scene_id") for row in rows} == {shot["scene_id"] for shot in board["scenes"]}):
+                    save(cache, finding)
+                else:
+                    raise ValueError("Missing per-scene visual assessment")
+            except (ValueError, RuntimeError, OSError, APIError, requests.RequestException) as error:
+                self.state.event("planning_renderer_evidence", "UNMEASURED", {"reason": str(error)[:300]})
+                return context
+        if finding is None and not self.models.ledger.remaining("qwen"):
+            self.state.event("planning_renderer_evidence", "BUDGET_SKIPPED", {"images": brief["ordered_images"]})
+        if finding:
+            self.state.event("planning_renderer_evidence", "ASSESSED", {"file": self.relative(cache),
+                             "images": brief["ordered_images"]})
+            return context | {"renderer_evidence": finding}
+        return context
 
     def run(self):
         previous = load(self.root / "result.json", {})
@@ -228,13 +293,11 @@ class LessonRun:
             ledger = self.models.ledger
             if not working or working.get("passed") or scene["modality_route"] == GENERATIVE:
                 continue
-            if ledger.remaining("deepseek") < 2 or not ledger.remaining("qwen", sid, "l1_review"):
+            if not ledger.remaining("qwen") and not ledger.remaining("deepseek"):
                 continue
             # Preserve the measurable contract. A generative plate has no object masks.
-            if any(r.get("kind") in {"contact", "separation", "leader"}
-                   for r in scene.get("observable_contract", {}).get("relations", [])):
-                self.state.event("renderer_switch", "KEEP_MANIM", {"reason": "required_object_geometry_measurement"}, sid)
-                continue
+            precise = any(r.get("kind") in {"contact", "separation", "leader"}
+                          for r in scene.get("observable_contract", {}).get("relations", []))
             root = self.root / "scenes" / sid
             evidence = []
             for path in sorted(root.glob("*/evaluation.json")):
@@ -244,34 +307,80 @@ class LessonRun:
                                  (row.get("defect_category") in {"MORPHOLOGY", "MOTION"}
                                   or review.get("morphology_pass") is False or review.get("mechanism_pass") is False))
                 failed_motion = row.get("l0", {}).get("checks", {}).get("motion") is False
-                if (row.get("render_mode") == "MANIM" and (failed_visual or failed_motion)
+                overlaps = [issue for issue in ((row.get("l0", {}).get("in_canvas") or {}).get("issues") or [])
+                            if issue.get("type") == "structure_occlusion"]
+                if (row.get("render_mode") == "MANIM" and (failed_visual or failed_motion or overlaps)
                         and row.get("actionable_fix") and self.valid_artifact(row, "video", "video_sha256")):
-                    evidence.append({key: row[key] for key in ("attempt", "video_sha256", "actionable_fix")})
+                    item = {key: row[key] for key in ("attempt", "video_sha256", "actionable_fix")}
+                    if overlaps:
+                        item["painted_overlaps"] = overlaps
+                    evidence.append(item)
             # A structured capability rejection plus a verified freeform visual
             # failure also establishes that both low-cost routes were tried.
             freeform_failure = any(load(self.root / item["attempt"] / "diagram_pipeline.json", {}).get(
                 "pipeline") == "fallback_freeform" for item in evidence)
-            if not evidence or (len({row["video_sha256"] for row in evidence}) < 2 and not freeform_failure):
+            if not evidence or (len({row["video_sha256"] for row in evidence}) < 2 and not freeform_failure
+                                and not any(item.get("painted_overlaps") for item in evidence)):
                 continue
-            folder = root / ("renderer_switch_" + digest([board, evidence])[:16])
-            paid = generation_available(scene, board, self.task, ledger)
+            refs = scoped_references(scene, self.morphology_report, self.root)
+            folder = root / ("renderer_switch_" + digest([board, evidence, [digest(ref) for ref in refs]])[:16])
+            paid = not precise and generation_available(scene, board, self.task, ledger)
+            # Regenerate the evidence board from the hash-verified movie rather than
+            # accepting an unrelated or manually replaced contact sheet.
+            visual = next((item for item in reversed(evidence)
+                           if (self.root / item["attempt"] / "contact_sheet.jpg").is_file() or item.get("painted_overlaps")), None)
+            if visual:
+                folder.mkdir(parents=True, exist_ok=True)
+                original = load(self.root / visual["attempt"] / "evaluation.json")
+                try:
+                    image = sample_sheet(self.root / original["video"], scene, folder / "route_frames.jpg")
+                except (ValueError, RuntimeError, OSError, TimeoutExpired) as error:
+                    self.state.event("renderer_switch", "UNMEASURED", {"reason": str(error)[:400]}, sid)
+                    continue
+                source = self.root / visual["attempt"] / "model_lesson.py"
+                context = {"scene": scene, "attempts": evidence, "frozen_claims": facts["claims"],
+                           "pictured_attempt": visual["attempt"], "wan_executable": paid,
+                           "requires_object_measurement": precise,
+                           "drawing_script": source.read_text()[:12000] if source.is_file() else None}
+
             decision_path = folder / ("suitability.json" if paid else "manim_only.json")
             try:
                 choice = load(decision_path)
                 if choice is None:
-                    instruction = SUITABILITY if paid else SUITABILITY + "\nOnly KEEP_MANIM is available for this shot. Provide a concrete executable fix."
-                    choice = self.ask("renderer_suitability", instruction,
-                                      {"scene": scene, "attempts": evidence, "facts": facts, "wan_available": paid})
+                    instruction = SUITABILITY
+                    if visual:
+                        if not ledger.remaining("qwen", sid, "renderer_suitability"):
+                            self.state.event("renderer_switch", "BUDGET_SKIPPED", {"reason": "visual selection quota"}, sid)
+                            continue
+                        instruction += (" Inspect image 1, actual frames from pictured_attempt. Compare any "
+                                        "following textbook image for recognizable contours. Inspect the supplied "
+                                        "script and measured overlap. Explain which visible defect this choice addresses.")
+                        choice = self.models.vision("renderer_suitability", instruction + "\n" + json.dumps(context),
+                                                    image, sid, references=refs)
+                        choice = choice | {"frames_sha256": digest(image), "video_sha256": visual["video_sha256"],
+                                           "reference_sha256": [digest(ref) for ref in refs]}
+                    else:
+                        choice = self.ask("renderer_suitability", instruction,
+                                          {"scene": scene, "attempts": evidence, "facts": facts, "wan_available": paid})
                     save(decision_path, choice)
+                if choice.get("decision") not in {"TRY_WAN", "KEEP_MANIM"} or choice.get("failed_attempt") not in {
+                        item["attempt"] for item in evidence}:
+                    self.state.event("renderer_switch", "UNMEASURED", choice, sid)
+                    continue
+                if choice["decision"] == "TRY_WAN" and not paid:
+                    self.state.event("renderer_switch", "WAN_UNAVAILABLE", {
+                        "reason": "required_object_measurement" if precise else "backend_duration_or_budget",
+                        "recommendation": choice}, sid)
                 replacement = proposed_scene(scene, choice, evidence) if paid else None
                 if replacement is None:
-                    self.state.event("renderer_switch", "KEEP_MANIM", choice, sid)
-                    fix = choice.get("manim_fix") or choice.get("physical_action")
-                    if (choice.get("decision") == "KEEP_MANIM" and isinstance(fix, str) and fix.strip()
+                    self.state.event("renderer_switch", "MANIM_REPAIR", choice, sid)
+                    fix = choice.get("manim_fix")
+                    if (isinstance(fix, str) and fix.strip() and ledger.remaining("deepseek") and ledger.remaining("qwen", sid, "l1_review")
                             and choice.get("failed_attempt") in {item["attempt"] for item in evidence}
                             and working.get("attempt")):
                         # This is the final cheap candidate; a cached evaluation also binds retries on resume.
-                        baseline = working | {"actionable_fix": fix}
+                        cited = load(self.root / choice["failed_attempt"] / "evaluation.json")
+                        baseline = cited | {"actionable_fix": fix}
                         diagram_scene = scene | {"visual_morphology_reference": blueprint}
                         after = self.evaluate(diagram_scene, facts, folder / "manim", baseline, "manim")
                         if (after.get("passed") and after.get("l0", {}).get("passed")
@@ -448,6 +557,13 @@ class LessonRun:
                         or not self.valid_artifact(working, "video", "video_sha256")):
             working = None
         if working and working["passed"]:
+            canvas = (working.get("l0") or {}).get("in_canvas") or {}
+            if (working.get("render_mode") == "MANIM" and working.get("diagram_pipeline") != "ir_compiler"
+                    and scene.get("entity_style_guide") and "paint_audit_version" not in canvas and working.get("attempt")):
+                directory = self.root / "scenes" / sid / ("paint_recheck_" + working["video_sha256"][:16])
+                checked = self.evaluate(scene, facts, directory, working, "revalidate_code")
+                self.state.commit(sid, checked)
+                return checked
             return working
         scene_dir = self.root / "scenes" / sid
         if (working and not first_pass and working.get("render_mode") == "DEGRADED_STATIC"
@@ -1110,7 +1226,10 @@ class LessonRun:
                             inputs["verified_geometry_reference"] = reference
                             prompt += "\nReuse the shapes, positions and connections of shared entities from verified_geometry_reference. Implement only the current timeline and allowlisted text."
                         purpose = "diagram_repair" if before else "diagram_code"
-                        if before and (before.get("defect_category") == "LAYOUT" or (
+                        if before and any(issue.get("type") == "structure_occlusion" for issue in (
+                                (before.get("l0", {}).get("in_canvas") or {}).get("issues") or [])):
+                            prompt += "\nRepair the foreground and background shape paths and layer placement identified by the measured obstruction. Preserve their recognizable profiles throughout motion. Use the supplied textbook morphology."
+                        elif before and (before.get("defect_category") == "LAYOUT" or (
                             before.get("l1", {}).get("checks", {}).get("mechanism_pass") is True
                             and before.get("l1", {}).get("checks", {}).get("visual_clarity_pass") is False
                             and any(word in (before.get("actionable_fix") or "").lower()

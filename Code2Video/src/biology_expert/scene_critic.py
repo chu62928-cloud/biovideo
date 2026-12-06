@@ -345,6 +345,11 @@ def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=N
             "set mechanism_pass = false and specify the required relative boundary motion."
         )
     )
+    if diagram and references:
+        clarity_rules += (" Compare each principal subject with the reference image. Mentally hide the labels. "
+                          "Identify its distinguishing silhouette or landmarks and the neighboring structures. "
+                          "If interchangeable geometric blocks or an obscured outline prevent recognition "
+                          "at this viewpoint, fail morphology_pass and identify the frame and subject.")
     if diagram:
         clarity_rules += (
             "\nMandatory annotation checklist at opening, middle and final samples: "

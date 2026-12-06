@@ -942,7 +942,7 @@ def render_diagram(code, folder, labels=(), facts=None, scene=None):
     runtime_script.write_text(STANDARD_IMPORTS + code, encoding="utf-8")
     sandbox_script = runtime_script
     if scene is not None:
-        for filename in ("canvas_geometry.py", "canvas_probe.py", "render_relations.py"):
+        for filename in ("canvas_geometry.py", "canvas_probe.py", "render_relations.py", "paint_overlap.py"):
             shutil.copyfile(Path(__file__).with_name(filename), folder / filename)
         # Extend the trusted sandbox probe before the authored scene is imported.
         with (folder / "canvas_probe.py").open("a", encoding="utf-8") as audit_source:
@@ -984,6 +984,8 @@ def inspect_frame(objects, safe_box, time_s):
         if scene is not None:
             (folder / "canvas_audit_settings.json").write_text(json.dumps({
                 "phase": phase, "duration": scene["duration"], "states": scene.get("states", []),
+                "structure_palette": scene.get("entity_style_guide", []) if phase == "render" and not declaration else [],
+                "allowed_projection": scene.get("observable_contract", {}).get("allowed_projection", []),
                 "declaration": declaration if phase == "render" else {},
                 "relations": relations if phase == "render" else [],
                 "leaders": leaders if phase == "render" else {},

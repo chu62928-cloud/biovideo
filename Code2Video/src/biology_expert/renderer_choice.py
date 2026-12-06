@@ -5,8 +5,9 @@ SUITABILITY = """Assess the frozen shot and actual failed Manim attempts. Return
 {decision:KEEP_MANIM|TRY_WAN,reason:string,physical_action:string,manim_fix:string,failed_attempt:string}.
 Prefer Manim for paths, directional symbols, precise timings, measured relationships or graphs.
 Choose TRY_WAN only for a recognizable physical structure or natural deformation that
-the failed drawings could not show, if every frozen requirement can be independently
-verified on footage. Do not change the scientific scale, drop a mechanism or replace
+the failed drawings could not show, when footage better communicates the physical teaching objective. State which frozen
+requirements need separate object measurements. Assess suitability independently of execution
+limits. Supply a concrete Manim fallback for the same defect if Wan cannot execute. Do not change the scientific scale, drop a mechanism or replace
 a symbolic measurement by plausible-looking motion. Cite one supplied attempt path.
 For KEEP_MANIM give one actionable manim_fix for the original failed time window, preserving
 the same facts and neighboring structures. For TRY_WAN describe only the verifiable physical action.

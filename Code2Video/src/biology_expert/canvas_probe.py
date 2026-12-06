@@ -8,9 +8,11 @@ import numpy as np
 from manim import Dot, Ellipse, Polygon, Rectangle, RegularPolygon, Arrow, MarkupText, Text, VMobject, config
 
 if __package__:
+    from .paint_overlap import painted_overlaps
     from .render_relations import sample_relations
     from .canvas_geometry import TEXT_PADDING, frame_sample_times, geometry_motion, implausible_duration, inspect_frame, needs_timeline_padding
 else:
+    from paint_overlap import painted_overlaps
     from render_relations import sample_relations
     from canvas_geometry import TEXT_PADDING, frame_sample_times, geometry_motion, implausible_duration, inspect_frame, needs_timeline_padding
 
@@ -105,6 +107,8 @@ class CanvasAuditMixin:
             margin = min(.2, (end-start)/4)
             self._audit_positions.update((start + margin, (start+end)/2, end-margin))
         self._audit_phase = settings["phase"]
+        self._audit_palette = settings.get("structure_palette", [])
+        self._audit_allowed_overlap = settings.get("allowed_projection", [])
         self._audit_evidence = []
         self._audit_relations = settings.get("relations", [])
         self._audit_leaders = settings.get("leaders", {})
@@ -229,7 +233,10 @@ class CanvasAuditMixin:
             active[identity] = entry
         self._audit_finished_tracks.extend((name, samples) for _, name, samples in self._audit_tracks.values())
         self._audit_tracks = active
-        for issue in inspect_frame(objects, self._audit_safe_box, timestamp):
+        issues = inspect_frame(objects, self._audit_safe_box, timestamp)
+        if self._audit_palette:
+            issues.extend(painted_overlaps(objects, self.camera, self._audit_palette, self._audit_allowed_overlap, timestamp))
+        for issue in issues:
             stable = [identifiers.get(name) for name in issue["objects"]]
             if any(stable):
                 issue["object_ids"] = stable
@@ -276,7 +283,7 @@ class CanvasAuditMixin:
                            "expected_duration": self._audit_duration})
         tracks = self._audit_finished_tracks + [(name, samples) for _, name, samples in self._audit_tracks.values()]
         Path(self._audit_phase + "_canvas_l0.json").write_text(json.dumps({
-            "pass": not issues, "actual_duration": round(actual, 4),
+            "paint_audit_version": 1, "pass": not issues, "actual_duration": round(actual, 4),
             "authored_duration": round(self._audit_authored_duration, 4),
             "padding_duration": round(actual-self._audit_authored_duration, 4),
             "expected_duration": self._audit_duration, "skipped_nonpositive_waits": self._audit_skipped_waits,
