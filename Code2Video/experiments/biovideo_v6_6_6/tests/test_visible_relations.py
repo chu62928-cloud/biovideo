@@ -90,3 +90,21 @@ def test_relation_entity_ids_survive_scoping_without_verbatim_caption():
     scene = {"title":"Flow","modality_route":DIAGRAM,"entity_style_guide":guide,
              "observable_contract":{"claim_ids":[],"visible_relations":[{"source":"inner pipe","target":"edge group"}]}}
     assert scene_context(scene, {"claims":[]})["entity_style_guide"] == guide
+
+
+def test_review_can_edit_one_path_without_regenerating_passed_geometry(tmp_path, monkeypatch):
+    from biology_expert.product_v6 import LessonRun
+    from biology_expert.v6_state import save,load
+    from biology_expert.scene_plan import DIAGRAM
+    scene={"scene_id":"s","duration":3,"diagram_labels":[],"modality_route":DIAGRAM,
+           "observable_contract":{"claim_ids":[],"visible_relations":[{"id":"edge"}]},
+           "entity_style_guide":[{"entity":"r","geometry":"surface","color":"#cc9944"}]}
+    p={"paths":{"edge":{"opening":[[0,0],[1,0]],"closing":[[0,-1],[1,-1]]}},
+       "objects":[{"entity":"r","segments":["edge"],"filled":False,"stroke_width":2}],"start":0,"end":3}
+    save(tmp_path/"baseline/shared_paths.json",p)
+    run=LessonRun(tmp_path,{"duration":3,"budget":6})
+    change={"opening":[[0,0],[.5,.1],[1,0]],"closing":[[0,-1],[.5,-.9],[1,-1]]}
+    monkeypatch.setattr(run,"ask",lambda purpose,*_: {"edits":{"edge":change}} if purpose=="shared_path_revision" else {})
+    code=run.generate_diagram_ir(scene,{"claims":[]},tmp_path/"repair",{"attempt":"baseline","actionable_fix":"curve the edge"})
+    assert "Transform" in code
+    assert load(tmp_path/"repair/shared_paths.json")==p|{"paths":{"edge":change}}

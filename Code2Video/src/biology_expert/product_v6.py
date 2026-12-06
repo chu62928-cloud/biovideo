@@ -878,6 +878,24 @@ class LessonRun:
         presentation, problem = diagram_presentation(scene)
         if problem:
             raise ValueError(problem)
+        prior_spec = load(self.root / before["attempt"] / "shared_paths.json") if before and before.get("attempt") else None
+        if prior_spec and scene.get("observable_contract", {}).get("visible_relations") and self.models.ledger.remaining("deepseek"):
+            response = self.ask("shared_path_revision",
+                "Repair the specified defect in an existing polygonal animation. Return JSON {edits:{path_id:path}}. "
+                "Return full opening and closing point lists for only the paths that must change. Preserve shared "
+                "endpoints and array lengths between poses. A curved segment may add interior points in both poses. "
+                "The same edge drives its attached regions. Use the original coordinate system (y increases up).",
+                {"scene":scene,"paths":prior_spec,"feedback":before.get("actionable_fix")})
+            edits = response.get("edits")
+            if isinstance(edits, dict) and edits and edits.keys() <= prior_spec["paths"].keys():
+                revised = prior_spec | {"paths": prior_spec["paths"] | edits}
+                try:
+                    code = compile_paths(revised, scene)
+                    save(folder / "shared_paths.json", revised)
+                    save(metadata, {"pipeline": "shared_paths", "attempt": self.relative(folder)})
+                    return code
+                except (KeyError, ValueError, TypeError, AttributeError) as error:
+                    self.state.event("shared_path_revision", "INVALID", {"reason":str(error)[:600]}, sid)
         if before and before.get("checks", {}).get("visible_relations") is False and not scene.get("diagram_labels"):
             context = scene_context(scene, facts) | {"repair": before.get("actionable_fix")}
             for _ in range(2):
