@@ -19,7 +19,7 @@ from .relative_width import audit as audit_relative_width
 from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet, visual_measurements, repair_sheet, full_review_sheet
 from .scene_relations import align_contour_timing, check_compiled_states, compiled_relations, comparison, observations, prior_leader_paths
 from .event_references import attach_events, verified_events
-from .scene_plan import MACRO, GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
+from .scene_plan import DIAGRAM, MACRO, GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
 from .state import digest
 from .transport import http_status
 from .v6_models import BudgetExhausted, PhaseModels, decode_diagram_response
@@ -266,6 +266,7 @@ class LessonRun:
                                 .get(row["scene_id"], {}).get("video"))):
                 self.run_scene(self.with_entity_anchors(scene | {"visual_morphology_reference": blueprint}), facts)
             self.dispatch_diagram_followups(scenes, facts, blueprint)
+            storyboard = self.try_diagram_replacements(storyboard, facts, blueprint)
             scenes = self.try_generated_replacements(storyboard, facts, blueprint)["scenes"]
             if any(self.state.data["scenes"].get(s["scene_id"], {}).get("video") for s in scenes):
                 stage = "stitch"
@@ -299,6 +300,95 @@ class LessonRun:
         }
         self.state.finish(outcome)
         return outcome
+
+    def try_diagram_replacements(self, board, facts, blueprint):
+        for index, scene in enumerate(board["scenes"]):
+            sid = scene["scene_id"]
+            working = self.state.data["scenes"].get(sid, {})
+            rule = scene.get("observable_contract", {}).get("relative_width")
+            if (self.task.get("backend", "auto") != "auto" or scene["modality_route"] != GENERATIVE
+                    or working.get("passed") or not rule or scene.get("verified_events")
+                    or scene.get("continuity_from_scene_id") or scene.get("renderer_fallback")
+                    or any(s.get("continuity_from_scene_id") == sid for s in board["scenes"])):
+                continue
+            evidence = {}
+            for path in sorted((self.root / "scenes" / sid).glob("*/evaluation.json")):
+                row = load(path)
+                width = row.get("relative_width", {})
+                if (row.get("render_mode") == "WAN_I2V" and width.get("status") == "REVISE"
+                        and width.get("requirement") == rule and row.get("raw")
+                        and (self.root / row["raw"]).is_file() and digest(self.root / row["raw"]) == width["raw_sha256"]):
+                    evidence[width["raw_sha256"]] = {"attempt": row["attempt"], "fix": row["actionable_fix"]}
+            if len(evidence) < 2:
+                continue
+            folder = self.root / "scenes" / sid / ("diagram_switch_" + digest([board, facts, self.task.get("request"), evidence])[:16])
+            folder.mkdir(parents=True, exist_ok=True)
+            try:
+                path = folder / "storyboard.json"
+                choice = load(folder / "decision.json")
+                if choice is None:
+                    choice = self.ask("renderer_suitability", """Determine whether a schematic preserves the original
+teaching objective. Return JSON {decision:TRY_DIAGRAM|KEEP_FOOTAGE,reason:string,design:string,labels:[string]}.
+Infer the learning objective from the request and frozen claims. A chosen camera angle or the initial renderer alone does not establish a requirement for real footage. If observation of natural appearance, specimen identity, actual movement or reference footage is essential,
+choose KEEP_FOOTAGE. For a mechanism that can be illustrated, describe a recognizable single schematic
+view and its visible cause and response. Use neutral English structure names only. Omit results, direction, actions and parenthetical qualifiers from every label. Preserve every requirement,
+timing, claim, scale of the subject and the sampled relative-width test.""",
+                        {"request": self.task.get("request"), "scene": scene, "frozen_claims": facts["claims"],
+                         "failures": evidence, "neighboring_shots": [s["title"] for s in board["scenes"]]})
+                    save(folder / "decision.json", choice)
+                if choice.get("decision") != "TRY_DIAGRAM" or not all(isinstance(choice.get(k), str)
+                        and choice[k].strip() for k in ("reason","design")):
+                    continue
+                labels = scene.get("diagram_labels")
+                if not scene.get("diagram_labels"):
+                    # Prefer short labels grounded in the already identified objects.
+                    proposed_labels = choice.get("labels")
+                    if not isinstance(proposed_labels, list):
+                        continue
+                    labels = [label for label in proposed_labels if isinstance(label, str)
+                              and 0 < len(label.split()) <= 6 and len(label) <= 35
+                              and any(label.casefold() in rule[key].casefold() for key in ("subject","reference"))]
+                if not isinstance(labels, list) or not all(isinstance(label,str) and label.strip() for label in labels):
+                    continue
+                proposal = load(path)
+                if proposal is None:
+                    candidate = deepcopy(board)
+                    replacement = scene | {"modality_route": DIAGRAM, "route_reason": choice["reason"],
+                        "design": choice["design"], "diagram_labels": labels,
+                        "renderer_fallback": {"source": GENERATIVE, "failed_attempts": list(evidence)}}
+                    replacement.pop("visual_scale", None)
+                    candidate["scenes"][index] = replacement
+                    candidate.pop("review", None)
+                    response = self.ask("scene_plan_review", """Return JSON {decision:PASS|REVISE,blocker_issues:[string],minor_notes:[string]}. Independently assess this post-render substitution using the measured failures. An organ may be shown schematically for a mechanism objective. Check whether the schematic fully preserves the original teaching objective, observable contract,
+neighboring cuts and request, including appearance and observational requirements. Reject if live
+observation is required or the schematic cannot demonstrate any original requirement.""",
+                        {"task": self.task, "fact_sheet": facts, "original_scene": scene, "measured_failures": evidence, "current_proposal": candidate})
+                    if response.get("decision") != "PASS":
+                        self.state.event("diagram_switch", "PLAN_REJECTED", response, sid)
+                        continue
+                    proposal = candidate | {"review": _grade_plan_audit(response)}
+                    save(path, proposal)
+                if proposal["review"]["decision"] != "PASS":
+                    continue
+                prepared = proposal["scenes"][index] | {"visual_morphology_reference": blueprint}
+                after = self.evaluate(prepared, facts, folder)
+                if (not after.get("passed") and after.get("video") and after.get("actionable_fix")
+                        and after.get("defect_category") in {"MOTION", "MORPHOLOGY", "LAYOUT"}):
+                    after = self.evaluate(prepared, facts, folder / "repair", after, "manim")
+                if after.get("relative_width", {}).get("status") in {"REVISE", "UNMEASURED"} and after.get("diagram_pipeline") == "ir_compiler":
+                    after = self.evaluate(prepared, facts, folder / "geometry_repair", after, "width_geometry_repair")
+                if (after.get("render_mode") != "MANIM" or not after.get("passed")
+                        or after.get("relative_width", {}).get("status") != "PASS"
+                        or after.get("l0", {}).get("passed") is not True or after.get("l1", {}).get("verdict") != "PASS"):
+                    self.state.event("diagram_switch", "ROLLED_BACK", {"attempt": after.get("attempt")}, sid)
+                    continue
+                binding = {"file": self.relative(path), "sha256": digest(proposal), "parent_sha256": digest(board)}
+                self.state.commit(sid, after | {"approved_cut_revision": binding})
+                board = proposal
+                self.state.event("diagram_switch", "ACCEPTED", binding, sid)
+            except (ValueError, RuntimeError, OSError, APIError, requests.RequestException) as error:
+                self.state.event("diagram_switch", "FAILED", {"reason": str(error)[:600]}, sid)
+        return board
 
     def try_generated_replacements(self, board, facts, blueprint):
         for index, scene in enumerate(board["scenes"]):
@@ -1269,7 +1359,7 @@ class LessonRun:
                             inputs["repair_feedback"] += (
                                 " | Rebuild a simple compact source from the scene contract; "
                                 "do not reuse the previous code or forbidden labels.")
-                    use_ir = "duration" in scene and route != "revalidate_code" and (
+                    use_ir = "duration" in scene and route not in {"revalidate_code", "width_geometry_repair"} and (
                         not (folder / "lesson.py").is_file() or (folder / "diagram_ir.json").is_file()
                     )
                     code = self.generate_diagram_ir(scene, facts, folder, before) if use_ir else None
@@ -1289,6 +1379,12 @@ class LessonRun:
                             inputs["verified_geometry_reference"] = reference
                             prompt += "\nReuse the shapes, positions and connections of shared entities from verified_geometry_reference. Implement only the current timeline and allowlisted text."
                         purpose = "diagram_repair" if before else "diagram_code"
+                        if route == "width_geometry_repair":
+                            prompt += (" Draw the size reference as an independent stationary structure. Animate the subject "
+                                       "width relative to it through the specified interval. Keep the identifiable silhouettes "
+                                       "distinct throughout; use a fixed camera, one centered view and static labels with clearance. "
+                                       "For a fixed-framing requirement preserve reference width exactly. Show the cause visibly "
+                                       "and use the audited dimensions in the feedback to correct the motion.")
                         if scene.get("observable_contract", {}).get("visible_relations"):
                             prompt += ("\nGive each region an opaque flat fill in its exact palette color. For boundary_follows "
                                        "reuse one ordered path for both the filled silhouette edge and its neighboring stroke "

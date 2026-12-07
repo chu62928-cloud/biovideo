@@ -61,3 +61,30 @@ def test_paid_attempt_after_two_distinct_failures_only_commits_a_double_pass(tmp
     new = run.try_generated_replacements(board, {}, [])
     assert (new["scenes"][0]["modality_route"] == GENERATIVE) == approve
     assert run.active_storyboard(board) == new
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_mechanism_switch_requires_rendered_width_and_independent_pass(tmp_path, monkeypatch, approve):
+    run = LessonRun(tmp_path, {"backend": "auto", "duration": 5, "budget": 10})
+    rule = {"subject": "opening", "reference": "rim"}
+    scene = {"scene_id":"s", "title":"Opening", "modality_route":GENERATIVE,
+             "observable_contract":{"relative_width":rule}}
+    board = {"scenes":[scene]}
+    for i in range(2):
+        folder = tmp_path / "scenes/s" / str(i)
+        folder.mkdir(parents=True)
+        raw = folder / "raw.mp4"
+        raw.write_bytes(bytes([i]))
+        row = {"attempt":str(folder.relative_to(tmp_path)), "raw":str(raw.relative_to(tmp_path)),
+               "render_mode":"WAN_I2V", "relative_width":{"raw_sha256":digest(raw),"status":"REVISE","requirement":rule},
+               "passed":False,"actionable_fix":"Correct reversal"}
+        save(folder / "evaluation.json",row)
+    run.state.commit("s", row)
+    monkeypatch.setattr(run, "ask", lambda purpose,*args: {"decision":"TRY_DIAGRAM","reason":"mechanism",
+        "design":"Fixed rim","labels":["rim","opening"]} if purpose=="renderer_suitability" else
+        {"decision":"PASS","blocker_issues":[]})
+    monkeypatch.setattr(run,"evaluate",lambda *args: {"render_mode":"MANIM","passed":approve,
+        "relative_width":{"status":"PASS"},"l0":{"passed":True},"l1":{"verdict":"PASS" if approve else "REVISE"}})
+    updated=run.try_diagram_replacements(board,{"claims":[]},[])
+    assert (updated["scenes"][0]["modality_route"]==DIAGRAM)==approve
+    assert run.active_storyboard(board)==updated
