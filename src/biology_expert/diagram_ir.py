@@ -528,10 +528,17 @@ def validate_diagram_ir(value, *, style_guide=(), numbers=()):
         rows = _rows(ir["compartments"], 1 if nested else 2, 6 if nested else 2, "compartments")
         for row in rows:
             _fields(row, common | ({"layer_order", "shape", "mechanical_mode"} if nested else set()),
-                    {"initial_state", "interior_color"} if nested else set(), "compartment")
+                    {"initial_state", "interior_color", "parent_width_ratios"} if nested else set(), "compartment")
             register(row)
             compartments[row["id"]] = row
             if nested:
+                if "parent_width_ratios" in row:
+                    ratios = row["parent_width_ratios"]
+                    if (row.get("layer_order") == 1 or row.get("shape") != "ellipse"
+                            or not isinstance(ratios, dict) or not ratios
+                            or set(ratios) - {"normal", "expanded", "shrunk"}
+                            or any(type(v) not in (int, float) or not 0 < v < 1 for v in ratios.values())):
+                        raise ValueError("Expected inner ellipse width fractions by state")
                 if "interior_color" in row:
                     _color(row["interior_color"])
                 _choice(row["shape"], {"rounded_rect", "ellipse"}, "shape")

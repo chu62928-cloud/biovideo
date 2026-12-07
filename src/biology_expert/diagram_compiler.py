@@ -127,6 +127,11 @@ def geometry(ir, states):
                     outer_stroke = OUTER_STROKE_WIDTH if previous["layer_order"] == 1 and previous["mechanical_mode"] == "rigid" else INNER_STROKE_WIDTH
                     margin = (outer_stroke + INNER_STROKE_WIDTH) * CAIRO_STROKE_SCALE / 2 - HALF_OUTPUT_PIXEL
                 width, height = parent.width-2*margin, parent.height-2*margin
+                ratio = row.get("parent_width_ratios", {}).get(state)
+                if ratio is not None:
+                    if flush:
+                        raise DiagramLayoutError("Explicit width conflicts with required contact")
+                    width, height = parent.width * ratio, parent.height * ratio
                 if min(width, height) < .35:
                     raise DiagramLayoutError("Nested layers exceed the available radial capacity")
                 if flush:

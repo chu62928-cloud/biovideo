@@ -119,3 +119,16 @@ def test_thylakoid_callouts_clear_full_pore_and_particle_sweeps():
         for c, d in compiler.corridors:
             assert not _crosses(a, b, c, d)
             assert min(segment_distance(p, a, b) for p in (c, d)) >= .12
+
+
+def test_nested_state_widths_drive_both_poses_without_resizing_parent():
+    ir = {"archetype":"nested_compartments", "particle_populations":[], "events":[], "callouts":[],
+          "compartments":[dict(id="shell",label="Shell",color="#447799",shape="ellipse",layer_order=1,
+                               mechanical_mode="rigid",initial_state="normal"),
+                          dict(id="opening",label="Opening",color="#111111",shape="ellipse",layer_order=2,
+                               mechanical_mode="deformable",initial_state="expanded",
+                               parent_width_ratios={"expanded":.4,"shrunk":.2})]}
+    for state, expected in (("expanded",1.76),("shrunk",.88)):
+        shapes = geometry(ir, {"shell":"normal","opening":state})
+        assert shapes["shell"].width == 4.4
+        assert shapes["opening"].width == pytest.approx(expected)

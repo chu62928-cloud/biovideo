@@ -1150,6 +1150,40 @@ observation is required or the schematic cannot demonstrate any original require
             self.state.event("diagram_ir", "COMPILED", info, sid)
             return code
 
+        width_rule = scene.get("observable_contract", {}).get("relative_width")
+        review = (before or {}).get("l1") or {}
+        if (width_rule and baseline_folder and review.get("verdict") == "REVISE"
+                and before.get("defect_category") in {"MORPHOLOGY", "MOTION"}):
+            baseline = load(baseline_folder / "diagram_ir.json", {})
+            layers = baseline.get("compartments", [])
+            for parent, child in zip(layers, layers[1:]):
+                if (baseline.get("archetype") != "nested_compartments" or child["shape"] != "ellipse"
+                        or child["label"].casefold() != width_rule["subject"].casefold()
+                        or parent["label"].casefold() not in width_rule["reference"].casefold()):
+                    continue
+                changes = [e for e in baseline["events"] if e["type"] == "compartment_transform"
+                           and e["target_id"] == child["id"]]
+                if len(changes) != 1:
+                    continue
+                start, end = child["initial_state"], changes[0]["to_state"]
+                if start == end or not {start,end} <= {"expanded","normal","shrunk"}:
+                    continue
+                patch = self.ask("nested_width_patch", "Return JSON {applicable:bool,opening_ratio:number,"
+                    "closing_ratio:number}. Use only if the reviewer requests a size correction for this subject "
+                    "relative to its parent. Use the suggested illustrative width proportions; for other defects "
+                    "return applicable:false.", {"feedback":before["actionable_fix"], "measurement":width_rule})
+                a,b = patch.get("opening_ratio"),patch.get("closing_ratio")
+                if (patch.get("applicable") is True and all(type(v) in (int,float) and 0<v<1 for v in (a,b))
+                        and (a>b if width_rule["direction"]=="decrease" else b>a)):
+                    revised = deepcopy(baseline)
+                    target = next(row for row in revised["compartments"] if row["id"] == child["id"])
+                    target["parent_width_ratios"] = target.get("parent_width_ratios", {}) | {start:a,end:b}
+                    try:
+                        return compile_candidate(revised)
+                    except (ValueError, IdenticalDiagram) as error:
+                        inputs["size_patch_error"] = str(error)
+                break
+
         if before and before.get("cut_feedback") and last and predecessor.get("diagram_end"):
             try:
                 return compile_candidate(last)
