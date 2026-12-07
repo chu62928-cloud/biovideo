@@ -291,3 +291,7 @@ docs/视频审核设计依据.md 记录 VBench、VideoAgent 和 Anthropic 的适
 ### 新需求正常入口交付盘点
 
 runs/delivery-baseline-1207 留存两次全新输出目录下的 18 秒英文单机制正常入口尝试（auto，不强制混合）。首次冻结四条事实，四轮分镜修订后仅剩绘图描述 105 字符超过 100，未渲染。第二次冻结失败，记录的缺失项包括 brighter、anatomy、illumination。事实起草改为仅纳入教学所需条目，校验同步允许 1–5 条；分镜对超长描述单字段缩写后仍执行完整审核。第二次运行时进程尚加载旧版三条下限，最终组合尚未全链路验证。独立核对旧版 D02/D03 的批准记录和视频均存在。下一优先项是对照逐字引文区分真实缺证与覆盖误判，并用同一入口完成科学与画面双审。
+
+### 分镜描述长度复盘
+
+服务器 runs/geometry-limit-check 用上轮保存的 105 字符原分镜复现唯一结构错误。删除 geometry 的 100 字符上限与自动缩写调用后，同一候选的 3 个镜头通过完整结构校验，原文无损。16 项定向测试通过。用冻结事实与 PLAN_AUDIT 独立回放时，模型退回并要求连续示意镜头填写仅供生成式镜头使用的 continuity_from_scene_id，需核实画面/状态连续性而非采信字段建议。这是审核回放，尚无新的获批成片。核对上游 showlab/Code2Video 基线 6375092，README 明确 Planner/Coder/Critic，src/agent.py 由 TeachingVideoAgent 的 Python 方法组织生成、渲染、反馈与有界重试。

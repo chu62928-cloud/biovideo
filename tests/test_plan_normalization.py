@@ -89,3 +89,13 @@ def test_plan_structural_retry_flags_duplicate_proposal():
     assert "identical proposal" in calls[2]["feedback"]["instruction"]
     assert calls[2]["feedback"]["errors"][0]["got"] == 3
     assert any(row[1] == "DUPLICATE_PROPOSAL" for row in events)
+
+
+def test_geometry_description_preserves_detail_without_a_length_gate():
+    draft = proposal()
+    shape = "Hollow sphere in sagittal section, with a fixed central axis and distinct outer, middle and inner tissue layers."
+    draft["entity_style_guide"][0]["geometry"] = shape
+    assert validate_plan(draft, FACTS, 18)["entity_style_guide"][0]["geometry"] == shape
+    draft["entity_style_guide"][0]["geometry"] = "   "
+    with pytest.raises(PlanStructureError, match="nonempty drawing description"):
+        validate_plan(draft, FACTS, 18)
