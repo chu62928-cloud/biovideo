@@ -1,0 +1,29 @@
+from copy import deepcopy
+
+import pytest
+
+from biology_expert.plan_patch import apply_plan_patch, repair_scope
+from biology_expert.scene_plan import scope_entity_style_guide
+
+
+def test_caption_revision_preserves_neighbor_and_frozen_claim_ids():
+    raw = {"scenes": [{"captions": ["扩大"]}, {"captions": ["再次变大"], "observable_contract": {"claim_ids": ["c2"]}}]}
+    before = deepcopy(raw)
+    board = {"scenes": [{"scene_id": "scene_01"}, {"scene_id": "scene_02"}]}
+    review = {"blocker_issues": ["opening already expanded"], "repair_targets": [
+        {"issue": 1, "scene_id": "scene_02", "field": "captions"}]}
+    scope = repair_scope(review, board)
+    edit = {"scene_id": "scene_02", "field": "captions", "value": ["保持扩大"]}
+    patched = apply_plan_patch(raw, board, scope, {"edits": [edit]})
+    assert raw == before and patched["scenes"][0] == before["scenes"][0]
+    assert patched["scenes"][1] == before["scenes"][1] | {"captions": ["保持扩大"]}
+    with pytest.raises(ValueError):
+        apply_plan_patch(raw, board, scope, {"edits": [edit, edit | {"scene_id": "scene_01"}]})
+    assert repair_scope(review | {"blocker_issues": ["one", "two"]}, board) == []
+
+
+def test_visible_machine_id_scopes_style_across_languages():
+    guide = [{"entity": "panel_a"}, {"entity": "panel_b"}]
+    scene = {"title": "观察变化", "observable_contract": {"entity_states": {
+        "panel_a": {"visible": True}, "panel_b": {"visible": False}}}}
+    assert scope_entity_style_guide(scene, guide) == guide[:1]

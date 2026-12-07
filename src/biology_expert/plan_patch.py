@@ -1,0 +1,50 @@
+"""Apply reviewer-scoped replacements to a structurally valid storyboard."""
+from copy import deepcopy
+
+FIELDS = {"continuity_from_scene_id", "design", "captions", "states", "diagram_labels", "route_reason", "modality_route", "visual_scale"}
+CONTRACT = {"claim_ids", "initial_state", "visible_action", "end_state", "forbidden_errors", "relations",
+            "entity_states", "transition", "presentation", "required_geometry", "visible_relations", "time_jump"}
+
+
+def repair_scope(review, board):
+    """Require every blocker to be covered before switching to a local edit."""
+    targets = review.get("repair_targets")
+    issues = review.get("blocker_issues")
+    if not isinstance(targets, list) or not isinstance(issues, list) or not issues:
+        return []
+    shots = {s["scene_id"] for s in board["scenes"]}
+    scope, covered = set(), set()
+    for t in targets:
+        if not isinstance(t, dict):
+            return []
+        sid, field, issue = (t.get(k) for k in ("scene_id", "field", "issue"))
+        if (not isinstance(sid, str) or sid not in shots or not isinstance(field, str)
+                or field not in FIELDS and field not in {"observable_contract." + k for k in CONTRACT}
+                or type(issue) is not int or not 1 <= issue <= len(issues)):
+            return []
+        covered.add(issue)
+        scope.add((sid, field))
+    return sorted(scope) if covered == set(range(1, len(issues)+1)) else []
+
+
+def apply_plan_patch(proposal, board, scope, response):
+    edits = response.get("edits") if isinstance(response, dict) else None
+    if not isinstance(edits, list) or not edits:
+        raise ValueError("Expected nonempty edits")
+    updated = deepcopy(proposal)
+    shots = {s["scene_id"]: raw for s, raw in zip(board["scenes"], updated["scenes"], strict=True)}
+    seen = set()
+    for edit in edits:
+        if not isinstance(edit, dict) or set(edit) != {"scene_id", "field", "value"}:
+            raise ValueError("Invalid scene field edit")
+        sid, field = edit["scene_id"], edit["field"]
+        if not isinstance(sid, str) or not isinstance(field, str) or (sid, field) not in scope or (sid, field) in seen:
+            raise ValueError("Unauthorized or repeated scene field")
+        seen.add((sid, field))
+        if field.startswith("observable_contract."):
+            shots[sid]["observable_contract"][field.split(".")[1]] = edit["value"]
+        else:
+            shots[sid][field] = edit["value"]
+    if updated == proposal:
+        raise ValueError("No change to proposal")
+    return updated

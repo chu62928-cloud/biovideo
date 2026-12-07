@@ -4,6 +4,7 @@ from colorsys import hls_to_rgb, rgb_to_hls
 from math import isfinite
 import re
 
+from .plan_patch import CONTRACT, FIELDS, apply_plan_patch, repair_scope
 from .scene_evidence import attach_evidence_questions
 from .video_continuity import transition_problem
 from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation
@@ -114,7 +115,7 @@ Reject result-state adjectives that only apply after a transition and directiona
 that duplicate the condition bar or captions. Keep such wording in timed overlays."""
 
 PLAN_AUDIT = """Review only the current_proposal against the request and frozen facts.
-Return JSON {decision:PASS|REVISE, blocker_issues:[string], minor_notes:[string]}.
+Return JSON {decision:PASS|REVISE, blocker_issues:[string], minor_notes:[string], repair_targets:[{issue:1,scene_id:"scene_01",field:"captions"}]}. For a localized defect list its target fields; use [] for global redesign or PASS.
 Identify each real blocker by scene ID or missing required shot. Return PASS when
 blocker_issues is empty, even with minor_notes. Do not require optional material.
 Keep required claim coverage and correct modality. Use these core blocker checks:
@@ -220,13 +221,17 @@ def scope_entity_style_guide(scene, full_guide, *, inherit_layers=True):
     if isinstance(declared, list):
         fields.extend(row.get(key) for row in declared if isinstance(row, dict)
                       for key in ("source", "target"))
+    states = contract.get("entity_states")
+    visible_ids = {entity_key(key) for key, state in states.items()
+                   if isinstance(key, str) and isinstance(state, dict) and state.get("visible", True) is True
+                   } if isinstance(states, dict) else set()
     mentions = [_entity_tokens(field) for field in fields if isinstance(field, str)]
     names = [(item, _entity_tokens(item["entity"])) for item in full_guide]
     # A standalone head noun can refer to an entity only when it is unique.
     # Shared heads require a full phrase match.
     heads = [tokens[-1] for _, tokens in names if tokens]
     scoped = [item for item, tokens in names if tokens and (scene.get("modality_route") != DIAGRAM or not _macro_style_entry(item)) and (
-        any(phrase[i:i+len(tokens)] == tokens for phrase in mentions for i in range(len(phrase)))
+        entity_key(item["entity"]) in visible_ids or any(phrase[i:i+len(tokens)] == tokens for phrase in mentions for i in range(len(phrase)))
         or (len(tokens) > 1 and len(tokens[-1]) >= 4 and heads.count(tokens[-1]) == 1
             and ((tokens[-1],) in mentions or
                  (scene.get("modality_route") == GENERATIVE and
@@ -970,7 +975,7 @@ def _grade_plan_audit(response):
             blockers = ["Independent review did not approve; address the opening pose, causal timing and modality rules."]
     notes = response.get("minor_notes", [])
     notes = [note for note in notes if isinstance(note, str) and note.strip()] if isinstance(notes, list) else []
-    return {"decision": "REVISE" if blockers else "PASS", "blocker_issues": blockers,
+    return {"decision": "REVISE" if blockers else "PASS", "blocker_issues": list(blockers),
             "minor_notes": notes}
 
 
@@ -1093,6 +1098,7 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
     if duration_range is not None:
         timing["duration_range"] = duration_range
     feedback, last_valid_proposal, last_invalid_proposal, previous_hash = None, None, None, None
+    scoped = []
     semantic_feedback = None
     structure_retries = semantic_reviews = attempt = 0
     max_structure_retries, max_semantic_reviews, max_calls = 3, 3, 7
@@ -1149,6 +1155,22 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
                         'Use the supplied old labels. Use just the name of the condition (2–5 words). Its mechanism is already in visual_state.',
                         {"task": task, "targets": targets, "attempt": attempt})
             proposal = _apply_label_repairs(baseline, targets, reply)
+        elif scoped and feedback and feedback.get("kind") == "semantic":
+            reply = ask("scene_plan_local_repair",
+                        "Return {edits:[{scene_id,field,value}]}. Replace only necessary authorized fields. "
+                        "For arrays supply the entire corrected field. Verify adjacent opening and end states "
+                        "and caption tense. Preserve unrelated content and all frozen facts.",
+                        context | {"reviewed_plan": storyboard, "allowed_fields": scoped})
+            try:
+                proposal = apply_plan_patch(last_valid_proposal, storyboard, scoped, reply)
+            except ValueError as error:
+                if event:
+                    event("scene_plan_local_repair", "REJECTED", {"reason": str(error)})
+                scoped = []
+                continue
+            if event:
+                event("scene_plan_local_repair", "APPLIED", {"before": digest(last_valid_proposal),
+                      "after": digest(proposal), "edits": reply["edits"]})
         else:
             proposal = ask("scene_plan", prompt, context)
         normalized, normalizations = _normalize_plan(proposal, duration_range, ceiling)
@@ -1214,7 +1236,7 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         audit_context = {"task": audit_task, "fact_sheet": facts, "current_proposal": storyboard, **quota}
         if morphology_reference:
             audit_context["visual_morphology_reference"] = morphology_reference
-        raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\nReject unsupported allowed_projection exceptions. Use renderer_evidence when present. If a diagram depends on visible branch entry or a shared interface that fits the visible_relations schema, require its declaration; do not accept a visual claim with no measurable relation. A required contact or separation measurement needs compiler-bound contours; flag a conflicting freeform or generated route. Distinguish required scientific relationships from an arbitrary drafting choice. The subject must be recognizable from its identifying landmarks without reading the labels. Flag a route mismatch that prevents the stated teaching goal; request a feasible representation or split complementary goals across shots while retaining every fact. Evaluate whether recognizable geometry or measurable precision is the teaching objective; require a feasible renderer and explicit route reason." + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
+        raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\nWhen blockers can be fixed locally, include repair_targets:[{issue:1-based blocker index,scene_id,field}] covering each blocker. Choose field exclusively from " + ", ".join(sorted(FIELDS | {"observable_contract." + k for k in CONTRACT})) + ". Only cite frozen claims. Include each dependent field that needs correction. For global replanning omit targets.\nReject unsupported allowed_projection exceptions. Use renderer_evidence when present. If a diagram depends on visible branch entry or a shared interface that fits the visible_relations schema, require its declaration; do not accept a visual claim with no measurable relation. A required contact or separation measurement needs compiler-bound contours; flag a conflicting freeform or generated route. Distinguish required scientific relationships from an arbitrary drafting choice. The subject must be recognizable from its identifying landmarks without reading the labels. Flag a route mismatch that prevents the stated teaching goal; request a feasible representation or split complementary goals across shots while retaining every fact. Evaluate whether recognizable geometry or measurable precision is the teaching objective; require a feasible renderer and explicit route reason." + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
         audit = _grade_plan_audit(raw_audit)
         conflicts = renderer_measurement_conflicts(storyboard)
         if conflicts:
@@ -1226,6 +1248,13 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
             if any(c.get("support") for c in facts["claims"]):
                 attach_evidence_questions(storyboard, facts, ask, event)
             return storyboard | {"review": audit}
+        scoped = repair_scope(raw_audit, storyboard)
+        if conflicts and (scoped or not raw_audit.get("blocker_issues")):
+            for conflict in conflicts:
+                sid = conflict.split(":", 1)[0]
+                scoped.extend((sid, field) for field in ("observable_contract.relations",
+                              "observable_contract.presentation", "modality_route", "route_reason"))
+            scoped = sorted(set(scoped))
         issues = audit["blocker_issues"]
         feedback = {"kind": "semantic", "issues": issues, "decision": audit["decision"], **quota}
         if quota["remaining_generative_slots"] == 0:
