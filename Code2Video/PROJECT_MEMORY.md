@@ -211,3 +211,7 @@ development/multisource-rag 在教师复核版本上加入可复核的外部证�
 ## 2026-12-07 过程证据起步
 
 服务器 ordered-evidence-1207c 保存十项原文审计与跨主题来源探测。恢复国家公园管理局正文链接中的化蛹视频线索，尚未取得核验帧。含羞草和种子萌发检索出现主题相关但缺少前后状态的图。后续以同池顺序反转、单张终态和不同个体为对照。审计脚本与段落媒体回放路径见 experiments/phase_references/README.md。
+
+## 2026-12-07 过程事件的定位实验
+
+服务器 ordered-evidence-1207d 留存两部原视频、seed-audit2、leaf-audit2 的帧与判定和 challenges 的同池负例。水稻、含羞草都找到有序画面，帝王蝶仍缺化蛹的可核验时间点。视觉审核误收跨个体拼接一次。复核与复跑见 experiments/phase_references/event_acceptance.md。服务器此开发检出使用 GitHub 账号 chu62928-cloud 的作者和提交者身份。
