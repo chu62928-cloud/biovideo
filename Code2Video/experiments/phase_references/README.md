@@ -29,3 +29,17 @@ PYTHONPATH=src python experiments/phase_references/live_stage_cases.py /tmp/biov
 ~~~
 
 分镜与检索定向回归、V6 第一阶段、V6.1.3 和 V6.6 各轮相关测试共 89 项通过。真实观测链接会随数据源更新而变化。[瓢虫幼虫](https://www.inaturalist.org/observations/411336819) · [蛹](https://www.inaturalist.org/observations/378590646) · [牛蛙](https://www.inaturalist.org/observations/412306780) · [绿头鸭](https://www.inaturalist.org/observations/418980853)
+
+## 过程证据第一组回放
+
+从已审核原文的精确段落提取视频候选。新抓取的网页保存段落内的媒体链接，历史任务可从原始 HTML 恢复。每条线索保留网址与锚文本，逐项选图仍将缺少图像证据的事件标为缺失。
+
+帝王蝶十个变化问题在相同原文上做了一次模型审计。六项保留、两项建议改写、两项缺乏原文支持。模型把蛹壳变硬判为可见变化，这项需材料性质证据，不能单凭颜色或轮廓确认。六个问题引用的同一段原文链接到同一个化蛹视频，因此只产生一个独立候选。本轮未核验该视频时间点。
+
+配置已有模型环境后，可从 Code2Video 目录运行下列命令。输入分镜和来源沿用同一冻结任务，输出目录使用新路径。
+
+~~~sh
+PYTHONPATH=src:. python experiments/phase_references/audit_event_sources.py storyboard.json evidence.json /tmp/biovideo-event-review
+~~~
+
+下一组固定帝王蝶、种子萌发、含羞草闭合三个主题。先按出处标出可见事件，再比较相同候选池中静态图、时序面板与带时间点的视频。用颠倒顺序、跨个体拼接和统计图作为负例，分别报告有效事件覆盖、可定位的时间点或面板、错误采纳数、请求数及耗时。

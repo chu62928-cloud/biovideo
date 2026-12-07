@@ -5,6 +5,7 @@ import requests,json,time,hashlib,re,ipaddress,socket,copy
 from bs4 import BeautifulSoup
 from .contracts import write,digest,schema_validate,ConstraintExecutor,ScientificCoverageAuditor,ScientificMutationTester,ScientificConflictAdjudicator,ReferenceAwareVideoReviewer,ContractStore
 from .providers import parse_json
+from .passage_media import media_links
 from .jats import parse_full_text
 from .textbook_discovery import OpenStaxCatalog, rank_chapters, retry_openstax, wikipedia_search, wikipedia_extract
 
@@ -85,7 +86,11 @@ class ScientificEvidenceRetriever:
   if len(text)<1200 or any(x in title.lower() for x in ['captcha','access denied','just a moment','checking your']):raise ValueError('Noncontent/challenge response')
   eid='E_'+hashlib.sha256(url.encode()).hexdigest()[:12];dest=self.root/topic_id;dest.mkdir(exist_ok=True)
   (dest/(eid+'.html')).write_text(response.text);(dest/(eid+'.txt')).write_text(text)
-  paragraphs=[{'location':'paragraph_'+str(i),'text':p.get_text(' ',strip=True)} for i,p in enumerate(soup.find_all(['p','figcaption'])) if len(p.get_text(' ',strip=True))>40]
+  paragraphs=[]
+  for index,paragraph in enumerate(soup.find_all(['p','figcaption'])):
+   body=paragraph.get_text(' ',strip=True)
+   if len(body)>40:
+    paragraphs.append({'location':f'paragraph_{index}','text':body,'media_links':media_links(paragraph,url)})
   if not paragraphs:raise ValueError('FULL_TEXT_UNAVAILABLE: no substantive paragraphs')
   figures=[]
   for figure in soup.find_all('figure'):

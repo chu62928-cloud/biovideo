@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 
 from .contract_builder import ScientificEvidenceRetriever
+from .passage_media import cited_media
 from .figure_gap import approved_sources, find_state_figures
 from .scene_evidence import figure_fields
 from .scene_plan import scope_entity_style_guide
@@ -425,7 +426,7 @@ def select_scene_figures(root, scene, report, retriever=None):
     checklist = scene.get("evidence_checklist", {}).get("items", [])
     questions = [(phase, need) for phase in phases for need in
                  ([n for n in checklist if n["state_id"] == phase[0]] or [None])]
-    cache_key = digest(["state-selection-v4", checklist, scene.get("scene_id"), scene.get("title"), scene.get("design"), phases,
+    cache_key = digest(["state-selection-v5", checklist, scene.get("scene_id"), scene.get("title"), scene.get("design"), phases,
                         sorted(linked), list(pool.values()), [(s["url"], s.get("content_sha256")) for s in sources]])
     cache = root / "evidence" / "scene_reference_selections" / (cache_key + ".json")
     prior = load(cache)
@@ -475,6 +476,10 @@ def select_scene_figures(root, scene, report, retriever=None):
             break
         if entry["status"] == "missing":
             entry["reason"] = "download_failed" if candidates else ("missing_figure_evidence" if need else "no_depicted_state")
+        if entry["status"] == "missing" and need and need["role"] == "change":
+            leads = cited_media(need, sources)
+            if leads:
+                entry["media_candidates"] = leads
         selections.append(entry)
     result = {"scene_id": scene.get("scene_id"), "selections": selections, "download_failures": failed}
     if searches:

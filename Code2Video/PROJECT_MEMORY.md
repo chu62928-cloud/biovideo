@@ -207,3 +207,7 @@ development/multisource-rag 在教师复核版本上加入可复核的外部证�
 ## 2026-12-07 分镜问题与按图型选图
 
 服务器开发分支 development/live-evidence。四种新物种阶段联网例通过，帝王蝶回放保留原三张并补回卵图。固定池八题比较和二十条真实分镜问题结果见 experiments/phase_references/README.md。服务器实验目录 /root/autodl-tmp/code2biovideo/tmp/scene-evidence-1207b。board-final 留存选图追踪，plan-b 留存分镜与原始模型回复，monarch-release 和 live-release 留存复测。后续需增加可读时序图来源并验证图面内容。
+
+## 2026-12-07 过程证据起步
+
+服务器 ordered-evidence-1207c 保存十项原文审计与跨主题来源探测。恢复国家公园管理局正文链接中的化蛹视频线索，尚未取得核验帧。含羞草和种子萌发检索出现主题相关但缺少前后状态的图。后续以同池顺序反转、单张终态和不同个体为对照。审计脚本与段落媒体回放路径见 experiments/phase_references/README.md。
