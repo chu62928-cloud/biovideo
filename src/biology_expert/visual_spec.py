@@ -301,6 +301,9 @@ description. Fill the usable frame with the subject and the visible mechanism wh
 continuous and describe any subject features that the camera can actually see.
 For motion describe one coherent action, the physical transition, and final state;
 preserve the declared boundary/shape relationships and relative timing across states.
+Keep the same individual, viewpoint and visible landmarks across the action. Bound motion
+by the supported end state. If size or identity is unspecified, use only the qualitative
+change supported by the claims; do not add a new structure to amplify the action.
 In a five or six second shot center on one directional change, not opposed actions. Repair feedback may contain guesses or conflicting
 proposals; retain the factual defect and follow the current scene contract.""" + "\n" + SUBJECT_SCOPE + "\n" + style + "\n" + VISIBLE_SURFACES + "\n" + FULL_SUBJECT_FRAMING + "\n" + MORPHOLOGY_FIDELITY, context)
                 action = proposal.get("single_motion_action", "")

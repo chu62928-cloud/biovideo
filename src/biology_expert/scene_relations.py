@@ -4,7 +4,8 @@ from math import isfinite
 
 RELATION_TYPES = {"leader", "contact", "separation", "state"}
 RELATION_PROMPT = """
-Use stable IDs for the same physical entities throughout the storyboard. Add
+Use stable ASCII machine IDs for the same physical entities throughout the storyboard.
+Machine IDs match [A-Za-z][A-Za-z0-9_-]{0,63}. Put localized text in captions and labels. Add
 observable_contract.entity_states keyed by entity ID when a mechanism depends on
 persistent state. Each row has opening and end (short canonical state tokens),
 visible (boolean, default true), and events (ordered objects with at_frac,
@@ -74,6 +75,10 @@ def validate_scene_relations(timeline, known):
             if isinstance(kind, str) and kind in RELATION_TYPES - {"leader"} and isinstance(provenance, str) and provenance not in claims:
                 issue("relations", row, f"relation {key} cites {provenance}; its scene claim_ids are {sorted(claims)}. "
                       "Bind to a supported scene claim or explicitly include the relevant frozen claim in this scene.")
+                continue
+            if isinstance(entities, list) and any(not _identifier(item) for item in entities):
+                issue("relations", row, "entities must be stable ASCII machine IDs matching [A-Za-z][A-Za-z0-9_-]{0,63}. "
+                      "Use the same IDs in entity_states, keep localized display names in labels.")
                 continue
             if (not _identifier(key) or key in ids or not isinstance(kind, str) or kind not in RELATION_TYPES
                     or not isinstance(entities, list) or len(entities) != (2 if kind in ("contact", "separation") else 1)

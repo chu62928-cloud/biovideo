@@ -1031,7 +1031,12 @@ Use a dedicated generated shot for natural macro action. Show its causal
 mechanism separately using the same modality taxonomy.
 Declare visual_scale micro_cellular for microscopic diagrams and macro_organism for
 natural external generated views. Give visible nested style entities
-a layer_order from outermost to innermost and name them in the scene contract.
+a unique positive layer_order from outermost to innermost and name them in the scene contract.
+Omit layer_order for sibling structures, signals, paths, stimuli and other non-nested objects.
+For opposing responses to different conditions, show each condition before its response.
+A mechanism recap can compare two explicitly labeled conditions side by side. Do not animate
+one condition becoming the other without a visible causal cue. Declare which structure
+changes, which landmarks persist, and how far the evidence supports the change.
 Use distinct flat HEX fills for microscopic layers and realistic external forms.
 On a dark canvas, every visible entity, including the outermost boundary, needs
 relative luminance of at least 0.06. Keep hue consistent with scene descriptions
