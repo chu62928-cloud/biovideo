@@ -242,6 +242,23 @@ class PhaseModels:
                 raise
             return response.choices[0].message.content, usage, {"response_model": response.model}
         raw = self.ledger.call("deepseek", purpose, scene, {"prompt_sha256": identity}, send)
+        if purpose == "scene_plan_review":
+            for attempt in range(2):
+                try:
+                    # A second verdict or trailing commentary makes approval ambiguous.
+                    value = json.loads(raw.strip().removeprefix("```json").removesuffix("```").strip())
+                    if not isinstance(value, dict) or value.get("decision") not in ("PASS", "REVISE"):
+                        raise ValueError("Missing storyboard review decision")
+                    issues = value.get("blocker_issues", value.get("issues"))
+                    if not isinstance(issues, list) or not all(isinstance(i, str) and i.strip() for i in issues):
+                        raise ValueError("Missing storyboard review findings")
+                    save(cached, value)
+                    return value
+                except (TypeError, ValueError) as error:
+                    if attempt:
+                        raise ValueError("Storyboard reviewer failed to return one valid verdict after retry") from error
+                    prompt += "\nReassess the unchanged storyboard. Return exactly one JSON verdict with decision, blocker_issues and minor_notes. No second object or trailing prose."
+                    raw = self.ledger.call("deepseek", purpose, scene, {"prompt_sha256": digest(prompt)}, send)
         try:
             value = decode_diagram_response(raw) if purpose.startswith("diagram_") else parse_json(raw)
             if not isinstance(value, dict):

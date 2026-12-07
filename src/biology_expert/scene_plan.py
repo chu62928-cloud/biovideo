@@ -5,7 +5,7 @@ from math import isfinite
 import re
 
 from .causal_order import separate_tied_beats
-from .plan_patch import CONTRACT, FIELDS, apply_plan_patch, repair_scope
+from .plan_patch import CONTRACT, FIELDS, apply_plan_patch, causal_state_scope, repair_scope
 from .scene_evidence import attach_evidence_questions
 from .video_continuity import transition_problem
 from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation
@@ -1143,7 +1143,34 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
             context["previous_proposal"] = baseline
         targets = _label_repair_targets(baseline, feedback.get("errors", [])) if feedback and baseline is last_invalid_proposal and baseline is not None else []
         state_targets = relation_targets(feedback.get("errors", []), baseline) if feedback else []
-        if state_targets:
+        joint_scope = causal_state_scope(feedback.get("errors", [])) if feedback else []
+        if joint_scope and last_invalid_proposal:
+            source = last_invalid_proposal
+            timelines = {}
+            for i, shot in enumerate(source["scenes"], 1):
+                sid = f"scene_{i:02}"
+                if not any(target == sid for target, field in joint_scope):
+                    continue
+                rows = shot["observable_contract"].get("entity_states", {})
+                timelines[sid] = [{"entity": key, "opening_cause_only": row.get("opening"),
+                                   "events_eligible_as_effects": row.get("events", [])}
+                                  for key, row in rows.items()
+                                  if isinstance(row, dict) and row.get("visible", True)]
+            mapping = {"scenes": [{"scene_id": f"scene_{i:02}"} for i in range(1, len(source["scenes"])+1)]}
+            reply = ask("scene_plan_causal_repair",
+                        "Return {edits:[{scene_id,field,value}]}. Correct only the listed fields. Supply each "
+                        "complete replacement field. Inherit prior ending poses. For each separately narrated causal step identify its "
+                        "actual visible cause and a later distinct response grounded in its frozen claim. "
+                        "An effect must occur in events, not merely match an opening or end pose. If the subject is already in that pose, describe its next observable transition in both the link and the timeline. For held conditions and recaps, keep the state visible without inventing a new onset. A continuing motion can have a distinct later position if supported by the shot. Preserve unrelated states and prose. Do not drop a required mechanism.",
+                        {"previous_proposal": source, "facts": facts, "errors": feedback["errors"],
+                         "allowed_fields": joint_scope, "visible_endpoints_by_scene": timelines})
+            try:
+                proposal = apply_plan_patch(source, mapping, joint_scope, reply)
+            except ValueError as error:
+                if event:
+                    event("scene_plan_causal_repair", "REJECTED", {"reason": str(error)})
+                proposal = ask("scene_plan", prompt, context | {"patch_error": str(error)})
+        elif state_targets:
             state_claims = {key for target in state_targets for finding in target["findings"]
                             for key in finding.get("claim_ids", [])}
             repair_context = {"pending_semantic_feedback": semantic_feedback, "targets": state_targets, "claims": [row for row in facts["claims"]
@@ -1206,6 +1233,9 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
                                                   task["backend"], ceiling, require_mixed=require_mixed, budget_config=limits,
                                                   duration_range=duration_range)
         except PlanStructureError as error:
+            if causal_state_scope(error.errors):
+                max_structure_retries = max(max_structure_retries, 5)
+                max_calls = max(max_calls, 10)
             if any(e["field"] == "observable_contract.relations" for e in error.errors):
                 max_structure_retries = max(max_structure_retries, 4)
             if semantic_feedback and not state_targets and all(e.get("entity_id") for e in error.errors):

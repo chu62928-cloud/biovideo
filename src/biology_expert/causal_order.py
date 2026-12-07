@@ -27,7 +27,10 @@ def causal_findings(contract, claims):
             if role == "cause" and row.get("opening") == state:
                 matches.insert(0, 0)
             if len(matches) != 1 or type(matches[0]) not in (int, float) or not 0 <= matches[0] <= 1:
-                break
+                findings.append(f"link {index + 1}: {role} {ref} matches times {matches}; "
+                                f"opening={row.get('opening')!r}, visible transitions={row.get('events', [])!r}. "
+                                "A held opening pose may establish a cause; an effect requires a later change.")
+                continue
             times.append(matches[0])
         if len(times) != 2:
             findings.append(f"link {index + 1}: both endpoints must identify a unique visible state change; "

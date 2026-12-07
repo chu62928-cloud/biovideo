@@ -79,3 +79,32 @@ def test_openstax_toc_shared_cache_and_read_timeout_retry(tmp_path, monkeypatch)
     expanded = OpenStaxCatalog(tmp_path / "task3", fetch, books=books | {"extra": "Extra"}, sleep_fn=delays.append)
     assert len(expanded.discover()[0]) == 3
     assert len(calls) == 4 and "/extra/" in calls[-1]
+
+
+@pytest.mark.parametrize("retry_valid", [True, False])
+def test_conflicting_storyboard_verdict_rechecks_same_board(tmp_path, monkeypatch, retry_valid):
+    from biology_expert.v6_models import PhaseModels
+    import gpt_request
+
+    for name in ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL"):
+        monkeypatch.setenv(name, "unit-test")
+    verdict = '{"decision":"PASS","blocker_issues":[]}'
+    ambiguous = '{"decision":"REVISE","blocker_issues":["direction"]}\n' + verdict
+    prompts = []
+
+    def send(prompt, **kwargs):
+        prompts.append(prompt)
+        content = verdict if len(prompts) == 2 and retry_valid else ambiguous
+        choices = [SimpleNamespace(message=SimpleNamespace(content=content))]
+        return SimpleNamespace(choices=choices, model="fixture"), {}
+
+    monkeypatch.setattr(gpt_request, "request_deepseek_token", send)
+    models = PhaseModels(tmp_path, 2)
+    args = ("scene_plan_review", "Audit", {"scene_id": "unchanged"})
+    if retry_valid:
+        assert models.ask(*args) == models.ask(*args) == json.loads(verdict)
+    else:
+        with pytest.raises(ValueError, match="one valid verdict"):
+            models.ask(*args)
+        assert not list(models.root.glob("text_*.json"))
+    assert len(prompts) == 2 and prompts[1].startswith(prompts[0])

@@ -48,3 +48,19 @@ def apply_plan_patch(proposal, board, scope, response):
     if updated == proposal:
         raise ValueError("No change to proposal")
     return updated
+
+def causal_state_scope(errors):
+    """Scope a coupled state-inheritance and causal-link correction."""
+    scope = set()
+    for row in errors:
+        field = row["field"]
+        if field.startswith("observable_contract.entity_states.") and row.get("entity_id"):
+            field = "observable_contract.entity_states"
+        elif field == "observable_contract.causal_links":
+            scope.add((row["scene_id"], "observable_contract.entity_states"))
+        else:
+            return []
+        scope.add((row["scene_id"], field))
+    if not any(field.endswith(".causal_links") for _, field in scope):
+        return []
+    return sorted(scope)
