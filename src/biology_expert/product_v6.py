@@ -1596,6 +1596,9 @@ observation is required or the schematic cannot demonstrate any original require
                 save(folder / "l0.json", l0)
                 measurements = measurements | {"endpoint_width": width}
             supplement = load(folder / "supplemental_evidence.json") if route == "research" else None
+            prior_findings = ((before or {}).get("final_review") or (before or {}).get("l1") or {}).get("findings")
+            if prior_findings:
+                supplement = {"research": supplement, "prior_findings_to_verify": prior_findings}
             refs = scoped_references(current, self.morphology_report, self.root)
             kwargs = {"references": refs} if refs else {}
             if measurements:

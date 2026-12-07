@@ -425,6 +425,13 @@ visual encodings do not imply invented measurements. For uncertainty use a local
                    "contact from centerline box gaps. A measured pass does not certify readability or timing outside "
                    "the sampled window. Empty or absent observations are unmeasured. "
                    + json.dumps(measurements, ensure_ascii=False))
+    prompt += """
+Inspect morphology, temporal mechanism and cause, annotations, captions and layout in one pass.
+Include findings:[{issue:string,status:open|persistent|introduced|resolved|uncertain,
+blocking:bool,evidence:string,fix:string}]. Report every distinct supported defect, cite candidate
+frames or measurements, and give a local fix for each open defect. Check each prior issue if supplied.
+Use introduced only with comparable earlier evidence. A persistent or introduced blocking issue
+requires REVISE. A missing comparison is uncertain. Primary visual_finding is still required for REVISE."""
     manifest = Path(sheet).with_suffix(".tiles.json")
     tiles = json.loads(manifest.read_text()) if manifest.is_file() else []
     if tiles:
@@ -456,6 +463,18 @@ visual encodings do not imply invented measurements. For uncertainty use a local
         verdict = "UNCERTAIN"
     elif verdict == "PASS" and not all(flags.values()):
         verdict = "REVISE"
+    findings = result.get("findings")
+    if isinstance(findings, list):
+        active = [item for item in findings if isinstance(item, dict) and item.get("blocking") is True
+                  and item.get("status") in ("open", "persistent", "introduced")]
+        if active:
+            verdict = "REVISE"
+            fixes = [item["fix"] for item in active if isinstance(item.get("fix"), str) and item["fix"].strip()]
+            if fixes:
+                result = result | {"actionable_fix": " ".join(dict.fromkeys([result.get("actionable_fix") or "", *fixes])).strip()}
+        elif verdict == "PASS" and any(isinstance(item, dict) and item.get("blocking") is True
+                                       and item.get("status") == "uncertain" for item in findings):
+            verdict = "UNCERTAIN"
     category = result.get("defect_category")
     evidence_issue = result.get("evidence_issue")
     claim_ids = {claim["id"] for claim in context["claims"]}
