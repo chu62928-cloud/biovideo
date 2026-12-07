@@ -1158,16 +1158,18 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
                 if not any(target == sid for target, field in joint_scope):
                     continue
                 rows = shot["observable_contract"].get("entity_states", {})
+                prior = source["scenes"][i-2]["observable_contract"] if i > 1 else {}
+                prior_rows = prior.get("entity_states", {})
                 timelines[sid] = [{"entity": key, "opening_cause_only": row.get("opening"),
+                                   "prior_ending": prior_rows.get(key, {}).get("end"),
                                    "events_eligible_as_effects": row.get("events", [])}
                                   for key, row in rows.items()
                                   if isinstance(row, dict) and row.get("visible", True)]
             mapping = {"scenes": [{"scene_id": f"scene_{i:02}"} for i in range(1, len(source["scenes"])+1)]}
             reply = ask("scene_plan_causal_repair",
-                        "Return {edits:[{scene_id,field,value}]}. Correct only the listed fields. Supply each "
-                        "complete replacement field. Inherit prior ending poses. For each separately narrated causal step identify its "
+                        "Return {edits:[{scene_id,field,value}]}. Correct only the listed fields. Supply only fields requiring changes, each as a complete replacement. Inherit prior ending poses. For each separately narrated causal step identify its "
                         "actual visible cause and a later distinct response grounded in its frozen claim. "
-                        "An effect must occur in events, not merely match an opening or end pose. If the subject is already in that pose, describe its next observable transition in both the link and the timeline. For held conditions and recaps, keep the state visible without inventing a new onset. A continuing motion can have a distinct later position if supported by the shot. Preserve unrelated states and prose. Do not drop a required mechanism.",
+                        "An effect must occur in events, not merely match an opening or end pose. Do not reset the inherited opening to replay a transition. When the previous shot already established the outcome, depict the continuing activity and its observable consequences. For a continuing condition remove links to prior-shot onsets and synchronize visible_action, captions, states and design to the current shot. Preserve all claims and depict their consequences. For an actual replay supply transition with a visible cue. For held conditions and recaps, keep the state visible without inventing a new onset. A continuing motion can have a distinct later position if supported by the shot. Preserve unrelated states and prose. Do not drop a required mechanism.",
                         {"previous_proposal": source, "facts": facts, "errors": feedback["errors"],
                          "allowed_fields": joint_scope, "visible_endpoints_by_scene": timelines})
             try:

@@ -57,7 +57,10 @@ def causal_state_scope(errors):
         if field.startswith("observable_contract.entity_states.") and row.get("entity_id"):
             field = "observable_contract.entity_states"
         elif field == "observable_contract.causal_links":
-            scope.add((row["scene_id"], "observable_contract.entity_states"))
+            scope.update((row["scene_id"], field_name) for field_name in (
+                "observable_contract.entity_states", "observable_contract.initial_state",
+                "observable_contract.visible_action", "observable_contract.end_state",
+                "observable_contract.transition", "states", "captions", "design"))
         else:
             return []
         scope.add((row["scene_id"], field))
