@@ -1,0 +1,124 @@
+[
+  {
+    "call_id": "v6_001",
+    "provider": "deepseek",
+    "purpose": "shared_path_revision",
+    "scene_id": "scene_01",
+    "status": "ok",
+    "started": 1796570223.1349711,
+    "transport_retries": 0,
+    "transport_errors": [],
+    "prompt_sha256": "347b5c580dad87c838dd6c9ed59485ad0670ae81b9357cbc15b4e159a5b75834",
+    "usage": {
+      "completion_tokens": 940,
+      "prompt_tokens": 4100,
+      "total_tokens": 5040,
+      "completion_tokens_details": null,
+      "prompt_tokens_details": {
+        "audio_tokens": null,
+        "cached_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 4100
+    },
+    "response_model": "deepseek-flash",
+    "elapsed_seconds": 8.161
+  },
+  {
+    "call_id": "v6_002",
+    "provider": "qwen",
+    "purpose": "l1_review",
+    "scene_id": "scene_01",
+    "status": "ok",
+    "started": 1796570284.304172,
+    "transport_retries": 0,
+    "transport_errors": [],
+    "request_sha256": "b86a4f4a06733ae7c468dea99625d6079f58d1777dcb92c759e14e2e40fe4104",
+    "reference_sha256": [
+      "aa9beb83033850f74257ad2eaae531c636c3aa09a5a898ab5a9c2f14d543329f"
+    ],
+    "usage": {
+      "completion_tokens": 609,
+      "prompt_tokens": 6257,
+      "total_tokens": 6866,
+      "completion_tokens_details": {
+        "accepted_prediction_tokens": null,
+        "audio_tokens": null,
+        "reasoning_tokens": 512,
+        "rejected_prediction_tokens": null
+      },
+      "prompt_tokens_details": {
+        "audio_tokens": null,
+        "cached_tokens": 0,
+        "image_tokens": 3073,
+        "text_tokens": 3184
+      }
+    },
+    "response_model": "qwen3.8-27b",
+    "elapsed_seconds": 7.402
+  },
+  {
+    "call_id": "v6_003",
+    "provider": "qwen",
+    "purpose": "recognition_blind",
+    "scene_id": null,
+    "status": "ok",
+    "started": 1796570292.103474,
+    "transport_retries": 0,
+    "transport_errors": [],
+    "request_sha256": "98f8a90677b220d0215f1b1a57c1300aef60bae9ae663c74a7a9853039567340",
+    "reference_sha256": [],
+    "usage": {
+      "completion_tokens": 1221,
+      "prompt_tokens": 1022,
+      "total_tokens": 2243,
+      "completion_tokens_details": {
+        "accepted_prediction_tokens": null,
+        "audio_tokens": null,
+        "reasoning_tokens": 480,
+        "rejected_prediction_tokens": null
+      },
+      "prompt_tokens_details": {
+        "audio_tokens": null,
+        "cached_tokens": 0,
+        "image_tokens": 882,
+        "text_tokens": 140
+      }
+    },
+    "response_model": "qwen3.8-27b",
+    "elapsed_seconds": 15.754
+  },
+  {
+    "call_id": "v6_004",
+    "provider": "qwen",
+    "purpose": "recognition_landmarks",
+    "scene_id": null,
+    "status": "ok",
+    "started": 1796570307.8617342,
+    "transport_retries": 0,
+    "transport_errors": [],
+    "request_sha256": "3e5b39d042df6561c324fd2cdb26ad9b15597d95465653ca6f5f1d3c6ef559e2",
+    "reference_sha256": [
+      "aa9beb83033850f74257ad2eaae531c636c3aa09a5a898ab5a9c2f14d543329f"
+    ],
+    "usage": {
+      "completion_tokens": 827,
+      "prompt_tokens": 2465,
+      "total_tokens": 3292,
+      "completion_tokens_details": {
+        "accepted_prediction_tokens": null,
+        "audio_tokens": null,
+        "reasoning_tokens": 512,
+        "rejected_prediction_tokens": null
+      },
+      "prompt_tokens_details": {
+        "audio_tokens": null,
+        "cached_tokens": 0,
+        "image_tokens": 1409,
+        "text_tokens": 1056
+      }
+    },
+    "response_model": "qwen3.8-27b",
+    "elapsed_seconds": 14.396
+  }
+]

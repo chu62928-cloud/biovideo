@@ -1,0 +1,300 @@
+{
+  "passed": true,
+  "video": "scenes/scene_01/repair_1/scene.mp4",
+  "video_sha256": "58806683c3be6cd1e9b93418a19d8c6239512e1c477877d49f2e470ffbbac50c",
+  "contact_sheet": "scenes/scene_01/repair_1/contact_sheet.jpg",
+  "raw": "scenes/scene_01/repair_1/diagram_raw.mp4",
+  "render_mode": "MANIM",
+  "l0": {
+    "passed": true,
+    "checks": {
+      "decode_and_duration": true,
+      "motion": true,
+      "continuity": true,
+      "layout": true,
+      "in_canvas_layout": true,
+      "visible_relations": true
+    },
+    "category": null,
+    "metrics": {
+      "motion_score": 0.0017675381263616563,
+      "min_adjacent_ssim": 0.9889383425090105,
+      "jump_times": [],
+      "sampled_frames": 36,
+      "motion_threshold": 0.00065,
+      "pixel_motion_pass": true,
+      "object_motion_pass": true
+    },
+    "error": null,
+    "in_canvas": {
+      "paint_audit_version": 1,
+      "pass": true,
+      "actual_duration": 6.0,
+      "authored_duration": 6.0,
+      "padding_duration": 0.0,
+      "expected_duration": 6,
+      "skipped_nonpositive_waits": 0,
+      "sampling_times": [
+        0.0,
+        0.7667,
+        0.9667,
+        1.1667,
+        1.3667,
+        1.5667,
+        1.7667,
+        1.9667,
+        2.1667,
+        2.3667,
+        2.5667,
+        2.7667,
+        2.9667,
+        3.1667,
+        3.3667,
+        3.5667,
+        3.7667,
+        3.9667,
+        4.1667,
+        4.3667,
+        4.5667,
+        4.7667,
+        4.9667,
+        5.1667,
+        5.3667,
+        5.9
+      ],
+      "critical_times": [
+        0.0,
+        5.9
+      ],
+      "issues": [],
+      "object_motion": {
+        "passed": true,
+        "qualifying_objects": 2,
+        "examples": [
+          {
+            "object": "VMobject 3",
+            "shift": 0.8156,
+            "resize": 0.806,
+            "relative_resize": 0.6311,
+            "span": 2.4,
+            "moving_steps": 12
+          },
+          {
+            "object": "VMobject 4",
+            "shift": 0.8128,
+            "resize": 0.806,
+            "relative_resize": 0.6311,
+            "span": 2.4,
+            "moving_steps": 12
+          }
+        ],
+        "thresholds": {
+          "shift": 0.65,
+          "resize": 0.4,
+          "relative_resize": 0.18,
+          "span": 0.45,
+          "moving_steps": 2
+        }
+      },
+      "safe_box": [
+        -6.991111111111111,
+        -3.88,
+        6.991111111111111,
+        3.88
+      ],
+      "visual_samples": [],
+      "relation_samples": [],
+      "checks": {
+        "text_padding": [
+          0.06,
+          0.04
+        ],
+        "shape_overlap_fraction": 0.08,
+        "min_text_luminance": 0.35,
+        "frame_margin": 0.12
+      }
+    },
+    "overlap_count": 0,
+    "out_of_bounds_count": 0,
+    "visible_relation_contract": "fbe1009a9db9b3bb14b18e6585f0d69fdfedc174328b4e2b03cc3f7fd3642b32"
+  },
+  "checks": {
+    "decode_and_duration": true,
+    "motion": true,
+    "continuity": true,
+    "layout": true,
+    "in_canvas_layout": true,
+    "visible_relations": true,
+    "morphology_pass": true,
+    "mechanism_pass": true,
+    "visual_clarity_pass": true,
+    "evidence": true,
+    "visual_layout": true
+  },
+  "defect_category": null,
+  "repair_contact_sheet": "scenes/scene_01/repair_1/contact_sheet_repair.jpg",
+  "l1": {
+    "morphology_pass": true,
+    "mechanism_pass": true,
+    "visual_clarity_pass": true,
+    "verdict": "PASS",
+    "defect_category": null,
+    "actionable_fix": "",
+    "time_range": [
+      0.1667,
+      5.9
+    ],
+    "visual_finding": null,
+    "evidence_issue": null,
+    "evidence_conflict": null,
+    "tiles": [
+      {
+        "id": "FULL 1",
+        "view": "full",
+        "time_s": 0.1667
+      },
+      {
+        "id": "FULL 2",
+        "view": "full",
+        "time_s": 2.0333
+      },
+      {
+        "id": "FULL 3",
+        "view": "full",
+        "time_s": 3.9667
+      },
+      {
+        "id": "FULL 4",
+        "view": "full",
+        "time_s": 5.9
+      },
+      {
+        "id": "OLD VERSION",
+        "view": "crop",
+        "version": "baseline",
+        "time_s": 1.1
+      },
+      {
+        "id": "CURRENT VERSION",
+        "view": "crop",
+        "version": "candidate",
+        "time_s": 1.1
+      },
+      {
+        "id": "CURRENT OPENING",
+        "view": "crop",
+        "version": "candidate",
+        "time_s": 0.0
+      },
+      {
+        "id": "CURRENT END",
+        "view": "crop",
+        "version": "candidate",
+        "time_s": 5.9333
+      }
+    ],
+    "textbook_reference_sha256": [
+      "aa9beb83033850f74257ad2eaae531c636c3aa09a5a898ab5a9c2f14d543329f"
+    ],
+    "review_key_normalization": {
+      "aliases": {},
+      "conflicts": [],
+      "reported_category": null
+    },
+    "checks": {
+      "morphology_pass": true,
+      "mechanism_pass": true,
+      "visual_clarity_pass": true,
+      "evidence": true,
+      "visual_layout": true
+    },
+    "video_sha256": "58806683c3be6cd1e9b93418a19d8c6239512e1c477877d49f2e470ffbbac50c",
+    "fact_sheet_sha256": "239952b9bb0e60f21738bdb596d26cba0a754167764d452806934987a0ed0ec5",
+    "contact_sheet": "contact_sheet_repair.jpg"
+  },
+  "final_review": {
+    "morphology_pass": true,
+    "mechanism_pass": true,
+    "visual_clarity_pass": true,
+    "verdict": "PASS",
+    "defect_category": null,
+    "actionable_fix": "",
+    "time_range": [
+      0.1667,
+      5.9
+    ],
+    "visual_finding": null,
+    "evidence_issue": null,
+    "evidence_conflict": null,
+    "tiles": [
+      {
+        "id": "FULL 1",
+        "view": "full",
+        "time_s": 0.1667
+      },
+      {
+        "id": "FULL 2",
+        "view": "full",
+        "time_s": 2.0333
+      },
+      {
+        "id": "FULL 3",
+        "view": "full",
+        "time_s": 3.9667
+      },
+      {
+        "id": "FULL 4",
+        "view": "full",
+        "time_s": 5.9
+      },
+      {
+        "id": "OLD VERSION",
+        "view": "crop",
+        "version": "baseline",
+        "time_s": 1.1
+      },
+      {
+        "id": "CURRENT VERSION",
+        "view": "crop",
+        "version": "candidate",
+        "time_s": 1.1
+      },
+      {
+        "id": "CURRENT OPENING",
+        "view": "crop",
+        "version": "candidate",
+        "time_s": 0.0
+      },
+      {
+        "id": "CURRENT END",
+        "view": "crop",
+        "version": "candidate",
+        "time_s": 5.9333
+      }
+    ],
+    "textbook_reference_sha256": [
+      "aa9beb83033850f74257ad2eaae531c636c3aa09a5a898ab5a9c2f14d543329f"
+    ],
+    "review_key_normalization": {
+      "aliases": {},
+      "conflicts": [],
+      "reported_category": null
+    },
+    "checks": {
+      "morphology_pass": true,
+      "mechanism_pass": true,
+      "visual_clarity_pass": true,
+      "evidence": true,
+      "visual_layout": true
+    },
+    "video_sha256": "58806683c3be6cd1e9b93418a19d8c6239512e1c477877d49f2e470ffbbac50c",
+    "fact_sheet_sha256": "239952b9bb0e60f21738bdb596d26cba0a754167764d452806934987a0ed0ec5",
+    "contact_sheet": "contact_sheet_repair.jpg"
+  },
+  "actionable_fix": "",
+  "attempt": "scenes/scene_01/repair_1",
+  "scene_id": "scene_01",
+  "diagram_pipeline": "shared_paths",
+  "diagram_archetype": null,
+  "diagram_ir": null
+}

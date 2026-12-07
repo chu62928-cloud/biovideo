@@ -1,0 +1,41 @@
+{
+  "raw_sha256": "712289884ffacf15ed8ca6c477ac2cfd71a278c539e66ed5f0f4c30abc00e23d",
+  "analysis_size": [
+    640,
+    360
+  ],
+  "positive_y": "down",
+  "dome_top": "highest pixel of the connected dome stroke within the central half of each lung width",
+  "samples": [
+    {
+      "time_s": 0.0,
+      "regions_from_viewer_left": [
+        {
+          "area_px": 7834,
+          "apex_y_px": 90,
+          "dome_top_y_px": 218
+        },
+        {
+          "area_px": 7997,
+          "apex_y_px": 91,
+          "dome_top_y_px": 218
+        }
+      ]
+    },
+    {
+      "time_s": 5.9667,
+      "regions_from_viewer_left": [
+        {
+          "area_px": 12120,
+          "apex_y_px": 90,
+          "dome_top_y_px": 273
+        },
+        {
+          "area_px": 12285,
+          "apex_y_px": 91,
+          "dome_top_y_px": 273
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,151 @@
+{
+  "plate_sha256": "60220a8d28a8bd220d8455e6dc94df8a0010f96432c9b234d9982c4d26de3dad",
+  "reference_sha256": "aa9beb83033850f74257ad2eaae531c636c3aa09a5a898ab5a9c2f14d543329f",
+  "blind": {
+    "identification": "A flat, stylized icon of a pair of lungs (respiratory system) with a central airway that bifurcates, drawn on a solid black background.",
+    "findings": [
+      {
+        "structure": "Central vertical airway (trachea-like line)",
+        "visible_feature": "A straight blue-gray vertical bar descending from the top edge to the upper-middle of the figure.",
+        "point": [
+          0.5,
+          0.2
+        ]
+      },
+      {
+        "structure": "Bifurcation / Y-junction",
+        "visible_feature": "The vertical line splits into two diagonal blue-gray branches forming a 'Y'; the apex of the Y is at the center where the vertical meets the two diagonals.",
+        "point": [
+          0.5,
+          0.35
+        ]
+      },
+      {
+        "structure": "Left bronchial branch",
+        "visible_feature": "A diagonal blue-gray line running from the central junction down and to the left, terminating inside the left pink lobe.",
+        "point": [
+          0.42,
+          0.46
+        ]
+      },
+      {
+        "structure": "Right bronchial branch",
+        "visible_feature": "A diagonal blue-gray line running from the central junction down and to the right, terminating inside the right pink lobe.",
+        "point": [
+          0.58,
+          0.47
+        ]
+      },
+      {
+        "structure": "Left lung lobe",
+        "visible_feature": "A salmon/pink rounded mass with a convex outer (left) edge, a flat-ish inner edge bordering the black midline gap, and a tapered lower tip.",
+        "point": [
+          0.4,
+          0.5
+        ]
+      },
+      {
+        "structure": "Right lung lobe",
+        "visible_feature": "A salmon/pink rounded mass mirroring the left, with a convex outer (right) edge and a tapered lower tip.",
+        "point": [
+          0.6,
+          0.5
+        ]
+      },
+      {
+        "structure": "Left dome arch (diaphragm-like outline)",
+        "visible_feature": "An orange-brown curved band arcing upward across the lower portion of the left pink lobe, leaving a black concave region beneath it.",
+        "point": [
+          0.4,
+          0.68
+        ]
+      },
+      {
+        "structure": "Right dome arch (diaphragm-like outline)",
+        "visible_feature": "An orange-brown curved band arcing upward across the lower portion of the right pink lobe, mirroring the left.",
+        "point": [
+          0.6,
+          0.68
+        ]
+      }
+    ],
+    "uncertain": "The figure is a simplified vector icon, not a realistic anatomical drawing. The two pink lobes plus the Y-shaped blue-gray airway and the two orange dome arches are consistent with a lungs-and-diaphragm symbol, but no fine anatomy (lobes, vessels, heart shadow, ribs) is present, so the precise anatomical labeling of each colored region cannot be confirmed from pixels alone. The shapes could also be read generically as two rounded forms with a Y and two arches.",
+    "text_cues": "No visible text, labels, or writing are present in the image."
+  },
+  "criteria": [
+    {
+      "id": "L1",
+      "criterion": "Tapered apex of the left lung (viewer's left), the rounded pointed top of the lung silhouette",
+      "reference_point": [
+        0.27,
+        0.13
+      ]
+    },
+    {
+      "id": "L2",
+      "criterion": "Tapered apex of the right lung (viewer's right), the rounded pointed top of the lung silhouette",
+      "reference_point": [
+        0.36,
+        0.13
+      ]
+    },
+    {
+      "id": "L3",
+      "criterion": "Trachea-to-main-bronchi fork (carina), the single vertical airway splitting into two bronchi entering each lung",
+      "reference_point": [
+        0.315,
+        0.27
+      ]
+    },
+    {
+      "id": "L4",
+      "criterion": "Upward-domed diaphragm surface beneath the lungs, the curved orange muscle forming the base boundary",
+      "reference_point": [
+        0.315,
+        0.55
+      ]
+    }
+  ],
+  "assessment": {
+    "identity_recognized": true,
+    "readings": [
+      {
+        "id": "L1",
+        "status": "PASS",
+        "point": [
+          0.43,
+          0.26
+        ],
+        "observation": "The left (viewer's left) pink lobe has a rounded, tapered top edge forming the lung apex silhouette, visible as the upper-left curved point of the salmon mass."
+      },
+      {
+        "id": "L2",
+        "status": "PASS",
+        "point": [
+          0.56,
+          0.26
+        ],
+        "observation": "The right (viewer's right) pink lobe mirrors the left with a rounded, tapered top edge forming the lung apex silhouette at the upper-right of the salmon mass."
+      },
+      {
+        "id": "L3",
+        "status": "PASS",
+        "point": [
+          0.5,
+          0.35
+        ],
+        "observation": "A single vertical blue-gray trachea descends from the top and splits into two diagonal blue-gray bronchi forming a clear Y-junction (carina) at the center, each branch entering a lung lobe."
+      },
+      {
+        "id": "L4",
+        "status": "PASS",
+        "point": [
+          0.4,
+          0.68
+        ],
+        "observation": "An orange-brown curved band arcs upward across the lower portion of each pink lobe, forming the domed diaphragm surface that defines the base boundary beneath the lungs."
+      }
+    ]
+  },
+  "verdict": "PASS"
+}

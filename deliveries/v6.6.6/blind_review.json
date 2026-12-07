@@ -1,0 +1,143 @@
+{
+  "plate_sha256": "e3c1b1041ff6862dcf8f0c74779068252f8740fdf3e73ded98fcc42a0c16d647",
+  "reference_sha256": "aa9beb83033850f74257ad2eaae531c636c3aa09a5a898ab5a9c2f14d543329f",
+  "blind": {
+    "identification": "A stylized flat-color icon on a black background depicting a pair of lung-like lobes with a central branching tube (trachea/bronchi) and curved orange outlines along the lower margins (diaphragm/costal arches).",
+    "findings": [
+      {
+        "structure": "Central vertical tube (trachea-like)",
+        "visible_feature": "A straight blue-gray vertical line entering from the top center and ending at a Y-junction near the middle of the image.",
+        "point": [
+          0.5,
+          0.2
+        ]
+      },
+      {
+        "structure": "Branching tubes (bronchi-like)",
+        "visible_feature": "From the Y-junction at the top, two blue-gray lines diverge diagonally downward, one into each pink lobe.",
+        "point": [
+          0.5,
+          0.35
+        ]
+      },
+      {
+        "structure": "Left lobe",
+        "visible_feature": "A salmon-pink rounded shape with a convex outer (left) edge and a concave inner (right) edge, occupying the left-center of the image.",
+        "point": [
+          0.4,
+          0.45
+        ]
+      },
+      {
+        "structure": "Right lobe",
+        "visible_feature": "A mirror-image salmon-pink rounded shape with a convex outer (right) edge and concave inner (left) edge, occupying the right-center of the image.",
+        "point": [
+          0.6,
+          0.45
+        ]
+      },
+      {
+        "structure": "Lower left arch",
+        "visible_feature": "An orange-brown curved line tracing an upward-facing arch along the bottom edge of the left lobe.",
+        "point": [
+          0.4,
+          0.7
+        ]
+      },
+      {
+        "structure": "Lower right arch",
+        "visible_feature": "An orange-brown curved line tracing an upward-facing arch along the bottom edge of the right lobe.",
+        "point": [
+          0.6,
+          0.7
+        ]
+      },
+      {
+        "structure": "Central lower curve",
+        "visible_feature": "A small orange-brown U-shaped curve at the bottom center, between the two lobes.",
+        "point": [
+          0.5,
+          0.73
+        ]
+      }
+    ],
+    "uncertain": "The elements are simplified geometric shapes; while they strongly suggest a human respiratory system icon (lungs, trachea, bronchi, diaphragm), no anatomical detail (lobes, vessels, alveoli) is actually rendered, so the identification as a medical diagram rests on the overall gestalt rather than visible anatomical features.",
+    "text_cues": "No visible writing, labels, or symbols are present in the image."
+  },
+  "criteria": [
+    {
+      "id": "L1",
+      "criterion": "Tapered apex of the left lung (viewer's left), the rounded pointed top of the lung silhouette",
+      "reference_point": [
+        0.27,
+        0.13
+      ]
+    },
+    {
+      "id": "L2",
+      "criterion": "Tapered apex of the right lung (viewer's right), the rounded pointed top of the lung silhouette",
+      "reference_point": [
+        0.36,
+        0.13
+      ]
+    },
+    {
+      "id": "L3",
+      "criterion": "Trachea-to-main-bronchi fork (carina), the single vertical airway splitting into two bronchi entering each lung",
+      "reference_point": [
+        0.315,
+        0.27
+      ]
+    },
+    {
+      "id": "L4",
+      "criterion": "Upward-domed diaphragm surface beneath the lungs, the curved orange muscle forming the base boundary",
+      "reference_point": [
+        0.315,
+        0.55
+      ]
+    }
+  ],
+  "assessment": {
+    "identity_recognized": true,
+    "readings": [
+      {
+        "id": "L1",
+        "status": "PASS",
+        "point": [
+          0.43,
+          0.26
+        ],
+        "observation": "Viewer's-left pink lobe terminates in a rounded, tapered apex at the top of the lobe silhouette, matching the lung-apex feature."
+      },
+      {
+        "id": "L2",
+        "status": "PASS",
+        "point": [
+          0.56,
+          0.26
+        ],
+        "observation": "Viewer's-right pink lobe shows a mirror-image rounded tapered apex at its top, consistent with the right lung apex."
+      },
+      {
+        "id": "L3",
+        "status": "PASS",
+        "point": [
+          0.5,
+          0.35
+        ],
+        "observation": "A single vertical blue-gray trachea descends from top center and splits at a Y-junction (carina) into two diagonal bronchi, one entering each lobe."
+      },
+      {
+        "id": "L4",
+        "status": "PASS",
+        "point": [
+          0.5,
+          0.73
+        ],
+        "observation": "Upward-domed orange-brown curved arches trace the base of both lobes with a central U-curve, representing the diaphragm surface beneath the lungs."
+      }
+    ]
+  },
+  "verdict": "PASS"
+}
