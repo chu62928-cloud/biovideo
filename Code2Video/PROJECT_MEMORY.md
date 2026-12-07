@@ -199,3 +199,7 @@ development/multisource-rag 在教师复核版本上加入可复核的外部证�
 ## 2026-12-07 实时取证与分镜多图
 
 服务器 motion-data 运行目录 /root/autodl-tmp/code2biovideo/tmp/live-evidence-1207a。中文帝王蝶需求自动生成四个查询，通过两页来源冻结五条事实。动态选图使用九个候选，最新回放覆盖幼虫、蛹、成虫，缺卵。指定来源五项选择命中图注。详见 experiments/phase_references。分镜取证三项后续对照设计见仓库 docs。
+
+## 2026-12-07 按分镜缺口补图
+
+服务器 runs/monarch-gap-v2 从两份已审核来源补回帝王蝶卵图，原三图的哈希一致，重复读取命中缓存。34 项定向测试通过。另用预先指定学名的金凤蝶幼虫空候选夹具完成一次联网补图。复核文件为 experiments/phase_references/gap_replay.json 和 gap_swallowtail.json，其他模块的实施顺序见 docs/分镜取证与生成审核的接入计划.md。

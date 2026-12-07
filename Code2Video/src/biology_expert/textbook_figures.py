@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 
 from .contract_builder import ScientificEvidenceRetriever
+from .figure_gap import approved_sources, find_state_figures
 from .scene_plan import scope_entity_style_guide
 from .state import digest
 from .textbook_discovery import retry_openstax, STOP_WORDS
@@ -383,15 +384,32 @@ def select_scene_figures(root, scene, report, retriever=None):
     downloaded = {r["figure_id"]: r for r in report.get("downloaded_figures", [])}
     pool = {r["figure_id"]: r for r in report.get("textbook_figures", [])}
     pool.update(downloaded)
-    cache_key = digest(["state-selection-v2", scene.get("scene_id"), scene.get("design"), phases, sorted(linked), list(pool.values())])
+    sources = approved_sources(root)
+    cache_key = digest(["state-selection-v3", scene.get("scene_id"), scene.get("title"), scene.get("design"), phases,
+                        sorted(linked), list(pool.values()), [(s["url"], s.get("content_sha256")) for s in sources]])
     cache = root / "evidence" / "scene_reference_selections" / (cache_key + ".json")
     prior = load(cache)
-    if prior and not prior.get("download_failures") and all((root / row["path"]).is_file() and digest(root / row["path"]) == row["sha256"]
+    if prior and not prior.get("retry_gap_search") and not prior.get("download_failures") and all((root / row["path"]).is_file() and digest(root / row["path"]) == row["sha256"]
                      for row in prior["selections"] if row.get("path")):
         return prior
     selections, failed = [], {}
+    searches = []
     for phase in phases:
         candidates = rank_state_figures(phase, phases, scene, pool.values(), linked)
+        if not candidates and sources:
+            if retriever is None:
+                retriever = ScientificEvidenceRetriever(root / "research", visual_limit=12)
+            extra, trace = find_state_figures(root, scene, phase, sources, retriever,
+                                              state_terms(phase[1]) or state_terms(phase[2]))
+            searches.append(trace)
+            candidates = rank_state_figures(phase, phases, scene, extra, set())
+            # Outside the approved page pool require a match to the depicted subject
+            # as well as the state. Taxon-filtered observations already carry both.
+            subject = state_terms(phase[2] + " " + str(scene.get("title", ""))) - state_terms(phase[1]) - _GENERIC
+            candidates = [r for r in candidates if r.get("evidence_scope") or subject.intersection(
+                          state_terms(r.get("caption", "") + " " + r.get("alt_text", "")))]
+            trace["candidate_count"] = len(extra)
+            trace["ranked_ids"] = [row["figure_id"] for row in candidates]
         entry = {"state_id": phase[0], "state": (phase[1] + " " + phase[2]).strip(), "status": "missing"}
         for row in candidates:
             fid = row["figure_id"]
@@ -413,6 +431,10 @@ def select_scene_figures(root, scene, report, retriever=None):
             entry["reason"] = "download_failed" if candidates else "no_depicted_state"
         selections.append(entry)
     result = {"scene_id": scene.get("scene_id"), "selections": selections, "download_failures": failed}
+    if searches:
+        result["gap_searches"] = searches
+        result["retry_gap_search"] = any(r["status"] == "missing" for r in selections) and any(
+            t.get("errors") or any(x.get("error") for x in t.get("directory_search", [])) for t in searches)
     save(cache, result)
     return result
 
