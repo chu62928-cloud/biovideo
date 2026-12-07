@@ -28,7 +28,7 @@ Use contact only where the frozen science requires the specified degree of conta
 
 CUSTOM_GEOMETRY = {
     "branched_path": re.compile(r"\b(?:branch(?:ed|ing)|bifurcat(?:ed|ing|ion))\b", re.I),
-    "paired_bodies": re.compile(r"\b(?:paired|bilateral)\b", re.I),
+    "paired_bodies": re.compile(r"\b(?:paired|bilateral|[\w-]+ pair)\b", re.I),
     "shaped_sheet": re.compile(r"\b(?:domed?|hinged|arched)[ -](?:shaped[ -])?(?:flexible[ -])?(?:sheet|plate|surface|boundary)\b", re.I),
     "conduit_flow": re.compile(r"\b(?:along|through) (?:a |an |the )?(?:curved |branching )?(?:tube|conduit|duct)\b", re.I),
 }
@@ -67,6 +67,16 @@ def diagram_presentation(scene, guide=None):
     hidden = {key for key, state in visible.items() if isinstance(state, dict) and state.get("visible") is False}
     descriptions = [row["geometry"] for row in guide if isinstance(row, dict)
                     and isinstance(row.get("geometry"), str) and row.get("entity") not in hidden]
+    # Opposite members of a named pair require separate silhouettes even when
+    # the planner describes the relationship only in the entity identifiers.
+    names = {row["entity"].casefold() for row in guide if isinstance(row, dict)
+             and isinstance(row.get("entity"), str) and row["entity"] not in hidden}
+    for name in names:
+        words = re.split(r"[ _-]+", name)
+        if "left" in words and any(re.split(r"[ _-]+", other) ==
+                ["right" if w == "left" else w for w in words] for other in names):
+            required = [*required, "paired_bodies"]
+            break
     description = " ".join([text, str(scene.get("design", "")), *descriptions])
     required = sorted(set(required) | {k for k, pattern in CUSTOM_GEOMETRY.items() if pattern.search(description)})
     presentation = {"simultaneous_panels": count, "renderer": renderer, "spanning_entities": relations}

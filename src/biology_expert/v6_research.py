@@ -91,6 +91,9 @@ TEXTBOOK, use rewrite_query and provide both missing mechanism terms and broader
 chapter-level terms. During the first replan, when textbook_partial_gap_candidates
 are available, stay on TEXTBOOK and use rewrite_query for those missing mechanisms.
 Use EUROPE_PMC after the textbook gap search fails or has no further relevant chapters.
+For EUROPE_PMC give one focused query using TITLE_ABS:"specific anatomical or biological subject"
+AND a mechanism term. Preserve the subject in every query. Use an alternate name in the second
+query to capture older terminology. Phrase length guidance applies to keywords, not field syntax.
 Use rewrite_query to search the current tier again with new terms. Never reuse failed
 passages for a full extraction and re-review. Partial fact repair is allowed only
 if the reviewer explicitly found sufficient accepted evidence and no missing mechanism.

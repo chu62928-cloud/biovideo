@@ -88,3 +88,11 @@ def test_mechanism_switch_requires_rendered_width_and_independent_pass(tmp_path,
     updated=run.try_diagram_replacements(board,{"claims":[]},[])
     assert (updated["scenes"][0]["modality_route"]==DIAGRAM)==approve
     assert run.active_storyboard(board)==updated
+
+
+def test_named_visible_pair_requires_independent_bodies():
+    scene = {"observable_contract": {}, "entity_style_guide":[
+        {"entity":"left lobe", "geometry":"curved contour"}, {"entity":"right_lobe", "geometry":"curved contour"}]}
+    assert diagram_presentation(scene)[0]["required_geometry"] == ["paired_bodies"]
+    scene["observable_contract"]["entity_states"] = {"right_lobe":{"visible":False}}
+    assert diagram_presentation(scene)[0]["renderer"] == "compiled"
