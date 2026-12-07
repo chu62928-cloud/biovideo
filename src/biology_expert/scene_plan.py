@@ -1150,6 +1150,12 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         targets = _label_repair_targets(baseline, feedback.get("errors", [])) if feedback and baseline is last_invalid_proposal and baseline is not None else []
         state_targets = relation_targets(feedback.get("errors", []), baseline) if feedback else []
         joint_scope = causal_state_scope(feedback.get("errors", [])) if feedback else []
+        if feedback and feedback.get("duplicate_state_repair") and state_targets:
+            joint_scope = sorted({(target["scene_id"], field) for target in state_targets
+                                  for field in ("observable_contract.entity_states", "observable_contract.causal_links",
+                                                "observable_contract.transition", "observable_contract.initial_state",
+                                                "observable_contract.end_state", "observable_contract.visible_action",
+                                                "design", "states", "captions")})
         if joint_scope and last_invalid_proposal:
             source = last_invalid_proposal
             timelines = {}
@@ -1169,9 +1175,10 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
             reply = ask("scene_plan_causal_repair",
                         "Return {edits:[{scene_id,field,value}]}. Correct only the listed fields. Supply only fields requiring changes, each as a complete replacement. Inherit prior ending poses. For each separately narrated causal step identify its "
                         "actual visible cause and a later distinct response grounded in its frozen claim. "
-                        "An effect must occur in events, not merely match an opening or end pose. Do not reset the inherited opening to replay a transition. When the previous shot already established the outcome, depict the continuing activity and its observable consequences. For a continuing condition remove links to prior-shot onsets and synchronize visible_action, captions, states and design to the current shot. Preserve all claims and depict their consequences. For an actual replay supply transition with a visible cue. For held conditions and recaps, keep the state visible without inventing a new onset. A continuing motion can have a distinct later position if supported by the shot. Preserve unrelated states and prose. Do not drop a required mechanism.",
+                        "An effect must occur in events, not merely match an opening or end pose. Do not reset the inherited opening to replay a transition. When the previous shot already established the outcome, depict the continuing activity and its observable consequences. For a continuing condition remove links to prior-shot onsets and synchronize visible_action, captions, states and design to the current shot. Preserve all claims and depict their consequences. For ordinary continuity omit the transition edit entirely. For an actual replay supply transition={kind:replay,allowed_change:string,cue:string}, with a visible cue. For held conditions and recaps, keep the state visible without inventing a new onset. A continuing motion can have a distinct later position if supported by the shot. Preserve unrelated states and prose. Do not drop a required mechanism.",
                         {"previous_proposal": source, "facts": facts, "errors": feedback["errors"],
-                         "allowed_fields": joint_scope, "visible_endpoints_by_scene": timelines})
+                         "allowed_fields": joint_scope, "visible_endpoints_by_scene": timelines,
+                         "pending_review": semantic_feedback})
             try:
                 proposal = apply_plan_patch(source, mapping, joint_scope, reply)
             except ValueError as error:
@@ -1266,6 +1273,7 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
                     "for the same subject and keep scientifically faithful abstract mechanisms in diagrams."
                 )
             if proposal_hash == previous_hash:
+                feedback["duplicate_state_repair"] = bool(state_targets)
                 feedback["instruction"] = (
                     (feedback.get("instruction", "") + " ").lstrip()
                     + "Previous retry produced an identical proposal without changing the invalid fields; "
