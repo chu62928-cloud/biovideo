@@ -4,6 +4,7 @@ from colorsys import hls_to_rgb, rgb_to_hls
 from math import isfinite
 import re
 
+from .causal_order import separate_tied_beats
 from .plan_patch import CONTRACT, FIELDS, apply_plan_patch, repair_scope
 from .scene_evidence import attach_evidence_questions
 from .video_continuity import transition_problem
@@ -225,6 +226,9 @@ def scope_entity_style_guide(scene, full_guide, *, inherit_layers=True):
     visible_ids = {entity_key(key) for key, state in states.items()
                    if isinstance(key, str) and isinstance(state, dict) and state.get("visible", True) is True
                    } if isinstance(states, dict) else set()
+    subjects = contract.get("subject_ids", [])
+    if isinstance(subjects, list):
+        visible_ids.update(entity_key(key) for key in subjects if isinstance(key, str))
     mentions = [_entity_tokens(field) for field in fields if isinstance(field, str)]
     names = [(item, _entity_tokens(item["entity"])) for item in full_guide]
     # A standalone head noun can refer to an entity only when it is unique.
@@ -610,6 +614,12 @@ def _normalize_plan(value, bounds=None, ceiling=10):
                 normalized = normalized | {"observable_contract": contract | updates}
                 records.append({"scene_id": f"scene_{index:02}", "field": "observable_contract",
                                 "reason": "canonical_entity_references", "fields": list(updates)})
+        if isinstance(normalized.get("observable_contract"), dict):
+            adjusted, shifts = separate_tied_beats(normalized["observable_contract"])
+            if shifts:
+                normalized = normalized | {"observable_contract": adjusted}
+                records.append({"scene_id": f"scene_{index:02}", "reason": "separate_tied_causal_beats",
+                                "field": "observable_contract.entity_states", "shifts": shifts})
         scenes.append(normalized)
         changes.extend(records)
     if bounds is not None:
@@ -870,6 +880,12 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             for label_index, label in enumerate(labels):
                 if not _text(label) or len(label.strip()) > 35:
                     report(f"diagram_labels[{label_index}]", _length(label), "1–35 characters")
+        if isinstance(contract, dict) and "subject_ids" in contract:
+            subjects = contract["subject_ids"]
+            known_subjects = {item["entity"] for item in styles} if style_valid else set()
+            if (not isinstance(subjects, list) or not all(isinstance(key, str) and key in known_subjects
+                    for key in subjects) or len(set(subjects)) != len(subjects)):
+                report("observable_contract.subject_ids", subjects, "unique exact entity names from the style guide")
         scoped_guide = (scope_entity_style_guide(scene, styles)
                         if style_valid and len(errors) == previous_errors else [])
         if isinstance(contract, dict) and "visible_relations" in contract:
@@ -1066,6 +1082,8 @@ change of conditions within the scene, declare non-overlapping states and bind a
 state-specific captions to their state_id (omit it for all-scene captions).
 """ + "\n" + DIAGRAM_LABEL_POLICY + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION + "\n" + CAUSAL_SEQUENCE + "\n" + MICROSCOPIC_STRUCTURE
     prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide. The biological scale is determined by the visible subject, independent of stylization. Omit visual_scale for organ-level internal schematics; a cross-section does not make an organ cellular.
+For a continuing subject, include observable_contract.subject_ids in BOTH shots listing its
+exact physical entity names from entity_style_guide. Localized prose alone cannot bind the subject.
 Prefer the immediately preceding compatible generated shot. Set continuity_from_scene_id
 to an earlier generated scene ID when the same physical
 subject persists and the prior end pose directly matches this initial state, even

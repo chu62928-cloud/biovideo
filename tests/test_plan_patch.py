@@ -27,3 +27,10 @@ def test_visible_machine_id_scopes_style_across_languages():
     scene = {"title": "观察变化", "observable_contract": {"entity_states": {
         "panel_a": {"visible": True}, "panel_b": {"visible": False}}}}
     assert scope_entity_style_guide(scene, guide) == guide[:1]
+
+
+def test_explicit_subject_matches_two_localized_shots_without_state_transitions():
+    guide = [{"entity": "specimen"}, {"entity": "unrelated"}]
+    for title in ("开始观察", "观察结束"):
+        scene = {"title": title, "observable_contract": {"subject_ids": ["specimen"]}}
+        assert scope_entity_style_guide(scene, guide) == guide[:1]

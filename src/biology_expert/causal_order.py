@@ -36,3 +36,52 @@ def causal_findings(contract, claims):
             findings.append(f"link {index + 1}: show the cause {link['cause']} ({times[0]:g}) before "
                             f"the effect {link['effect']} ({times[1]:g}) for a separately narrated sequence")
     return findings
+
+
+def separate_tied_beats(contract):
+    """Disambiguate an explicitly ordered pair at the same teaching beat.
+
+    Only move the uniquely identified effect. Keep it in the free interval before
+    the next declared beat. Leave reversals and ambiguous endpoints for review.
+    """
+    from copy import deepcopy
+
+    links = contract.get("causal_links")
+    rows = contract.get("entity_states")
+    if not isinstance(rows, dict) or not isinstance(links, list) or not links:
+        return contract, []
+    updated = deepcopy(contract)
+    event_map = {}
+    times = {1.0}
+    for key, row in updated["entity_states"].items():
+        if not isinstance(row, dict) or not isinstance(row.get("events", []), list):
+            return contract, []
+        for event in row.get("events", []):
+            if not isinstance(event, dict):
+                return contract, []
+            at = event.get("at_frac")
+            state = event.get("to_state")
+            if type(at) not in (float, int) or not 0 < at <= 1 or not isinstance(state, str):
+                return contract, []
+            times.add(at)
+            if row.get("visible", True) and row.get("opening") != state:
+                event_map.setdefault((key, state), []).append(event)
+    changes = []
+    for link in links:
+        if not isinstance(link, dict):
+            continue
+        pair = [link.get(role) for role in ("cause", "effect")]
+        if not all(isinstance(ref, list) and len(ref) == 2 and all(isinstance(x, str) for x in ref) for ref in pair):
+            continue
+        source, target = [event_map.get(tuple(ref), []) for ref in pair]
+        if len(source) != 1 or len(target) != 1 or source[0] is target[0]:
+            continue
+        at = source[0]["at_frac"]
+        if target[0]["at_frac"] != at or at == 1:
+            continue
+        stop = min(t for t in times if t > at)
+        value = round(at + min(0.06, (stop - at) / 2), 6)
+        if at < value < stop:
+            target[0]["at_frac"] = value
+            changes.append({"effect": pair[1], "before": at, "after": value})
+    return updated if changes else contract, changes
