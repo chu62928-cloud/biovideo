@@ -498,7 +498,11 @@ class ReferencePaths(list):
 
 
 def reference_guidance(paths):
-    return ROLE_GUIDANCE + "\nSource captions and state assignments: " + json.dumps(
+    guidance = ROLE_GUIDANCE
+    if any("source_playback_seconds" in row for row in getattr(paths, "assignments", [])):
+        guidance += (" Compare the ordered source frames with the candidate for subject continuity, "
+                     "direction and visible progression. Source playback seconds refer to the source clip.")
+    return guidance + "\nSource captions and state assignments: " + json.dumps(
         getattr(paths, "assignments", []), ensure_ascii=False)
 
 
@@ -516,4 +520,14 @@ def scoped_references(scene, report, root):
                 paths.append(path)
             assignment.update(image=2 + paths.index(path), caption=row.get("caption", ""), alt=row.get("alt_text", ""))
         assignments.append(assignment)
+    for event in scene.get("verified_events", []):
+        for seconds, frame in zip(event["seconds"], event["frames"]):
+            path = root / frame["file"]
+            if digest(path) != frame["sha256"]:
+                raise ValueError("Event frame changed before review")
+            if path not in paths:
+                paths.append(path)
+            assignments.append({"image": 2 + paths.index(path), "claim_id": event["claim_id"],
+                                "source": event["source"], "event": event["event"],
+                                "source_playback_seconds": seconds})
     return ReferencePaths(paths, assignments)

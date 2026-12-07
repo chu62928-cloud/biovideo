@@ -35,3 +35,17 @@ PYTHONPATH=.:src python experiments/phase_references/challenge_event_frames.py s
 旧审核接受了模型对同一个体的布尔判断和一段标志描述。第 4 帧来自中央种子，第 5 帧来自右侧种子。重新询问模型时，它还可能把事件起点移到换样之后。定位器现在对整个送审序列检查身份，包括起点之前的画面。视觉模型定位目标标志区域，OpenCV 的 SIFT 特征匹配核对相邻帧并记录有效点数和断点；有原视频时可在低置信边界加密采样。重复终态另有内容哈希检查。运行环境使用 opencv-python-headless==4.12.0.88。
 
 用原始回复与一组重新生成的回复分别回放，均拦截了换样、倒序与重复终态，换样定位在第 4→5 帧。水稻原视频定位成功。九张离散原顺序图片在暗首帧处证据不足，两个回放均返回未确认。含羞草原视频在冻结回复下通过，重新生成的标志区域在第 4→5 帧跟踪失败。统计限于本组受控回放。
+
+### 接入分镜与镜头审核（2026-12-07）
+
+真实来源的水稻和含羞草片段均通过粗定位、细定位和个体连续性检查。水稻三帧在原片 4.701、6.233、8.788 秒，含羞草为 0、4.375、7.500 秒。复用上轮已缓存的模型回复，补做含羞草细检及标志区域定位。在同一批水稻画面上，原顺序通过，倒放、重复终态和跨个体拼接均被拒绝。局部特征点稀少时增加两种核对方式：曝光突变时检查局部纹理与全图布局，快速运动时增加相邻采样密度。
+
+在 Code2Video 目录中，先冻结事实，按事实内容选择对应的已核验事件，再继续运行。AUDIT_DIR 是事件定位器的输出，SOURCE_VIDEO 是相应原片，CLAIM_ID 取自第一步的输出。
+
+```bash
+python generate_biology_video.py --engine v6 --request "$REQUEST" --output "$TASK_DIR" --freeze-only
+PYTHONPATH=src python -m biology_expert.event_references "$TASK_DIR" "$AUDIT_DIR" "$SOURCE_VIDEO" "$CLAIM_ID"
+python generate_biology_video.py --output "$TASK_DIR" --resume
+```
+
+服务器 runs/event-integration-1207/request-replay 保存两部素材的请求级验证。使用测试事实与手选镜头，检查分镜请求的事件描述和原片时刻、生成上下文的事实绑定，以及视觉审核请求中的三张原图、图序和哈希。审核请求在模型调用边界截取。阶段验收尚未衡量新参考帧对完整成片的影响。

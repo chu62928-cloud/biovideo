@@ -10,6 +10,25 @@ specimens, arrows, text, background and the growing or folding tip. Choose a com
 roughly one quarter to one half of the subject width. If ambiguous return {"box":null}."""
 
 
+def exposure_match(previous, current, region):
+    """Cross-check local texture and scene layout across a large exposure change."""
+    levels = sorted((float(previous.mean()), float(current.mean())))
+    if levels[1] < 2 * max(1, levels[0]):
+        return False
+    height, width = previous.shape
+    x, y, right, bottom = [round(v * size / 1000) for v, size in zip(region, (width, height, width, height))]
+    def correlation(x, y, right, bottom):
+        x, y = max(0, x), max(0, y)
+        right, bottom = min(width, right), min(height, bottom)
+        patch = previous[y:bottom, x:right]
+        if min(patch.shape) < 8 or patch.std() < 3:
+            return 0.
+        area = current[max(0,y-8):bottom+8, max(0,x-8):right+8]
+        return float(cv2.matchTemplate(area, patch, cv2.TM_CCOEFF_NORMED).max())
+    return (correlation(x, y, right, bottom) >= 0.60 and
+            correlation(width//12, height//12, width-width//12, height-height//12) >= 0.80)
+
+
 def track(paths, box):
     """Track the target area from the claimed before frame to the claimed after frame."""
     if (not isinstance(box, list) or len(box) != 4
@@ -32,7 +51,7 @@ def track(paths, box):
             return {"confirmed": False, "reason": "frame_size_changed"}
         points, descriptors = detector.detectAndCompute(pixels, None)
         if previous is not None:
-            old_points, old_descriptors = previous
+            old_points, old_descriptors, old_pixels = previous
             vectors = {}
             context = {}
             if old_descriptors is not None and descriptors is not None and len(descriptors) >= 2:
@@ -59,7 +78,9 @@ def track(paths, box):
             if len(shifts) and context:
                 contextual = int(np.sum(np.linalg.norm(np.array(list(context.values())) - [dx, dy], axis=1) <= 5))
             supported = len(shifts) >= 3 or (len(shifts) >= 1 and contextual >= 8)
+            exposure = not supported and len(shifts) >= 1 and exposure_match(old_pixels, pixels, region)
+            supported = supported or exposure
             steps.append({"pair": [index, index+1], "points": len(shifts), "context_points": contextual,
-                          "supported": supported, "region": [min(1000, max(0, v)) for v in region]})
-        previous = points, descriptors
+                          "supported": supported, "exposure_match": exposure, "region": [min(1000, max(0, v)) for v in region]})
+        previous = points, descriptors, pixels
     return {"box": box, "steps": steps, "confirmed": bool(steps) and all(s["supported"] for s in steps)}

@@ -34,6 +34,7 @@ def main():
     parser.add_argument("--engine", choices=["v5.1", "v6"])
     parser.add_argument("--require-mixed", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--evidence-cache", type=Path)
+    parser.add_argument("--freeze-only", action="store_true", help="Freeze V6 facts and stop before planning")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     from biology_expert.v6_models import add_limit_arguments, limit_overrides
@@ -86,6 +87,8 @@ def main():
         parser.error("Resume configuration differs from task.json in: " + changed)
     if engine == "v6" and cutoff and not any(5*n <= args.duration <= cutoff*n for n in (3, 4)):
         parser.error("--duration cannot be split under --scene-max-duration")
+    if args.freeze_only and engine != "v6":
+        parser.error("--freeze-only requires V6")
     if args.dry_run:
         print(json.dumps(task | {"external_video_submission": False}, ensure_ascii=False))
         return
@@ -106,6 +109,13 @@ def main():
         evidence = root / "evidence.json"
         if args.evidence_cache and not evidence.exists():
             save(evidence, load(args.evidence_cache))
+        if args.freeze_only:
+            from biology_expert.product_v6 import LessonRun
+            from biology_expert.v6_research import freeze_facts
+            lesson = LessonRun(root, task)
+            facts = freeze_facts(root, task, lesson.ask, lesson.state.event)
+            print(json.dumps({"claims": facts["claims"]}, ensure_ascii=False))
+            return
         if engine == "v6":
             result = run(SimpleNamespace(root=root), task)
         else:

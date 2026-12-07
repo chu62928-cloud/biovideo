@@ -223,3 +223,7 @@ development/multisource-rag 在教师复核版本上加入可复核的外部证�
 ## 2026-12-07 事件身份连续性修复
 
 服务器 runs/specimen-continuity-1207 下 frozen-final 与 live-final 分别保存冻结及重新生成回复的回放，均拒绝三种负例。水稻换样断点为第 4→5 帧。独立事件定位脚本增加局部特征跟踪、补帧和重复帧检查，误拒记录见 experiments/phase_references/event_acceptance.md。
+
+## 2026-12-07 视频事件核验与镜头参考
+
+服务器 runs/event-integration-1207 留存原样回放、补做的含羞草细检、两部真实素材的请求级验证和测试日志。水稻、含羞草均通过粗细定位，水稻三个负例全部拒绝。V6 支持冻结事实后人工绑定已核验的事件，分镜取得事件文字和原片时间，镜头审核取得按序排列的参考帧。94 项回归通过。成片效果待对照评测，使用步骤见 experiments/phase_references/event_acceptance.md。

@@ -974,7 +974,7 @@ def _grade_plan_audit(response):
             "minor_notes": notes}
 
 
-def plan(task, facts, ask, event=None, *, morphology_reference=()):
+def plan(task, facts, ask, event=None, *, morphology_reference=(), event_references=()):
     prompt = """Build a storyboard using only frozen claims. Return JSON {entity_style_guide:[{entity,geometry,color,layer_order?}],scenes:[{
 title, design, duration, modality_route, visual_scale?, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
@@ -1096,6 +1096,9 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
     while attempt + semantic_reviews + 2 <= max_calls:
         attempt += 1
         context = {"task": task, "facts": facts, "timing": timing, "feedback": feedback}
+        if event_references:
+            context["verified_source_events"] = [{k: r[k] for k in ("claim_id", "event", "seconds", "source")}
+                                                 for r in event_references]
         if morphology_reference:
             context["visual_morphology_reference"] = morphology_reference
         baseline = last_valid_proposal if last_valid_proposal is not None else last_invalid_proposal

@@ -83,12 +83,19 @@ def review_frames(reply, frames, paths, event, vision, *, video=None):
         if video is not None:
             folder = paths[0].parent / f"bridge-{left}-{right}"
             folder.mkdir()
-            times = samples(frames[min(left,right)-1]["seek_seconds"], frames[max(left,right)-1]["seek_seconds"], 7)
-            if left > right:
-                times.reverse()
-            _, extra = sheet(video, times, folder)
-            bridge = track([folder / f"frame-{i+1}.jpg" for i in range(len(extra))], step["region"])
-            step["bridge"] = {"frames": extra, "identity": bridge}
+            start, end = sorted(frames[i-1]["seek_seconds"] for i in (left, right))
+            # Try a denser window only when the first bridge loses the landmark.
+            for count in (7, 19):
+                times = samples(start, end, count)
+                if left > right:
+                    times.reverse()
+                attempt = folder / str(count)
+                attempt.mkdir()
+                _, extra = sheet(video, times, attempt)
+                bridge = track([attempt / f"frame-{i+1}.jpg" for i in range(len(extra))], step["region"])
+                step.setdefault("bridges", []).append({"frames": extra, "identity": bridge})
+                if bridge["confirmed"]:
+                    break
             if bridge["confirmed"]:
                 continue
         identity.update(confirmed=False, failed_pair=sorted([left, right]), reason="landmark_lost")

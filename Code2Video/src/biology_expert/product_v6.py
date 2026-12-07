@@ -17,6 +17,7 @@ from .diagram_renderer import (diagram_prompt, normalized_code_sha256, preflight
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg, symbol_legend
 from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet, visual_measurements, repair_sheet, full_review_sheet
 from .scene_relations import align_contour_timing, check_compiled_states, compiled_relations, comparison, observations, prior_leader_paths
+from .event_references import attach_events, verified_events
 from .scene_plan import MACRO, GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
 from .state import digest
 from .transport import http_status
@@ -220,16 +221,23 @@ class LessonRun:
             facts = freeze_facts(self.root, self.task, self.ask, self.state.event)
             self.morphology_report = build_morphology_reference(self.root, self.task, facts, self.models, self.state.event)
             blueprint = self.morphology_report["visual_morphology_reference"]
+            evidence = verified_events(self.root, facts)
             stage = "planning"
             storyboard_path = self.root / "storyboard.json"
             storyboard = load(storyboard_path)
             if storyboard is None:
-                storyboard = plan(self.task, facts, self.ask, self.state.event, morphology_reference=blueprint)
+                storyboard = plan(self.task, facts, self.ask, self.state.event, morphology_reference=blueprint,
+                                  **({"event_references": evidence} if evidence else {}))
                 if self.task.get("require_mixed") and not any(
                         scene["modality_route"] == GENERATIVE for scene in storyboard["scenes"]):
                     raise ValueError("This evaluation requires a mixed storyboard")
+                if evidence:
+                    storyboard["scenes"] = [attach_events(s, evidence) for s in storyboard["scenes"]]
+                    storyboard["verified_events_sha256"] = digest(evidence)
                 save(storyboard_path, storyboard)
                 self.state.event("scene_plan", "PLANNED", storyboard)
+            if storyboard.get("verified_events_sha256") != (digest(evidence) if evidence else None):
+                raise ValueError("Storyboard event evidence changed")
             if storyboard["fact_sheet_sha256"] != digest(facts):
                 raise ValueError("Storyboard does not match the frozen facts")
             stage = "render_and_review"
@@ -401,7 +409,7 @@ class LessonRun:
                                               duration_range=board.get("duration_range"),
                                               reviewed_fallbacks={s["scene_id"] for s in candidate["scenes"]
                                                                  if s.get("renderer_fallback")})
-                    candidate["scenes"][index] = validated["scenes"][index] | {"renderer_fallback": replacement["renderer_fallback"]}
+                    candidate["scenes"][index] = attach_events(validated["scenes"][index], scene.get("verified_events", [])) | {"renderer_fallback": replacement["renderer_fallback"]}
                     candidate.pop("review", None)
                     audit = _grade_plan_audit(self.ask("scene_plan_review", PLAN_AUDIT +
                         "\nVerify every frozen claim and motion can be demonstrated by this paid route. "

@@ -36,6 +36,8 @@ Use the existing field shapes, state IDs, durations and frozen claim IDs. Return
     if normalized["scenes"][index]["scene_id"] != scene_id:
         raise ValueError("Cut revision changed scene order")
     proposal["scenes"][index] = normalized["scenes"][index]
+    if scene.get("verified_events"):
+        proposal["scenes"][index]["verified_events"] = scene["verified_events"]
     if scene.get("renderer_fallback"):
         proposal["scenes"][index]["renderer_fallback"] = scene["renderer_fallback"]
     proposal.pop("review", None)
