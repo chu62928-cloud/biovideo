@@ -3,7 +3,7 @@ from copy import deepcopy
 
 FIELDS = {"continuity_from_scene_id", "design", "captions", "states", "diagram_labels", "route_reason", "modality_route", "visual_scale"}
 CONTRACT = {"causal_links", "claim_ids", "initial_state", "visible_action", "end_state", "forbidden_errors", "relations",
-            "entity_states", "transition", "presentation", "required_geometry", "visible_relations", "time_jump"}
+            "entity_states", "transition", "presentation", "required_geometry", "visible_relations", "relative_width", "time_jump"}
 
 
 def repair_scope(review, board):

@@ -11,6 +11,7 @@ from .video_continuity import transition_problem
 from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation
 from .canvas_geometry import luminance
 from .state import digest
+from .relative_width import contract_error as width_error
 from .visible_relations import contract_error as visible_relation_error
 from .scene_relations import RELATION_PROMPT, apply_relation_repair, relation_targets, validate_scene_relations
 from .v6_models import CAPS
@@ -888,6 +889,10 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
                 report("observable_contract.subject_ids", subjects, "unique exact entity names from the style guide")
         scoped_guide = (scope_entity_style_guide(scene, styles)
                         if style_valid and len(errors) == previous_errors else [])
+        if isinstance(contract, dict) and "relative_width" in contract:
+            problem = width_error(contract["relative_width"], span)
+            if problem:
+                report("observable_contract.relative_width", contract["relative_width"], problem)
         if isinstance(contract, dict) and "visible_relations" in contract:
             problem = visible_relation_error(contract["visible_relations"], scoped_guide, span)
             if problem or (contract["visible_relations"] and route != DIAGRAM):
@@ -1000,6 +1005,7 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
 title, design, duration, modality_route, visual_scale?, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
+When a teaching claim requires an increase or decrease in horizontal size across two states of one subject in a comparable view, declare observable_contract.relative_width with subject, reference (another identifiable structure of stable size), direction (increase or decrease), start and end in scene seconds. Use only for two visibly resolvable widths.
 For a flat diagram whose educational goal requires a connected branching path entering each depicted
 region, or an interface that must follow a visible region boundary, declare observable_contract.visible_relations.
 Each row has id, kind (terminal_inside or boundary_follows), source and target (distinct exact style guide

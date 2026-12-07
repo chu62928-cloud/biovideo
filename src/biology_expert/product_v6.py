@@ -15,6 +15,7 @@ from .diagram_ir import IR_PROMPT, SharedDiagramRegistry, diagram_presentation
 from .diagram_renderer import (diagram_prompt, normalized_code_sha256, preflight_diagram_contract, render_diagram,
                                unwrap_code_fence, validate_manim)
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg, symbol_legend
+from .relative_width import audit as audit_relative_width
 from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet, visual_measurements, repair_sheet, full_review_sheet
 from .scene_relations import align_contour_timing, check_compiled_states, compiled_relations, comparison, observations, prior_leader_paths
 from .event_references import attach_events, verified_events
@@ -49,6 +50,8 @@ def repair_route(category, scene):
 
 
 def _repaired_check(category, before):
+    if before["checks"].get("relative_width") is False:
+        return "relative_width"
     if before["checks"].get("visible_relations") is False:
         return "visible_relations"
     if before["checks"].get("rendered_relations") is False:
@@ -567,6 +570,11 @@ class LessonRun:
         if working and (not working.get("video")
                         or not self.valid_artifact(working, "video", "video_sha256")):
             working = None
+        width_rule = scene.get("observable_contract", {}).get("relative_width")
+        if working and working.get("passed") and width_rule and working.get("relative_width", {}).get("requirement") != width_rule:
+            directory = self.root / "scenes" / sid / ("width_recheck_" + digest([working["video_sha256"], width_rule])[:16])
+            working = self.evaluate(scene, facts, directory, working, "relation_recheck")
+            self.state.commit(sid, working)
         if working and working["passed"]:
             required = scene.get("observable_contract", {}).get("visible_relations")
             if required and working.get("l0", {}).get("visible_relation_contract") != digest([required,scene.get("entity_style_guide", [])]):
@@ -1223,7 +1231,9 @@ class LessonRun:
         previous = load(path)
         required = scene.get("observable_contract", {}).get("visible_relations")
         cached_contract = (previous or {}).get("l0", {}).get("visible_relation_contract")
-        if previous and (not required or cached_contract == digest([required, scene.get("entity_style_guide", [])])) and (not previous.get("video")
+        width_rule = scene.get("observable_contract", {}).get("relative_width")
+        width_valid = not width_rule or (previous or {}).get("relative_width", {}).get("requirement") == width_rule
+        if previous and width_valid and (not required or cached_contract == digest([required, scene.get("entity_style_guide", [])])) and (not previous.get("video")
                          or self.valid_artifact(previous, "video", "video_sha256")):
             return previous
         sid = scene["scene_id"]
@@ -1438,6 +1448,23 @@ class LessonRun:
                 "actionable_fix": l0_feedback(l0) + (" Fix the measured structural relationship: " + json.dumps(visible_feedback) if visible_feedback else "") + (" Verify rendered relationships: " + json.dumps(
                     relation_failures[:4], ensure_ascii=False) if relation_failures else "")})
         try:
+            if "relative_width" in current["observable_contract"]:
+                width = audit_relative_width(self.models, current, raw, folder)
+                save(folder / "relative_width.json", width)
+                record["relative_width"] = width
+                if width["status"] == "UNMEASURED":
+                    return self.save_candidate(scene, folder, record | {
+                        "review_status": "NOT_COMPLETED", "review_error": width["reason"],
+                        "actionable_fix": "Resolve the subject and reference boundaries before judging motion."})
+                l0["checks"]["relative_width"] = width["status"] == "PASS"
+                if width["status"] == "REVISE":
+                    l0.update(passed=False, category="MOTION")
+                    save(folder / "l0.json", l0)
+                    return self.save_candidate(scene, folder, record | {"defect_category": "MOTION",
+                        "actionable_fix": "Correct the direction of the relative width change: " +
+                        json.dumps({key:width[key] for key in ("requirement","direction","samples")})})
+                save(folder / "l0.json", l0)
+                measurements = measurements | {"endpoint_width": width}
             supplement = load(folder / "supplemental_evidence.json") if route == "research" else None
             refs = scoped_references(current, self.morphology_report, self.root)
             kwargs = {"references": refs} if refs else {}
