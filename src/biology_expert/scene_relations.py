@@ -1,4 +1,6 @@
 """Frozen scene relationships, entity state transitions and repair evidence."""
+from .causal_order import causal_findings
+
 import re
 from math import isfinite
 
@@ -16,6 +18,12 @@ open/closed when those are supported, otherwise keep the supported end state.
 Set time_jump=true only for
 an intentional elapsed-time jump already expressed in the scene. A camera or
 scale change keeps identity and state.
+For a narrated causal sequence, add observable_contract.causal_links, an array of
+{claim_id,cause:[entity_id,state_token],effect:[entity_id,state_token]}. Reference actual
+visible entity_states events. For a separately narrated stimulus, driver and response,
+use two links with a shared middle event. Stage the driver visibly before its outcome.
+Times are instructional beats, never an assertion of a measured biological delay.
+For simultaneous relations or descriptions of appearance omit the sequence.
 For machine-checkable visual requirements, add observable_contract.relations:
 [{id,kind,entities,start_frac,end_frac,claim_id,side,mode}]. Use diagram IDs for
 entities and reuse these IDs when compiling. For contact/separation put the inner
@@ -140,6 +148,8 @@ def validate_scene_relations(timeline, known):
             inherited = {key: {"opening": row["end"], "end": row["end"], "visible": False, "events": []}
                          for key, row in last.items() if key not in normalized}
             scene["observable_contract"] = contract | {"entity_states": normalized | inherited}
+        for finding in causal_findings(scene["observable_contract"], claims):
+            issue("causal_links", contract.get("causal_links"), finding)
     return errors
 
 
