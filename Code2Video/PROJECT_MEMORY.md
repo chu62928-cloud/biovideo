@@ -187,3 +187,7 @@ V5 freeze 719b38a; 1/5 videos, 0 approved, two baseline MP4. See experiments/bio
 - D02 从空目录启动一次，零历史复用，启动结束提交一致。事实表冻结，规划独立审核一次退回、一次通过。四段均为 Manim；本轮没有 Wan 实测。第一段运动幅度不足，第二段膨胀机制未获 L1，第三段水粒子真实跨界未获 L1，另有语义返工的预渲染超时且流程自动回滚；第四段双审通过。
 - REVISE，1/4。24 秒草稿完整解码 720 帧，SHA-256 3975f0d4bc1b21ad54ab7ee904535eab44f9933cbc1e5943297d0f7d4302e2d0。DeepSeek 16/35、77517 词元。千问 4/12、13204 词元。Wan 两项零。无运行中的任务。
 - 完整结果 outputs/v6_1_3/D02，轻量包 outputs/v6_1_3/v6_1_3_handoff。若继续，先读 2_research_and_plan.json 与 3_evaluation_and_cost.json，保留冻结结果和原始审核。
+
+## 2026-12-07 教师成片复核开发分支
+
+以 v6.6（f8c3b99）为基线，development/teacher-review 增加独立复核命令 review_lesson.py，LangGraph 和 SQLite 保存教师等待点与决定。4 项跨进程回归通过。另以 V6.6.1 两个已通过自动验收的整片和 V6.6.2 草稿副本回放，两个候选恢复并记录模拟退修，草稿被拦截。此次验证覆盖审核入口；学科评审与生成质量评测留待真实标注。技术选型与验证计划见仓库根目录。

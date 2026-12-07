@@ -14,6 +14,8 @@
 
 ## 运行入口
 
+开发分支增加了基于 LangGraph 和 SQLite 的成片教师复核命令。在 `Code2Video/` 安装 `python -m pip install -r requirements-review.txt`，执行 `python review_lesson.py <已通过自动验收的任务目录>` 打开复核。观看输出路径对应的视频后，以相同目录执行 `python review_lesson.py <任务目录> --sha256 <上步返回的摘要> --decision accept`。退修使用 `--decision revise --note "镜头编号和修改意见"`。再次运行第一条复核命令可以读取决定。请使用可写的任务目录，审核记录保存在该目录的 SQLite 文件中。
+
 配置项目使用的 Linux 渲染沙箱、Manim、FFmpeg 和模型服务后，从 `Code2Video/` 运行命令行。任务目录保存检查点、逐镜候选和审核结果。`--resume` 可用同一目录续跑。
 
 ```bash
