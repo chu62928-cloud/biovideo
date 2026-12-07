@@ -15,14 +15,20 @@ def approved_sources(root):
 def grounded_taxa(sources, target):
     """Use a binomial only when its adjacent common name occurs in the shot."""
     found = {}
+    generic = {"butterfly", "moth", "bird", "frog", "toad", "beetle", "duck", "fish", "fly", "bee"}
     for source in sources:
         for passage in source.get("passages", []):
             text = passage["text"]
             for m in re.finditer(r"\(\s*([A-Z][a-z]+ [a-z]{3,})\s*\)", text):
                 preceding = re.findall(r"[a-zA-Z-]+", text[:m.start()].lower())
-                if preceding and len(preceding[-1]) >= 3 and re.search(
-                    r"\b" + re.escape(preceding[-1]) + r"\b", target, re.I
-                ):
+                if not preceding:
+                    continue
+                name = preceding[-1]
+                if name in generic:
+                    if len(preceding) < 2 or preceding[-2] in {"a", "the", "this", "that", "adult"}:
+                        continue
+                    name = " ".join(preceding[-2:])
+                if re.search(r"\b" + re.escape(name) + r"\b", target, re.I):
                     found[m[1]] = source["url"]
     return found
 
@@ -64,14 +70,18 @@ def observation_photos(retriever, taxon, stage_words, trace):
     return candidates
 
 
-def find_state_figures(root, scene, phase, sources, retriever, stage_words):
+def find_state_figures(root, scene, phase, sources, retriever, stage_words, *, need=None):
     from .textbook_figures import source_figures
 
     target = " ".join(str(s or "") for s in (scene.get("title"), phase[1], phase[2])).strip()
-    trace = {"state_id": phase[0], "query": target, "requests": [], "errors": []}
+    query = target
+    if need:
+        query = " ".join(dict.fromkeys([*need["slots"].values(), need["kind"], need.get("view", "")])).strip()
+        target = target + " " + query
+    trace = {"state_id": phase[0], "query": query, "requests": [], "errors": []}
     taxa = grounded_taxa(sources, target)
     trace["grounded_taxa"] = taxa
-    if len(taxa) == 1:
+    if len(taxa) == 1 and (not need or need["kind"] == "appearance"):
         try:
             rows = observation_photos(retriever, next(iter(taxa)), stage_words, trace["requests"])
         except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
@@ -81,7 +91,7 @@ def find_state_figures(root, scene, phase, sources, retriever, stage_words):
                 return rows, trace
     # Use the same live discovery service for topics without a taxonomic stage.
     if target:
-        pages, log = discover(root / "research", target, [target],
+        pages, log = discover(root / "research", target, [query],
                               excluded={s["url"] for s in sources}, literature=False)
         trace["directory_search"] = log
         return [fig for page in pages for fig in source_figures(page)], trace

@@ -4,6 +4,7 @@ from colorsys import hls_to_rgb, rgb_to_hls
 from math import isfinite
 import re
 
+from .scene_evidence import attach_evidence_questions
 from .video_continuity import transition_problem
 from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation
 from .canvas_geometry import luminance
@@ -1214,6 +1215,8 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         if event:
             event("scene_plan_review", audit["decision"], {"attempt": attempt, "semantic_review_round": semantic_reviews, **quota, **audit})
         if audit["decision"] == "PASS":
+            if any(c.get("support") for c in facts["claims"]):
+                attach_evidence_questions(storyboard, facts, ask, event)
             return storyboard | {"review": audit}
         issues = audit["blocker_issues"]
         feedback = {"kind": "semantic", "issues": issues, "decision": audit["decision"], **quota}

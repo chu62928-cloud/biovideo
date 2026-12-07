@@ -203,3 +203,7 @@ development/multisource-rag 在教师复核版本上加入可复核的外部证�
 ## 2026-12-07 按分镜缺口补图
 
 服务器 runs/monarch-gap-v2 从两份已审核来源补回帝王蝶卵图，原三图的哈希一致，重复读取命中缓存。34 项定向测试通过。另用预先指定学名的金凤蝶幼虫空候选夹具完成一次联网补图。复核文件为 experiments/phase_references/gap_replay.json 和 gap_swallowtail.json，其他模块的实施顺序见 docs/分镜取证与生成审核的接入计划.md。
+
+## 2026-12-07 分镜问题与按图型选图
+
+服务器开发分支 development/live-evidence。四种新物种阶段联网例通过，帝王蝶回放保留原三张并补回卵图。固定池八题比较和二十条真实分镜问题结果见 experiments/phase_references/README.md。服务器实验目录 /root/autodl-tmp/code2biovideo/tmp/scene-evidence-1207b。board-final 留存选图追踪，plan-b 留存分镜与原始模型回复，monarch-release 和 live-release 留存复测。后续需增加可读时序图来源并验证图面内容。

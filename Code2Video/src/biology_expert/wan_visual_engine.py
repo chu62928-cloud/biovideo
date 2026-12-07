@@ -428,7 +428,7 @@ Context: """ + json.dumps(context, ensure_ascii=False)
         )
     else:
         prompt += "\n" + MACRO_GUIDANCE
-    if references:
+    if references or getattr(references, "assignments", None):
         from .textbook_figures import reference_guidance
 
         prompt += "\n" + reference_guidance(references)

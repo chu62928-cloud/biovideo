@@ -394,7 +394,7 @@ For a quantitative diagram, also check that
 visual encodings do not imply invented measurements. For uncertainty use a local time range.
 """.replace("VISUAL_FLAG", final_visual_flag) + clarity_rules + "\nContext: " + json.dumps(context | {"supplemental_evidence": supplement},
                            ensure_ascii=False)
-    if references:
+    if references or getattr(references, "assignments", None):
         from .textbook_figures import reference_guidance
 
         prompt += "\n" + reference_guidance(references)

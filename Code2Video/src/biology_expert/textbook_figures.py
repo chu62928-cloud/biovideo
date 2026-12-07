@@ -12,6 +12,7 @@ from PIL import Image
 
 from .contract_builder import ScientificEvidenceRetriever
 from .figure_gap import approved_sources, find_state_figures
+from .scene_evidence import figure_fields
 from .scene_plan import scope_entity_style_guide
 from .state import digest
 from .textbook_discovery import retry_openstax, STOP_WORDS
@@ -377,6 +378,42 @@ def rank_state_figures(phase, phases, scene, figures, linked_ids):
     return [row for _, row in sorted(ranked, key=lambda pair: -pair[0])]
 
 
+def rank_evidence_figures(phase, phases, scene, pool, linked, need):
+    if not need:
+        return rank_state_figures(phase, phases, scene, pool, linked)
+    # The old relevance order breaks ties between candidates that satisfy the
+    # same structured question. Evidence fields also work across lesson languages.
+    rows = list(pool)
+    baseline = rank_state_figures(phase, phases, scene, rows, linked)
+    positions = {r["figure_id"]: index for index, r in enumerate(baseline)}
+    ranked = []
+    required_stages = {name for name, pattern, _ in stage_vocabulary() if pattern.search(phase[1])}
+    # Compare life stages by their canonical term (e.g. chrysalis / pupa).
+    subject = need["slots"]["subject"]
+    subject_terms = state_terms(subject)
+    for canonical, pattern, _ in stage_vocabulary():
+        if pattern.search(subject):
+            subject_terms = state_terms(pattern.sub(" ", subject)) | {canonical}
+            break
+    view = need.get("view", "").strip().casefold()
+    for row in rows:
+        description = row.get("alt_text", "") + " " + row.get("caption", "")
+        if not phase_compatible(phase[1] or phase[2], description):
+            continue
+        if view and view not in description.casefold() and not (
+                matching_views(view) & matching_views(description)):
+            continue
+        if required_stages and required_stages.isdisjoint(depicted_terms(description, row.get("alt_text", ""))):
+            continue
+        if not figure_fields(need, row, subject_match=bool(subject_terms) and
+                             subject_terms <= depicted_terms(description, row.get("alt_text", ""))):
+            continue
+        if re.search(r"\b(?:logo|banner|migration routes)\b", description, re.I):
+            continue
+        ranked.append(row)
+    return sorted(ranked, key=lambda row: positions.get(row["figure_id"], len(rows)))
+
+
 def select_scene_figures(root, scene, report, retriever=None):
     """Resolve source images by state, persisting selections and missing evidence."""
     phases = scene_phases(scene)
@@ -385,7 +422,10 @@ def select_scene_figures(root, scene, report, retriever=None):
     pool = {r["figure_id"]: r for r in report.get("textbook_figures", [])}
     pool.update(downloaded)
     sources = approved_sources(root)
-    cache_key = digest(["state-selection-v3", scene.get("scene_id"), scene.get("title"), scene.get("design"), phases,
+    checklist = scene.get("evidence_checklist", {}).get("items", [])
+    questions = [(phase, need) for phase in phases for need in
+                 ([n for n in checklist if n["state_id"] == phase[0]] or [None])]
+    cache_key = digest(["state-selection-v4", checklist, scene.get("scene_id"), scene.get("title"), scene.get("design"), phases,
                         sorted(linked), list(pool.values()), [(s["url"], s.get("content_sha256")) for s in sources]])
     cache = root / "evidence" / "scene_reference_selections" / (cache_key + ".json")
     prior = load(cache)
@@ -394,23 +434,27 @@ def select_scene_figures(root, scene, report, retriever=None):
         return prior
     selections, failed = [], {}
     searches = []
-    for phase in phases:
-        candidates = rank_state_figures(phase, phases, scene, pool.values(), linked)
+    for phase, need in questions:
+        candidates = rank_evidence_figures(phase, phases, scene, pool.values(), linked, need)
         if not candidates and sources:
             if retriever is None:
                 retriever = ScientificEvidenceRetriever(root / "research", visual_limit=12)
             extra, trace = find_state_figures(root, scene, phase, sources, retriever,
-                                              state_terms(phase[1]) or state_terms(phase[2]))
+                                              (state_terms(phase[1]) or state_terms(phase[2])) |
+                                              (state_terms(need["slots"]["subject"]) if need else set()), need=need)
             searches.append(trace)
-            candidates = rank_state_figures(phase, phases, scene, extra, set())
+            candidates = rank_evidence_figures(phase, phases, scene, extra, set(), need)
             # Outside the approved page pool require a match to the depicted subject
             # as well as the state. Taxon-filtered observations already carry both.
             subject = state_terms(phase[2] + " " + str(scene.get("title", ""))) - state_terms(phase[1]) - _GENERIC
-            candidates = [r for r in candidates if r.get("evidence_scope") or subject.intersection(
+            candidates = [r for r in candidates if need or r.get("evidence_scope") or subject.intersection(
                           state_terms(r.get("caption", "") + " " + r.get("alt_text", "")))]
             trace["candidate_count"] = len(extra)
             trace["ranked_ids"] = [row["figure_id"] for row in candidates]
         entry = {"state_id": phase[0], "state": (phase[1] + " " + phase[2]).strip(), "status": "missing"}
+        if need:
+            entry["question"] = need
+            entry["ranked_ids"] = [r["figure_id"] for r in candidates]
         for row in candidates:
             fid = row["figure_id"]
             if fid in failed:
@@ -426,9 +470,11 @@ def select_scene_figures(root, scene, report, retriever=None):
                     failed[fid] = str(exc)[:250]
                     continue
             entry.update(known, status="selected")
+            if need:
+                entry["matched_fields"] = figure_fields(need, known, subject_match=True)
             break
         if entry["status"] == "missing":
-            entry["reason"] = "download_failed" if candidates else "no_depicted_state"
+            entry["reason"] = "download_failed" if candidates else ("missing_figure_evidence" if need else "no_depicted_state")
         selections.append(entry)
     result = {"scene_id": scene.get("scene_id"), "selections": selections, "download_failures": failed}
     if searches:
@@ -456,6 +502,9 @@ def scoped_references(scene, report, root):
     paths, assignments = [], []
     for row in selection["selections"]:
         assignment = {"state_id": row["state_id"], "status": row["status"]}
+        if row.get("question"):
+            assignment["question"] = row["question"]
+            assignment["matched_fields"] = row.get("matched_fields", {})
         if row["status"] == "selected":
             path = root / row["path"]
             if path not in paths:
