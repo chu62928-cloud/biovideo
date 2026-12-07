@@ -1,0 +1,692 @@
+{
+  "fact_sheet_sha256": "9af8ccfbdc1a5e040bd7f46593ca3a8580f95d92169db426d51bfd7295a30269",
+  "entity_style_guide": [
+    {
+      "entity": "Extracellular fluid",
+      "geometry": "rectangular region above membrane, fixed full panel width",
+      "color": "#286CAE",
+      "layer_order": 1
+    },
+    {
+      "entity": "Plasma membrane bilayer",
+      "geometry": "continuous horizontal bilayer band, baseline width 1000 and height 120, centered",
+      "color": "#C9A24A",
+      "layer_order": 2
+    },
+    {
+      "entity": "Cytoplasm interior",
+      "geometry": "rectangular region below membrane, fixed full panel width",
+      "color": "#1C7668",
+      "layer_order": 3
+    },
+    {
+      "entity": "Voltage-gated Na+ channel",
+      "geometry": "barrel-shaped transmembrane protein, right of center",
+      "color": "#9B5DE5",
+      "layer_order": 4
+    },
+    {
+      "entity": "Voltage-gated K+ channel",
+      "geometry": "barrel-shaped transmembrane protein, left of center",
+      "color": "#F5AA4F",
+      "layer_order": 5
+    },
+    {
+      "entity": "Na+ ion",
+      "geometry": "small filled circle",
+      "color": "#FF7B6B",
+      "layer_order": 6
+    },
+    {
+      "entity": "K+ ion",
+      "geometry": "small filled circle",
+      "color": "#7FE3D4",
+      "layer_order": 7
+    },
+    {
+      "entity": "Membrane potential trace",
+      "geometry": "single continuous line with readable vertical potential axis",
+      "color": "#F8E16C",
+      "layer_order": 8
+    }
+  ],
+  "scenes": [
+    {
+      "title": "Resting membrane: negative inside",
+      "design": "Microscopic cross-section with extracellular fluid above and cytoplasm below the bilayer. Purple Na+ channels and orange-yellow K+ channels sit closed in the membrane. The right side shows a yellow potential line held flat at a low resting level, with a labeled resting baseline. A few K+ ions remain clustered inside.",
+      "modality_route": "PROGRAMMATIC_DIAGRAM",
+      "duration": 6,
+      "observable_contract": {
+        "claim_ids": [
+          "c1"
+        ],
+        "initial_state": "Membrane band divides extracellular fluid above from cytoplasm below; purple Na+ and orange K+ channels closed; flat yellow resting trace; K+ ions inside, Na+ outside.",
+        "visible_action": "Steady resting distribution of ions and a flat resting potential trace.",
+        "end_state": "Same steady resting configuration with negative interior and closed channels.",
+        "forbidden_errors": [
+          "action potential propagation",
+          "saltatory conduction",
+          "synaptic transmission",
+          "refractory period",
+          "showing open channels at rest"
+        ]
+      },
+      "diagram_labels": [
+        "Extracellular fluid",
+        "Plasma membrane",
+        "Cytoplasm",
+        "Resting potential"
+      ],
+      "visual_scale": "micro_cellular",
+      "states": [
+        {
+          "state_id": "rest_hold",
+          "start": 0,
+          "end": 6,
+          "condition_label": "Resting, inside negative",
+          "visual_state": "Membrane band steady, channels closed, K+ ions clustered inside, Na+ ions mostly outside, flat yellow trace at low resting level"
+        }
+      ],
+      "captions": [
+        {
+          "text": "At rest, the inside of the axon membrane is negative relative to outside.",
+          "state_id": "rest_hold",
+          "start": 0.0,
+          "end": 3.0
+        },
+        {
+          "text": "K+ ions are concentrated inside and Na+ ions mostly outside.",
+          "state_id": "rest_hold",
+          "start": 3.0,
+          "end": 6
+        }
+      ],
+      "route_reason": "Microscopic membrane cross-section and charge distribution require a programmatic diagram.",
+      "entity_style_guide": [
+        {
+          "entity": "Extracellular fluid",
+          "geometry": "rectangular region above membrane, fixed full panel width",
+          "color": "#286CAE",
+          "layer_order": 1
+        },
+        {
+          "entity": "Plasma membrane bilayer",
+          "geometry": "continuous horizontal bilayer band, baseline width 1000 and height 120, centered",
+          "color": "#C9A24A",
+          "layer_order": 2
+        },
+        {
+          "entity": "Cytoplasm interior",
+          "geometry": "rectangular region below membrane, fixed full panel width",
+          "color": "#1C7668",
+          "layer_order": 3
+        },
+        {
+          "entity": "Voltage-gated Na+ channel",
+          "geometry": "barrel-shaped transmembrane protein, right of center",
+          "color": "#9B5DE5",
+          "layer_order": 4
+        },
+        {
+          "entity": "Voltage-gated K+ channel",
+          "geometry": "barrel-shaped transmembrane protein, left of center",
+          "color": "#F5AA4F",
+          "layer_order": 5
+        },
+        {
+          "entity": "Na+ ion",
+          "geometry": "small filled circle",
+          "color": "#FF7B6B",
+          "layer_order": 6
+        },
+        {
+          "entity": "K+ ion",
+          "geometry": "small filled circle",
+          "color": "#7FE3D4",
+          "layer_order": 7
+        },
+        {
+          "entity": "Membrane potential trace",
+          "geometry": "single continuous line with readable vertical potential axis",
+          "color": "#F8E16C",
+          "layer_order": 8
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_01",
+      "start": 0,
+      "end": 6
+    },
+    {
+      "title": "Stimulus reaches threshold",
+      "design": "Same cross-section geometry. A brief stimulus arrow lifts the yellow trace toward a threshold line. Purple voltage-gated Na+ channels begin to open at the threshold; stabilization of the threshold is shown, not a runaway current yet.",
+      "modality_route": "PROGRAMMATIC_DIAGRAM",
+      "duration": 5,
+      "observable_contract": {
+        "claim_ids": [
+          "c2"
+        ],
+        "initial_state": "Membrane band with closed purple Na+ channels and flat yellow resting trace.",
+        "visible_action": "Yellow trace rises from rest, reaches threshold, and purple Na+ channels open.",
+        "end_state": "Trace at threshold line with Na+ channels open.",
+        "forbidden_errors": [
+          "channels open before threshold",
+          "action potential propagation",
+          "invented axis values"
+        ]
+      },
+      "diagram_labels": [
+        "Stimulus",
+        "Threshold",
+        "Na+ channel",
+        "Membrane potential"
+      ],
+      "visual_scale": "micro_cellular",
+      "states": [
+        {
+          "state_id": "stim_start",
+          "start": 0,
+          "end": 2,
+          "condition_label": "Stimulus applied",
+          "visual_state": "Yellow trace begins to rise from resting level, purple channels still mostly closed"
+        },
+        {
+          "state_id": "at_threshold",
+          "start": 2,
+          "end": 5,
+          "condition_label": "Threshold reached",
+          "visual_state": "Yellow trace reaches the labeled threshold line and purple Na+ channels open"
+        }
+      ],
+      "captions": [
+        {
+          "text": "A stimulus depolarizes the membrane toward threshold.",
+          "state_id": "stim_start",
+          "start": 0,
+          "end": 2
+        },
+        {
+          "text": "At threshold, voltage-gated Na+ channels open.",
+          "state_id": "at_threshold",
+          "start": 2,
+          "end": 5
+        }
+      ],
+      "route_reason": "Voltage threshold and channel-state change are microscopic mechanism, best shown as diagram.",
+      "entity_style_guide": [
+        {
+          "entity": "Extracellular fluid",
+          "geometry": "rectangular region above membrane, fixed full panel width",
+          "color": "#286CAE",
+          "layer_order": 1
+        },
+        {
+          "entity": "Plasma membrane bilayer",
+          "geometry": "continuous horizontal bilayer band, baseline width 1000 and height 120, centered",
+          "color": "#C9A24A",
+          "layer_order": 2
+        },
+        {
+          "entity": "Cytoplasm interior",
+          "geometry": "rectangular region below membrane, fixed full panel width",
+          "color": "#1C7668",
+          "layer_order": 3
+        },
+        {
+          "entity": "Voltage-gated Na+ channel",
+          "geometry": "barrel-shaped transmembrane protein, right of center",
+          "color": "#9B5DE5",
+          "layer_order": 4
+        },
+        {
+          "entity": "Voltage-gated K+ channel",
+          "geometry": "barrel-shaped transmembrane protein, left of center",
+          "color": "#F5AA4F",
+          "layer_order": 5
+        },
+        {
+          "entity": "Na+ ion",
+          "geometry": "small filled circle",
+          "color": "#FF7B6B",
+          "layer_order": 6
+        },
+        {
+          "entity": "K+ ion",
+          "geometry": "small filled circle",
+          "color": "#7FE3D4",
+          "layer_order": 7
+        },
+        {
+          "entity": "Membrane potential trace",
+          "geometry": "single continuous line with readable vertical potential axis",
+          "color": "#F8E16C",
+          "layer_order": 8
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_02",
+      "start": 6,
+      "end": 11
+    },
+    {
+      "title": "Na+ influx drives depolarization",
+      "design": "Same cross-section. Open purple Na+ channels admit salmon Na+ ions moving from extracellular fluid into cytoplasm. The yellow trace rises steeply to a positive peak. Na+ ions accumulate inside during the rising phase.",
+      "modality_route": "PROGRAMMATIC_DIAGRAM",
+      "duration": 5,
+      "observable_contract": {
+        "claim_ids": [
+          "c3"
+        ],
+        "initial_state": "Threshold reached with open purple Na+ channels and yellow trace at threshold.",
+        "visible_action": "Directional Na+ flow into the cell continuously raises the yellow trace to a positive peak.",
+        "end_state": "Positive peak with Na+ inside and Na+ channels closing.",
+        "forbidden_errors": [
+          "K+ efflux during depolarization",
+          "hyperpolarization as required step",
+          "action potential propagation"
+        ]
+      },
+      "diagram_labels": [
+        "Na+ influx",
+        "Depolarization",
+        "Na+ channel",
+        "Membrane potential"
+      ],
+      "visual_scale": "micro_cellular",
+      "states": [
+        {
+          "state_id": "na_influx",
+          "start": 0,
+          "end": 3,
+          "condition_label": "Na+ entering",
+          "visual_state": "Salmon Na+ ions flow downward through open purple channels from above the membrane into cytoplasm, yellow trace rising"
+        },
+        {
+          "state_id": "peak",
+          "start": 3,
+          "end": 5,
+          "condition_label": "Positive peak",
+          "visual_state": "Yellow trace near a positive peak, salmon ions accumulated inside, purple channels beginning to close"
+        }
+      ],
+      "captions": [
+        {
+          "text": "Na+ rushes in through open voltage-gated channels.",
+          "state_id": "na_influx",
+          "start": 0,
+          "end": 3
+        },
+        {
+          "text": "Na+ influx depolarizes the membrane toward a positive peak.",
+          "state_id": "peak",
+          "start": 3,
+          "end": 5
+        }
+      ],
+      "route_reason": "Ion flux through membrane proteins and voltage rise are microscopic and require a programmatic diagram.",
+      "entity_style_guide": [
+        {
+          "entity": "Extracellular fluid",
+          "geometry": "rectangular region above membrane, fixed full panel width",
+          "color": "#286CAE",
+          "layer_order": 1
+        },
+        {
+          "entity": "Plasma membrane bilayer",
+          "geometry": "continuous horizontal bilayer band, baseline width 1000 and height 120, centered",
+          "color": "#C9A24A",
+          "layer_order": 2
+        },
+        {
+          "entity": "Cytoplasm interior",
+          "geometry": "rectangular region below membrane, fixed full panel width",
+          "color": "#1C7668",
+          "layer_order": 3
+        },
+        {
+          "entity": "Voltage-gated Na+ channel",
+          "geometry": "barrel-shaped transmembrane protein, right of center",
+          "color": "#9B5DE5",
+          "layer_order": 4
+        },
+        {
+          "entity": "Voltage-gated K+ channel",
+          "geometry": "barrel-shaped transmembrane protein, left of center",
+          "color": "#F5AA4F",
+          "layer_order": 5
+        },
+        {
+          "entity": "Na+ ion",
+          "geometry": "small filled circle",
+          "color": "#FF7B6B",
+          "layer_order": 6
+        },
+        {
+          "entity": "K+ ion",
+          "geometry": "small filled circle",
+          "color": "#7FE3D4",
+          "layer_order": 7
+        },
+        {
+          "entity": "Membrane potential trace",
+          "geometry": "single continuous line with readable vertical potential axis",
+          "color": "#F8E16C",
+          "layer_order": 8
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_03",
+      "start": 11,
+      "end": 16
+    },
+    {
+      "title": "K+ efflux drives repolarization",
+      "design": "Same cross-section. Purple Na+ channels close while orange-yellow K+ channels open. Pale cyan K+ ions leave the cytoplasm, crossing the membrane upward. The yellow trace falls from peak back toward the resting level.",
+      "modality_route": "PROGRAMMATIC_DIAGRAM",
+      "duration": 5,
+      "observable_contract": {
+        "claim_ids": [
+          "c4"
+        ],
+        "initial_state": "Positive peak with closed Na+ channels and yellow trace high.",
+        "visible_action": "Directional K+ flow out of the cell continuously lowers the yellow trace toward rest.",
+        "end_state": "Trace near resting level with K+ channels closing.",
+        "forbidden_errors": [
+          "Na+ influx during repolarization",
+          "action potential propagation",
+          "hyperpolarizing overshoot as required step",
+          "synaptic transmission"
+        ]
+      },
+      "diagram_labels": [
+        "K+ efflux",
+        "Repolarization",
+        "K+ channel",
+        "Membrane potential"
+      ],
+      "visual_scale": "micro_cellular",
+      "states": [
+        {
+          "state_id": "k_efflux",
+          "start": 0,
+          "end": 3,
+          "condition_label": "K+ leaving",
+          "visual_state": "Orange-yellow K+ channels open, pale cyan K+ ions flow upward out of cytoplasm, yellow trace descending"
+        },
+        {
+          "state_id": "return_rest",
+          "start": 3,
+          "end": 5,
+          "condition_label": "Returning toward rest",
+          "visual_state": "Yellow trace approaches resting level, K+ channels beginning to close"
+        }
+      ],
+      "captions": [
+        {
+          "text": "Voltage-gated K+ channels open and K+ leaves the cell.",
+          "state_id": "k_efflux",
+          "start": 0,
+          "end": 3
+        },
+        {
+          "text": "K+ efflux repolarizes the membrane back toward resting voltage.",
+          "state_id": "return_rest",
+          "start": 3,
+          "end": 5
+        }
+      ],
+      "route_reason": "Ion efflux and voltage recovery are microscopic membrane events needing a programmatic diagram.",
+      "entity_style_guide": [
+        {
+          "entity": "Extracellular fluid",
+          "geometry": "rectangular region above membrane, fixed full panel width",
+          "color": "#286CAE",
+          "layer_order": 1
+        },
+        {
+          "entity": "Plasma membrane bilayer",
+          "geometry": "continuous horizontal bilayer band, baseline width 1000 and height 120, centered",
+          "color": "#C9A24A",
+          "layer_order": 2
+        },
+        {
+          "entity": "Cytoplasm interior",
+          "geometry": "rectangular region below membrane, fixed full panel width",
+          "color": "#1C7668",
+          "layer_order": 3
+        },
+        {
+          "entity": "Voltage-gated Na+ channel",
+          "geometry": "barrel-shaped transmembrane protein, right of center",
+          "color": "#9B5DE5",
+          "layer_order": 4
+        },
+        {
+          "entity": "Voltage-gated K+ channel",
+          "geometry": "barrel-shaped transmembrane protein, left of center",
+          "color": "#F5AA4F",
+          "layer_order": 5
+        },
+        {
+          "entity": "Na+ ion",
+          "geometry": "small filled circle",
+          "color": "#FF7B6B",
+          "layer_order": 6
+        },
+        {
+          "entity": "K+ ion",
+          "geometry": "small filled circle",
+          "color": "#7FE3D4",
+          "layer_order": 7
+        },
+        {
+          "entity": "Membrane potential trace",
+          "geometry": "single continuous line with readable vertical potential axis",
+          "color": "#F8E16C",
+          "layer_order": 8
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_04",
+      "start": 16,
+      "end": 21
+    },
+    {
+      "title": "Phase sequence recap",
+      "design": "Comparison diagram showing three side-by-side membrane panels: resting, threshold/depolarization, and repolarization. Each panel keeps the same membrane band and channel colors, with a single yellow trace that changes shape per panel and simple phase labels.",
+      "modality_route": "PROGRAMMATIC_DIAGRAM",
+      "duration": 3,
+      "observable_contract": {
+        "claim_ids": [
+          "c1",
+          "c2",
+          "c3",
+          "c4"
+        ],
+        "initial_state": "Three identical membrane panel outlines with matching bilayer and channels, resting trace flat on the left panel.",
+        "visible_action": "Panels reveal the ordered progression from resting to Na+ influx to K+ efflux.",
+        "end_state": "All three phase panels visible with ordered labels.",
+        "forbidden_errors": [
+          "invented axis values",
+          "action potential propagation",
+          "synaptic transmission",
+          "refractory period"
+        ]
+      },
+      "diagram_labels": [
+        "Resting",
+        "Threshold and Na+ influx",
+        "K+ efflux and repolarization"
+      ],
+      "visual_scale": "micro_cellular",
+      "states": [
+        {
+          "state_id": "recap",
+          "start": 0,
+          "end": 3,
+          "condition_label": "Ordered phases",
+          "visual_state": "Three membrane panels visible simultaneously, each with matching bilayer and channel colors, showing resting, open Na+ with rising trace, and K+ efflux with falling trace"
+        }
+      ],
+      "captions": [
+        {
+          "text": "The action potential sequence: rest, threshold, depolarization, repolarization.",
+          "state_id": "recap",
+          "start": 0,
+          "end": 3
+        }
+      ],
+      "route_reason": "A structured recap of the same microscopic mechanism is best delivered as a diagram.",
+      "entity_style_guide": [
+        {
+          "entity": "Extracellular fluid",
+          "geometry": "rectangular region above membrane, fixed full panel width",
+          "color": "#286CAE",
+          "layer_order": 1
+        },
+        {
+          "entity": "Plasma membrane bilayer",
+          "geometry": "continuous horizontal bilayer band, baseline width 1000 and height 120, centered",
+          "color": "#C9A24A",
+          "layer_order": 2
+        },
+        {
+          "entity": "Cytoplasm interior",
+          "geometry": "rectangular region below membrane, fixed full panel width",
+          "color": "#1C7668",
+          "layer_order": 3
+        },
+        {
+          "entity": "Voltage-gated Na+ channel",
+          "geometry": "barrel-shaped transmembrane protein, right of center",
+          "color": "#9B5DE5",
+          "layer_order": 4
+        },
+        {
+          "entity": "Voltage-gated K+ channel",
+          "geometry": "barrel-shaped transmembrane protein, left of center",
+          "color": "#F5AA4F",
+          "layer_order": 5
+        },
+        {
+          "entity": "Na+ ion",
+          "geometry": "small filled circle",
+          "color": "#FF7B6B",
+          "layer_order": 6
+        },
+        {
+          "entity": "K+ ion",
+          "geometry": "small filled circle",
+          "color": "#7FE3D4",
+          "layer_order": 7
+        },
+        {
+          "entity": "Membrane potential trace",
+          "geometry": "single continuous line with readable vertical potential axis",
+          "color": "#F8E16C",
+          "layer_order": 8
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_05",
+      "start": 21,
+      "end": 24
+    }
+  ],
+  "normalizations": [
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[0].layer_order",
+      "before": 0,
+      "after": 1,
+      "reason": "zero_based_layer_order"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[1].layer_order",
+      "before": 1,
+      "after": 2,
+      "reason": "zero_based_layer_order"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[2].layer_order",
+      "before": 2,
+      "after": 3,
+      "reason": "zero_based_layer_order"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[3].layer_order",
+      "before": 3,
+      "after": 4,
+      "reason": "zero_based_layer_order"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[4].layer_order",
+      "before": 4,
+      "after": 5,
+      "reason": "zero_based_layer_order"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[5].layer_order",
+      "before": 5,
+      "after": 6,
+      "reason": "zero_based_layer_order"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[6].layer_order",
+      "before": 6,
+      "after": 7,
+      "reason": "zero_based_layer_order"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[7].layer_order",
+      "before": 7,
+      "after": 8,
+      "reason": "zero_based_layer_order"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[0].color",
+      "before": "#12314F",
+      "after": "#286CAE",
+      "reason": "dark_background_luminance"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[2].color",
+      "before": "#0E3B34",
+      "after": "#1C7668",
+      "reason": "dark_background_luminance"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[4].color",
+      "before": "#F4A340",
+      "after": "#F5AA4F",
+      "reason": "adjacent_layer_contrast"
+    }
+  ],
+  "max_generative_scenes": 2,
+  "duration_range": [
+    18,
+    24
+  ],
+  "total_duration": 24,
+  "review": {
+    "decision": "PASS",
+    "blocker_issues": [],
+    "minor_notes": [
+      "scene_03/04/05 use directional-activity diagram_labels (Na+ influx, Depolarization, K+ efflux, Repolarization); directional/result adjectives are somewhat redundant with captions and could be trimmed to neutral names, but captions carry the causal order and modality is correct so not blocking.",
+      "scene_01 uses an abstract 'Resting potential' label with a flat trace and a generic vertical axis; ensure no fabricated numeric axis ticks appear — 'invented axis values' is already forbidden, acceptable.",
+      "scene_05 is a recap with three simultaneous panels; it preserves geometry and phase order, acceptable within 24 s total; optional to drop if pacing feels crowded.",
+      "continuity_from_scene_id is null throughout, which is correct for PROGRAMMATIC_DIAGRAM. Generated links unchanged.",
+      "Layer-order and luminance normalizations are rendering details; not blockers."
+    ]
+  }
+}

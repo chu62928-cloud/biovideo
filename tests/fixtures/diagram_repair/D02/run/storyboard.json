@@ -1,0 +1,504 @@
+{
+  "fact_sheet_sha256": "cda57485047c0ab463a46a54ea0cbdc9d195044f3fbb9afce011c3716e092c0b",
+  "entity_style_guide": [
+    {
+      "entity": "cell wall",
+      "geometry": "rectangle outline, baseline 220x140 px, fixed aspect 11:7, centered",
+      "color": "#8C612E",
+      "layer_order": 1
+    },
+    {
+      "entity": "plasma membrane",
+      "geometry": "rounded rectangle following inner wall face",
+      "color": "#E8642C",
+      "layer_order": 2
+    },
+    {
+      "entity": "cytoplasm",
+      "geometry": "band between membrane and vacuole",
+      "color": "#F2C879",
+      "layer_order": 3
+    },
+    {
+      "entity": "central vacuole",
+      "geometry": "large rounded sac occupying most interior",
+      "color": "#2E7DD1",
+      "layer_order": 4
+    },
+    {
+      "entity": "solute particles",
+      "geometry": "small circles",
+      "color": "#7B3FA0"
+    },
+    {
+      "entity": "water molecules",
+      "geometry": "small diamonds",
+      "color": "#5FD3C4"
+    },
+    {
+      "entity": "extracellular fluid",
+      "geometry": "outer field surrounding wall",
+      "color": "#3A4E77"
+    },
+    {
+      "entity": "potted plant",
+      "geometry": "potted herbaceous plant with stems and leaves",
+      "color": "#3E8E41"
+    }
+  ],
+  "scenes": [
+    {
+      "title": "Osmosis across a semi-permeable membrane",
+      "design": "Opening: Rectangular cell with rigid wall, membrane near wall, and large blue central vacuole; fewer solute dots outside than inside.\nVisible action: Water diamonds move directionally across the membrane into the vacuole, driven by outside lower solute and inside higher solute.",
+      "modality_route": "PROGRAMMATIC_DIAGRAM",
+      "duration": 5,
+      "observable_contract": {
+        "claim_ids": [
+          "c1",
+          "c3"
+        ],
+        "initial_state": "Rectangular cell with rigid wall, membrane near wall, and large blue central vacuole; fewer solute dots outside than inside.",
+        "visible_action": "Water diamonds move directionally across the membrane into the vacuole, driven by outside lower solute and inside higher solute.",
+        "end_state": "Vacuole enlarged with membrane still close to the wall.",
+        "forbidden_errors": [
+          "no cell lysis",
+          "no solute measured values",
+          "no membrane detachment"
+        ]
+      },
+      "diagram_labels": [
+        "cell wall",
+        "plasma membrane",
+        "central vacuole",
+        "extracellular fluid"
+      ],
+      "visual_scale": "micro_cellular",
+      "states": [
+        {
+          "state_id": "s1",
+          "start": 0,
+          "end": 1.6666666666666665,
+          "condition_label": "lower solute outside",
+          "visual_state": "Outside field holds fewer solute particles than vacuole; water diamonds begin moving across membrane toward vacuole."
+        },
+        {
+          "state_id": "s2",
+          "start": 1.6666666666666665,
+          "end": 3.333333333333333,
+          "condition_label": "water enters cell",
+          "visual_state": "Water diamonds cross membrane into cytoplasm and vacuole; vacuole swells slightly."
+        },
+        {
+          "state_id": "s3",
+          "start": 3.333333333333333,
+          "end": 5,
+          "condition_label": "gradient equalizing",
+          "visual_state": "Vacuole enlarged, membrane still near wall; fewer net crossing particles."
+        }
+      ],
+      "captions": [
+        {
+          "text": "Osmosis: water diffuses across a semi-permeable membrane.",
+          "state_id": "s1",
+          "start": 0,
+          "end": 1.6666666666666665
+        },
+        {
+          "text": "Water follows its gradient toward higher solute.",
+          "state_id": "s2",
+          "start": 1.6666666666666665,
+          "end": 3.333333333333333
+        }
+      ],
+      "route_reason": "Microscopic membrane transport mechanism requires programmatic 2D cross-section with directional water flow.",
+      "entity_style_guide": [
+        {
+          "entity": "cell wall",
+          "geometry": "rectangle outline, baseline 220x140 px, fixed aspect 11:7, centered",
+          "color": "#8C612E",
+          "layer_order": 1
+        },
+        {
+          "entity": "plasma membrane",
+          "geometry": "rounded rectangle following inner wall face",
+          "color": "#E8642C",
+          "layer_order": 2
+        },
+        {
+          "entity": "cytoplasm",
+          "geometry": "band between membrane and vacuole",
+          "color": "#F2C879",
+          "layer_order": 3
+        },
+        {
+          "entity": "central vacuole",
+          "geometry": "large rounded sac occupying most interior",
+          "color": "#2E7DD1",
+          "layer_order": 4
+        },
+        {
+          "entity": "solute particles",
+          "geometry": "small circles",
+          "color": "#7B3FA0"
+        },
+        {
+          "entity": "extracellular fluid",
+          "geometry": "outer field surrounding wall",
+          "color": "#3A4E77"
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_01",
+      "start": 0,
+      "end": 5
+    },
+    {
+      "title": "Water uptake builds turgor against the wall",
+      "design": "Opening: Cell with wall fixed in place, membrane close to wall, and moderately filled blue vacuole; water diamonds entering.\nVisible action: Water diamonds flow inward while vacuole and membrane expand outward until membrane contacts the fixed wall, then outward force arrows appear.",
+      "modality_route": "PROGRAMMATIC_DIAGRAM",
+      "duration": 6,
+      "observable_contract": {
+        "claim_ids": [
+          "c2",
+          "c5"
+        ],
+        "initial_state": "Cell with wall fixed in place, membrane close to wall, and moderately filled blue vacuole; water diamonds entering.",
+        "visible_action": "Water diamonds flow inward while vacuole and membrane expand outward until membrane contacts the fixed wall, then outward force arrows appear.",
+        "end_state": "Membrane flush against unchanged wall, vacuole expanded, outward force arrows at wall.",
+        "forbidden_errors": [
+          "no lysis",
+          "no wall stretching",
+          "no shrinking cell"
+        ]
+      },
+      "diagram_labels": [
+        "cell wall",
+        "plasma membrane",
+        "central vacuole",
+        "water influx"
+      ],
+      "visual_scale": "micro_cellular",
+      "states": [
+        {
+          "state_id": "s1",
+          "start": 0,
+          "end": 2,
+          "condition_label": "sustained water influx",
+          "visual_state": "Water diamonds flow inward through membrane; vacuole and membrane begin expanding outward toward wall."
+        },
+        {
+          "state_id": "s2",
+          "start": 2,
+          "end": 4,
+          "condition_label": "membrane meets wall",
+          "visual_state": "Membrane presses flush against rigid wall; vacuole fills most of interior."
+        },
+        {
+          "state_id": "s3",
+          "start": 4,
+          "end": 6,
+          "condition_label": "turgor pressure",
+          "visual_state": "Membrane stays flush at wall; short outward force arrows appear at wall while vacuole remains expanded."
+        }
+      ],
+      "captions": [
+        {
+          "text": "Continued water uptake expands the vacuole.",
+          "state_id": "s1",
+          "start": 0,
+          "end": 2
+        },
+        {
+          "text": "The rigid wall limits expansion, creating turgor pressure.",
+          "state_id": "s2",
+          "start": 2,
+          "end": 4
+        }
+      ],
+      "route_reason": "Microscopic boundary flux plus flexible enclosure expansion against rigid limit must be shown programmatically.",
+      "entity_style_guide": [
+        {
+          "entity": "cell wall",
+          "geometry": "rectangle outline, baseline 220x140 px, fixed aspect 11:7, centered",
+          "color": "#8C612E",
+          "layer_order": 1
+        },
+        {
+          "entity": "plasma membrane",
+          "geometry": "rounded rectangle following inner wall face",
+          "color": "#E8642C",
+          "layer_order": 2
+        },
+        {
+          "entity": "cytoplasm",
+          "geometry": "band between membrane and vacuole",
+          "color": "#F2C879",
+          "layer_order": 3
+        },
+        {
+          "entity": "central vacuole",
+          "geometry": "large rounded sac occupying most interior",
+          "color": "#2E7DD1",
+          "layer_order": 4
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_02",
+      "start": 5,
+      "end": 11
+    },
+    {
+      "title": "Turgid plant supported by turgor pressure",
+      "design": "Opening: Potted herbaceous plant upright with leaves held out and stems straight.\nVisible action: Plant holds firm upright posture with only slight natural sway.",
+      "modality_route": "GENERATIVE_VISUAL",
+      "duration": 4,
+      "observable_contract": {
+        "claim_ids": [
+          "c2"
+        ],
+        "initial_state": "Potted herbaceous plant upright with leaves held out and stems straight.",
+        "visible_action": "Plant holds firm upright posture with only slight natural sway.",
+        "end_state": "Plant still upright and turgid.",
+        "forbidden_errors": [
+          "no wilting",
+          "no microscopic detail",
+          "no text in visual"
+        ]
+      },
+      "diagram_labels": [],
+      "visual_scale": "macro_organism",
+      "states": [
+        {
+          "state_id": "s1",
+          "start": 0,
+          "end": 2,
+          "condition_label": "turgor present",
+          "visual_state": "Potted plant upright with leaves held out, stems firm."
+        },
+        {
+          "state_id": "s2",
+          "start": 2,
+          "end": 4,
+          "condition_label": "supported posture",
+          "visual_state": "Plant remains upright, gently settling as leaves hold firm."
+        }
+      ],
+      "captions": [
+        {
+          "text": "Turgor pressure stiffens walls.",
+          "state_id": "s1",
+          "start": 0,
+          "end": 2
+        },
+        {
+          "text": "Nonwoody plants stay upright.",
+          "state_id": "s2",
+          "start": 2,
+          "end": 4
+        }
+      ],
+      "route_reason": "External posture of whole potted plant is natural macro organism view, distinct from microscopic mechanism.",
+      "entity_style_guide": [
+        {
+          "entity": "potted plant",
+          "geometry": "potted herbaceous plant with stems and leaves",
+          "color": "#3E8E41"
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_03",
+      "start": 11,
+      "end": 15,
+      "shared_appearance_lock": [
+        {
+          "entity": "potted plant",
+          "geometry": "potted herbaceous plant with stems and leaves",
+          "color": "#3E8E41"
+        }
+      ]
+    },
+    {
+      "title": "Hypertonic solution causes plasmolysis",
+      "design": "Opening: Cell with membrane flush at wall and large blue vacuole, matching the inherited turgid end pose; solute dots increase outside during the scene.\nVisible action: External solute count visibly rises; water diamonds then move outward while vacuole shrinks and membrane peels inward away from the fixed wall.",
+      "modality_route": "PROGRAMMATIC_DIAGRAM",
+      "duration": 5,
+      "observable_contract": {
+        "claim_ids": [
+          "c4"
+        ],
+        "initial_state": "Cell with membrane flush at wall and large blue vacuole, matching the inherited turgid pose; outside solute dots begin to increase.",
+        "visible_action": "External solute visibly rises; water diamonds move outward while vacuole shrinks and membrane peels inward away from the fixed wall.",
+        "end_state": "Shrunken vacuole with membrane detached from wall, wall outline unchanged.",
+        "forbidden_errors": [
+          "no cell shrinkage",
+          "no wall deformation",
+          "no lysis"
+        ]
+      },
+      "diagram_labels": [
+        "cell wall",
+        "plasma membrane",
+        "cytoplasm",
+        "central vacuole"
+      ],
+      "visual_scale": "micro_cellular",
+      "states": [
+        {
+          "state_id": "s1",
+          "start": 0,
+          "end": 1.5,
+          "condition_label": "solute rises outside",
+          "visual_state": "Membrane flush at unchanged wall with expanded vacuole; outside solute dots increase while water diamonds begin moving outward."
+        },
+        {
+          "state_id": "s2",
+          "start": 1.5,
+          "end": 3.5,
+          "condition_label": "higher solute outside",
+          "visual_state": "Outside field holds more solute particles than vacuole; water diamonds move outward across membrane."
+        },
+        {
+          "state_id": "s3",
+          "start": 3.5,
+          "end": 5,
+          "condition_label": "plasmolysis",
+          "visual_state": "Vacuole shrinks; membrane pulls inward, detaching from the wall while wall shape stays fixed; membrane clearly constricted around shrunken vacuole."
+        }
+      ],
+      "captions": [
+        {
+          "text": "Outside solute rises, making the fluid hypertonic.",
+          "state_id": "s1",
+          "start": 0,
+          "end": 1.5
+        },
+        {
+          "text": "Water leaves; the membrane detaches from the wall: plasmolysis.",
+          "state_id": "s3",
+          "start": 3.5,
+          "end": 5
+        }
+      ],
+      "route_reason": "Microscopic membrane detachment and cytoplasm constriction are programmatic cross-section mechanisms.",
+      "entity_style_guide": [
+        {
+          "entity": "cell wall",
+          "geometry": "rectangle outline, baseline 220x140 px, fixed aspect 11:7, centered",
+          "color": "#8C612E",
+          "layer_order": 1
+        },
+        {
+          "entity": "plasma membrane",
+          "geometry": "rounded rectangle following inner wall face",
+          "color": "#E8642C",
+          "layer_order": 2
+        },
+        {
+          "entity": "cytoplasm",
+          "geometry": "band between membrane and vacuole",
+          "color": "#F2C879",
+          "layer_order": 3
+        },
+        {
+          "entity": "central vacuole",
+          "geometry": "large rounded sac occupying most interior",
+          "color": "#2E7DD1",
+          "layer_order": 4
+        },
+        {
+          "entity": "solute particles",
+          "geometry": "small circles",
+          "color": "#7B3FA0"
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_04",
+      "start": 15,
+      "end": 20
+    },
+    {
+      "title": "Wilting as turgor is lost",
+      "design": "Opening: Potted plant with leaves slightly drooping and stems beginning to bend.\nVisible action: Leaves droop progressively downward and stems sag under one dominant downward movement.",
+      "modality_route": "GENERATIVE_VISUAL",
+      "duration": 4,
+      "observable_contract": {
+        "claim_ids": [
+          "c2",
+          "c4"
+        ],
+        "initial_state": "Potted plant with leaves slightly drooping and stems beginning to bend.",
+        "visible_action": "Leaves droop progressively downward and stems sag under one dominant downward movement.",
+        "end_state": "Clearly wilted plant with drooping leaves and sagging stems.",
+        "forbidden_errors": [
+          "no microscopic detail",
+          "no text in visual",
+          "no upright recovery"
+        ]
+      },
+      "diagram_labels": [],
+      "visual_scale": "macro_organism",
+      "states": [
+        {
+          "state_id": "s1",
+          "start": 0,
+          "end": 1.3333333333333333,
+          "condition_label": "turgor lost",
+          "visual_state": "Plant leaves begin drooping, stems bending."
+        },
+        {
+          "state_id": "s2",
+          "start": 1.3333333333333333,
+          "end": 4,
+          "condition_label": "wilted posture",
+          "visual_state": "Leaves droop downward and stems sag."
+        }
+      ],
+      "captions": [
+        {
+          "text": "Losing turgor pressure, the plant wilts.",
+          "state_id": "s1",
+          "start": 0,
+          "end": 1.3333333333333333
+        }
+      ],
+      "route_reason": "Whole-plant external posture change is natural macro action; must be separate from microscopic diagram.",
+      "entity_style_guide": [
+        {
+          "entity": "potted plant",
+          "geometry": "potted herbaceous plant with stems and leaves",
+          "color": "#3E8E41"
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_05",
+      "start": 20,
+      "end": 24,
+      "shared_appearance_lock": [
+        {
+          "entity": "potted plant",
+          "geometry": "potted herbaceous plant with stems and leaves",
+          "color": "#3E8E41"
+        }
+      ]
+    }
+  ],
+  "normalizations": [],
+  "max_generative_scenes": 2,
+  "duration_range": [
+    18,
+    24
+  ],
+  "total_duration": 24,
+  "review": {
+    "decision": "PASS",
+    "blocker_issues": [],
+    "minor_notes": [
+      "Scene 4 continuity: continuity_from_scene_id is null (correct for PROGRAMMATIC_DIAGRAM); the opening pose paraphrases scene 2's turgid end (membrane flush at wall, expanded vacuole) and the external solute rise precedes membrane detachment, so causal order is preserved.",
+      "Scene 2: outward force arrows appear only after membrane contacts the wall (turgor as response to stretch limit), consistent with driver-before-response ordering.",
+      "Scene 1→2 water influx is sustained across shots; vacuole expansion precedes membrane-wall contact, correct phase order.",
+      "Optional timing phrasing (e.g., solute rise within first ~1.5 s) and precise arrow/styling are rendering details, not blockers.",
+      "Macro shots are dedicated GENERATIVE_VISUAL with one dominant movement each (upright hold; wilting droop), within max_generative_scenes=2; microscopic mechanisms correctly kept in PROGRAMMATIC_DIAGRAM.",
+      "Gradient directions verified: hypotonic outside → inward flow (scenes 1–2); hypertonic outside → outward flow (scene 4), matching frozen facts."
+    ]
+  }
+}

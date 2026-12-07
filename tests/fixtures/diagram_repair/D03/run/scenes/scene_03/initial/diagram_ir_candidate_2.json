@@ -1,0 +1,135 @@
+{
+  "archetype": "split_membrane",
+  "orientation": "horizontal",
+  "compartments": [
+    {
+      "id": "extracellular_fluid",
+      "label": "Extracellular fluid",
+      "color": "#376AAD"
+    },
+    {
+      "id": "cytoplasm",
+      "label": "Cytoplasm",
+      "color": "#546B82"
+    }
+  ],
+  "barrier": {
+    "id": "barrier_1",
+    "label": "Plasma membrane",
+    "color": "#2D7A5E",
+    "style": "bilayer"
+  },
+  "channels": [
+    {
+      "id": "channel_na",
+      "label": "Na+ channel",
+      "color": "#8C52D6",
+      "initial_gate": "open"
+    },
+    {
+      "id": "channel_kv",
+      "label": "K+ channel",
+      "color": "#E2901E",
+      "initial_gate": "closed"
+    }
+  ],
+  "particle_populations": [
+    {
+      "id": "k_ion",
+      "label": "K+",
+      "shape": "triangle",
+      "color": "#4FC3E8",
+      "host_id": "cytoplasm",
+      "count": 12,
+      "permeant": true
+    },
+    {
+      "id": "na_ion",
+      "label": "Na+",
+      "shape": "circle",
+      "color": "#E8534A",
+      "host_id": "cytoplasm",
+      "count": 6,
+      "permeant": false
+    }
+  ],
+  "events": [
+    {
+      "id": "close_na",
+      "type": "gate_change",
+      "channel_id": "channel_na",
+      "to_gate": "closed",
+      "start_frac": 0.0,
+      "end_frac": 0.1
+    },
+    {
+      "id": "open_kv",
+      "type": "gate_change",
+      "channel_id": "channel_kv",
+      "to_gate": "open",
+      "start_frac": 0.25,
+      "end_frac": 0.35
+    },
+    {
+      "id": "k_efflux_1",
+      "type": "flux",
+      "species_id": "k_ion",
+      "from_host": "cytoplasm",
+      "to_host": "extracellular_fluid",
+      "count": 4,
+      "waves": 2,
+      "through_channel": "channel_kv",
+      "start_frac": 0.35,
+      "end_frac": 0.6
+    },
+    {
+      "id": "k_efflux_2",
+      "type": "flux",
+      "species_id": "k_ion",
+      "from_host": "cytoplasm",
+      "to_host": "extracellular_fluid",
+      "count": 4,
+      "waves": 2,
+      "through_channel": "channel_kv",
+      "start_frac": 0.6,
+      "end_frac": 0.9
+    }
+  ],
+  "callouts": [
+    {
+      "target_id": "channel_na",
+      "text": "Na+ closed",
+      "appear_frac": 0.1
+    },
+    {
+      "target_id": "channel_kv",
+      "text": "K+ open",
+      "appear_frac": 0.35
+    },
+    {
+      "target_id": "cytoplasm",
+      "text": "K+ reduced",
+      "appear_frac": 0.9
+    }
+  ],
+  "state_trace": {
+    "label": "Repolarization trace",
+    "color": "#F2D24B",
+    "baseline_level": 0.1,
+    "reference_levels": [],
+    "segments": [
+      {
+        "start_frac": 0.0,
+        "end_frac": 0.25,
+        "start_level": 1.0,
+        "end_level": 1.0
+      },
+      {
+        "start_frac": 0.25,
+        "end_frac": 1.0,
+        "start_level": 1.0,
+        "end_level": 0.15
+      }
+    ]
+  }
+}

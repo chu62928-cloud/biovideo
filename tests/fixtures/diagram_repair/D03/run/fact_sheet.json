@@ -1,0 +1,78 @@
+{
+  "claims": [
+    {
+      "id": "C1",
+      "statement": "At rest, the neuron membrane potential is about -70 mV, maintained by high intracellular K+ and high extracellular Na+, with greater K+ permeability dominating the resting potential.",
+      "passage_id": "7",
+      "source_url": "https://openstax.org/books/biology-2e/pages/35-2-how-neurons-communicate",
+      "evidence_id": "E_567764ed1548",
+      "location": "paragraph_6",
+      "support": "A neuron at rest is negatively charged: the inside of a cell is approximately 70 millivolts more negative than the outside (−70 mV, note that this number varies by neuron type and by species). This voltage is called the resting membrane potential; it is caused by differences in the concentrations of ions inside and outside the cell. If the membrane were equally permeable to all ions, each type of ion would flow across the membrane and the system would reach equilibrium. Because ions cannot simply cross the membrane at will, there are different concentrations of several ions inside and outside the cell, as shown in Table 35.1 . The difference in the number of positively charged potassium ions (K + ) inside and outside the cell dominates the resting membrane potential ( Figure 35.10 ). When the membrane is at rest, K + ions accumulate inside the cell due to the activity of the Na/K pump, driving both ions against their concentration gradient. The negative resting membrane potential is created and maintained by increasing the concentration of cations outside the cell (in the extracellular fluid) relative to inside the cell (in the cytoplasm). The negative charge within the cell is created by the cell membrane being more permeable to potassium ion movement than sodium ion movement. In neurons, potassium ions are maintained at high concentrations within the cell while sodium ions are maintained at high concentrations outside of the cell. The cell possesses potassium and sodium leakage channels that allow the two cations to diffuse down their concentration gradient. However, the "
+    },
+    {
+      "id": "C2",
+      "statement": "A stimulus depolarizes the membrane to threshold (-55 mV), at which point voltage-gated Na+ channels open and Na+ rushes into the cell, causing rapid depolarization to about +30 to +40 mV.",
+      "passage_id": "11",
+      "source_url": "https://openstax.org/books/anatomy-and-physiology-2e/pages/12-4-the-action-potential",
+      "evidence_id": "E_3e53e0487b70",
+      "location": "paragraph_31",
+      "support": "A third type of channel that is an important part of depolarization in the action potential is the voltage-gated Na + channel. The channels that start depolarizing the membrane because of a stimulus help the cell to depolarize from -70 mV to -55 mV. Once the membrane reaches that voltage, the voltage-gated Na + channels open. This is what is known as the threshold. Any depolarization that does not change the membrane potential to -55 mV or higher will not reach threshold and thus will not result in an action potential. Also, any stimulus that depolarizes the membrane to -55 mV or beyond will cause a large number of channels to open and an action potential will be initiated."
+    },
+    {
+      "id": "C3",
+      "statement": "Na+ influx is driven by the concentration gradient (Na+ higher outside), and the positive charge makes the inside less negative, which is depolarization.",
+      "passage_id": "2",
+      "source_url": "https://openstax.org/books/anatomy-and-physiology-2e/pages/12-4-the-action-potential",
+      "evidence_id": "E_3e53e0487b70",
+      "location": "paragraph_23",
+      "support": "This starts with a channel opening for Na + in the membrane. Because the concentration of Na + is higher outside the cell than inside the cell by a factor of 10, ions will rush into the cell that are driven largely by the concentration gradient. Because sodium is a positively charged ion, it will change the relative voltage immediately inside the cell relative to immediately outside. The resting potential is the state of the membrane at a voltage of -70 mV, so the sodium cation entering the cell will cause it to become less negative. This is known as depolarization , meaning the membrane potential moves toward zero."
+    },
+    {
+      "id": "C4",
+      "statement": "As the membrane depolarizes, voltage-gated K+ channels open (with a delay), allowing K+ efflux that returns the membrane potential toward the resting -70 mV, which is repolarization.",
+      "passage_id": "8",
+      "source_url": "https://openstax.org/books/anatomy-and-physiology-2e/pages/12-4-the-action-potential",
+      "evidence_id": "E_3e53e0487b70",
+      "location": "paragraph_25",
+      "support": "As the membrane potential reaches +30 mV, other voltage-gated channels are opening in the membrane. These channels are specific for the potassium ion. A concentration gradient acts on K + , as well. As K + starts to leave the cell, taking a positive charge with it, the membrane potential begins to move back toward its resting voltage. This is called repolarization , meaning that the membrane voltage moves back toward the -70 mV value of the resting membrane potential."
+    },
+    {
+      "id": "C5",
+      "statement": "Action potentials are all-or-none: reaching threshold triggers a complete depolarization to a fixed peak, and stronger stimuli do not produce larger action potentials.",
+      "passage_id": "12",
+      "source_url": "https://openstax.org/books/anatomy-and-physiology-2e/pages/12-4-the-action-potential",
+      "evidence_id": "E_3e53e0487b70",
+      "location": "paragraph_32",
+      "support": "Because of the threshold, the action potential can be likened to a digital event—it either happens or it does not. If the threshold is not reached, then no action potential occurs. If depolarization reaches -55 mV, then the action potential continues and runs all the way to +30 mV, at which K + causes repolarization, including the hyperpolarizing overshoot. Also, those changes are the same for every action potential, which means that once the threshold is reached, the exact same thing happens. A stronger stimulus, which might depolarize the membrane well past threshold, will not make a “bigger” action potential. Action potentials are “all or none.” Either the membrane reaches the threshold and everything occurs as described above, or the membrane does not reach the threshold and nothing else happens. All action potentials peak at the same voltage (+30 mV), so one action potential is not bigger than another. Stronger stimuli will initiate multiple action potentials more quickly, but the individual signals are not bigger. Thus, for example, you will not feel a greater sensation of pain, or have a stronger muscle contraction, because of the size of the action potential because they are not different sizes."
+    }
+  ],
+  "learning_objectives": [
+    "Describe the resting membrane potential and the ion concentration differences that maintain it.",
+    "Explain how a stimulus reaching threshold opens voltage-gated Na+ channels and causes Na+ influx and depolarization.",
+    "Explain how voltage-gated K+ channels open and K+ efflux causes repolarization back toward the resting potential.",
+    "State that action potentials are all-or-none events once threshold is reached."
+  ],
+  "forbidden_outcomes": [],
+  "allowed_simplifications": [
+    "Optional background: hyperpolarizing overshoot after repolarization may be mentioned as context but need not be depicted.",
+    "Optional background: propagation along the axon (continuous or saltatory conduction) may be mentioned as context but is not required."
+  ],
+  "verified": true,
+  "review": {
+    "decision": "PASS",
+    "passed_ids": [
+      "C1",
+      "C2",
+      "C3",
+      "C4",
+      "C5"
+    ],
+    "blocking_reason": "",
+    "research_gap": {
+      "missing_mechanisms": [],
+      "source_mismatch_reason": "",
+      "suggested_action": "",
+      "evidence_sufficient_for_repair": true
+    }
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "claims": [
+    {
+      "id": "c1",
+      "statement": "Osmosis is the diffusion of water across a semi-permeable membrane driven by an imbalance in solute concentration (osmotic pressure) between the two sides.",
+      "passage_id": "4",
+      "source_url": "https://openstax.org/books/biology-2e/pages/41-1-osmoregulation-and-osmotic-balance",
+      "evidence_id": "E_68436786d658",
+      "location": "paragraph_1",
+      "support": "Osmosis is the diffusion of water across a membrane in response to osmotic pressure caused by an imbalance of molecules on either side of the membrane. Osmoregulation is the process of maintenance of salt and water balance ( osmotic balance ) across membranes within the body’s fluids, which are composed of water, plus electrolytes and non-electrolytes. An electrolyte is a solute that dissociates into ions when dissolved in water. A non-electrolyte , in contrast, doesn’t dissociate into ions during water dissolution. Both electrolytes and non-electrolytes contribute to the osmotic balance. The body’s fluids include blood plasma, the cytosol within cells, and interstitial fluid, the fluid that exists in the spaces between cells and tissues of the body. The membranes of the body (such as the pleural, serous, and cell membranes) are semi-permeable membranes . Semi-permeable membranes are permeable (or permissive) to certain types of solutes and water. Solutions on two sides of a semi-permeable membrane tend to equalize in solute concentration by movement of solutes and/or water across the membrane. As seen in Figure 41.2 , a cell placed in water tends to swell due to gain of water from the hypotonic or “low salt” environment. A cell placed in a solution with higher salt concentration, on the other hand, tends to make the membrane shrivel up due to loss of water into the hypertonic or “high salt” environment. Isotonic cells have an equal concentration of solutes inside and outside the cell; this equalizes the osmotic pressure on either side of the cell membrane which is a semi-p"
+    },
+    {
+      "id": "c2",
+      "statement": "Because plant cytoplasm is slightly hypertonic to its environment, water enters the cell by osmosis, and the rigid cell wall limits membrane expansion so the cell does not lyse; the resulting pressure is turgor pressure, which stiffens the wall and supports nonwoody plants.",
+      "passage_id": "1",
+      "source_url": "https://openstax.org/books/biology-2e/pages/5-2-passive-transport",
+      "evidence_id": "E_bc51b24509d1",
+      "location": "paragraph_36",
+      "support": "Various living things have ways of controlling the effects of osmosis—a mechanism we call osmoregulation. Some organisms, such as plants, fungi, bacteria, and some protists, have cell walls that surround the plasma membrane and prevent cell lysis in a hypotonic solution. The plasma membrane can only expand to the cell wall's limit, so the cell will not lyse. The cytoplasm in plants is always slightly hypertonic to the cellular environment, and water will always enter a cell if water is available. This water inflow produces turgor pressure, which stiffens the plant's cell walls ( Figure 5.13 ). In nonwoody plants, turgor pressure supports the plant. Conversely, if you do not water the plant, the extracellular fluid will become hypertonic, causing water to leave the cell. In this condition, the cell does not shrink because the cell wall is not flexible. However, the cell membrane detaches from the wall and constricts the cytoplasm. We call this plasmolysis . Plants lose turgor pressure in this condition and wilt ( Figure 5.14 )."
+    },
+    {
+      "id": "c3",
+      "statement": "In a hypotonic solution the extracellular fluid has lower osmolarity than the cytoplasm, so water follows its gradient and enters the cell.",
+      "passage_id": "12",
+      "source_url": "https://openstax.org/books/biology-2e/pages/5-2-passive-transport",
+      "evidence_id": "E_bc51b24509d1",
+      "location": "paragraph_27",
+      "support": "Scientists use three terms—hypotonic, isotonic, and hypertonic—to relate the cell's osmolarity to the extracellular fluid's osmolarity that contains the cells. In a hypotonic situation, the extracellular fluid has lower osmolarity than the fluid inside the cell, and water enters the cell. (In living systems, the point of reference is always the cytoplasm, so the prefix hypo - means that the extracellular fluid has a lower solute concentration, or a lower osmolarity, than the cell cytoplasm.) It also means that the extracellular fluid has a higher water concentration in the solution than does the cell. In this situation, water will follow its concentration gradient and enter the cell."
+    },
+    {
+      "id": "c4",
+      "statement": "When the extracellular fluid becomes hypertonic, as in an unwatered plant, water leaves the cell; the cell wall is inflexible so the cell does not shrink, but the plasma membrane detaches from the wall and constricts the cytoplasm, a condition called plasmolysis in which the plant loses turgor pressure and wilts.",
+      "passage_id": "1",
+      "source_url": "https://openstax.org/books/biology-2e/pages/5-2-passive-transport",
+      "evidence_id": "E_bc51b24509d1",
+      "location": "paragraph_36",
+      "support": "Various living things have ways of controlling the effects of osmosis—a mechanism we call osmoregulation. Some organisms, such as plants, fungi, bacteria, and some protists, have cell walls that surround the plasma membrane and prevent cell lysis in a hypotonic solution. The plasma membrane can only expand to the cell wall's limit, so the cell will not lyse. The cytoplasm in plants is always slightly hypertonic to the cellular environment, and water will always enter a cell if water is available. This water inflow produces turgor pressure, which stiffens the plant's cell walls ( Figure 5.13 ). In nonwoody plants, turgor pressure supports the plant. Conversely, if you do not water the plant, the extracellular fluid will become hypertonic, causing water to leave the cell. In this condition, the cell does not shrink because the cell wall is not flexible. However, the cell membrane detaches from the wall and constricts the cytoplasm. We call this plasmolysis . Plants lose turgor pressure in this condition and wilt ( Figure 5.14 )."
+    },
+    {
+      "id": "c5",
+      "statement": "A plant can raise cytoplasmic solute concentration, lowering solute potential and total water potential so water moves in by osmosis and pressure potential (turgor) rises.",
+      "passage_id": "13",
+      "source_url": "https://openstax.org/books/biology-2e/pages/30-5-transport-of-water-and-solutes-in-plants",
+      "evidence_id": "E_bd79fda48817",
+      "location": "paragraph_13",
+      "support": "A plant can manipulate Ψ p via its ability to manipulate Ψ s and by the process of osmosis. If a plant cell increases the cytoplasmic solute concentration, Ψ s will decline, Ψ total will decline, the ΔΨ between the cell and the surrounding tissue will decline, water will move into the cell by osmosis, and Ψ p will increase. Ψ p is also under indirect plant control via the opening and closing of stomata. Stomatal openings allow water to evaporate from the leaf, reducing Ψ p and Ψ total of the leaf and increasing Ψ between the water in the leaf and the petiole, thereby allowing water to flow from the petiole into the leaf."
+    }
+  ],
+  "learning_objectives": [
+    "Explain how osmosis moves water across a semi-permeable membrane down its concentration gradient.",
+    "Describe how water uptake generates turgor pressure and how the rigid cell wall prevents lysis in a hypotonic environment.",
+    "Explain how a hypertonic extracellular solution causes water loss, plasmolysis, loss of turgor pressure, and wilting."
+  ],
+  "forbidden_outcomes": [],
+  "allowed_simplifications": [
+    "Optional background: transpiration-driven water loss and cohesion–tension sap ascent may be mentioned only as context for wilting and need not be depicted."
+  ],
+  "verified": true,
+  "review": {
+    "decision": "PASS",
+    "passed_ids": [
+      "c1",
+      "c2",
+      "c3",
+      "c4",
+      "c5"
+    ],
+    "blocking_reason": "",
+    "research_gap": {
+      "missing_mechanisms": [],
+      "source_mismatch_reason": "",
+      "suggested_action": "",
+      "evidence_sufficient_for_repair": true
+    }
+  }
+}

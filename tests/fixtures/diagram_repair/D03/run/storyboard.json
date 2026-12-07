@@ -1,0 +1,612 @@
+{
+  "fact_sheet_sha256": "0299e2debf32e9b078c5af02aa1a5fb8c467185e82f3e5cbd8d954b698347eb2",
+  "entity_style_guide": [
+    {
+      "entity": "Extracellular fluid",
+      "geometry": "rectangle filling frame, frame-locked, baseline width 100 height 30 units, top band",
+      "color": "#376AAD",
+      "layer_order": 1
+    },
+    {
+      "entity": "Axon plasma membrane (lipid bilayer)",
+      "geometry": "horizontal rigid double-line slab, frame-locked, baseline width 100 height 8 units, centered",
+      "color": "#2D7A5E",
+      "layer_order": 2
+    },
+    {
+      "entity": "Cytoplasm",
+      "geometry": "rectangle filling frame, frame-locked, baseline width 100 height 62 units, bottom band",
+      "color": "#546B82",
+      "layer_order": 3
+    },
+    {
+      "entity": "Voltage-gated Na+ channel",
+      "geometry": "transmembrane pore spanning bilayer, purple",
+      "color": "#8C52D6",
+      "layer_order": 4
+    },
+    {
+      "entity": "Voltage-gated K+ channel",
+      "geometry": "transmembrane pore spanning bilayer, yellow-orange",
+      "color": "#E2901E",
+      "layer_order": 5
+    },
+    {
+      "entity": "Na+ ion",
+      "geometry": "small filled circle",
+      "color": "#E8534A",
+      "layer_order": 6
+    },
+    {
+      "entity": "K+ ion",
+      "geometry": "small filled triangle",
+      "color": "#4FC3E8",
+      "layer_order": 7
+    },
+    {
+      "entity": "Action potential curve",
+      "geometry": "single-line spike graph of membrane potential versus time, resting low, threshold mark, fixed peak",
+      "color": "#F2D24B",
+      "layer_order": 8
+    }
+  ],
+  "scenes": [
+    {
+      "title": "Resting membrane state",
+      "design": "Programmatic cross-section: extracellular band above, rigid bilayer slab centered, cytoplasm below. Na+ circles concentrated outside, K+ triangles concentrated inside, purple Na+ channels closed, yellow-orange K+ channels closed. A small blue leakage channel dominates K+ exit, with net efflux arrow K+ outward; impermeant anions fixed inside. A yellow potential trace sits at low baseline at right.",
+      "modality_route": "PROGRAMMATIC_DIAGRAM",
+      "duration": 6,
+      "observable_contract": {
+        "claim_ids": [
+          "C1"
+        ],
+        "initial_state": "Extracellular band above a rigid green bilayer; Na+ circles mostly outside, K+ triangles mostly inside; Na+ and K+ channels closed; yellow trace low at baseline.",
+        "visible_action": "K+ triangles leak outward through small blue channels; stationary interior ions remain; the yellow trace holds a flat low line.",
+        "end_state": "Same layout with gradients maintained and the trace still flat at baseline.",
+        "forbidden_errors": [
+          "no voltage-gated channels open",
+          "no threshold or spike",
+          "no invented numeric axes"
+        ]
+      },
+      "diagram_labels": [
+        "Extracellular fluid",
+        "Plasma membrane",
+        "Cytoplasm",
+        "Resting potential trace"
+      ],
+      "visual_scale": "micro_cellular",
+      "states": [
+        {
+          "state_id": "S1",
+          "start": 0,
+          "end": 2.5,
+          "condition_label": "Resting, K+ permeability dominates",
+          "visual_state": "Extracellular band above a rigid green bilayer; Na+ circles mostly outside, K+ triangles mostly inside; Na+ and K+ channels closed; yellow trace low at baseline."
+        },
+        {
+          "state_id": "S2",
+          "start": 2.5,
+          "end": 4.0,
+          "condition_label": "Steady ion gradients held",
+          "visual_state": "Extracellular band above a rigid green bilayer; Na+ circles mostly outside, K+ triangles mostly inside; voltage-gated channels closed; yellow trace flat at baseline."
+        },
+        {
+          "state_id": "S3",
+          "start": 4.0,
+          "end": 6.0,
+          "condition_label": "Negative interior at rest",
+          "visual_state": "K+ triangles continue leaking outward through small blue channels; interior ions stationary; yellow trace holds a flat low line at baseline."
+        }
+      ],
+      "captions": [
+        {
+          "text": "At rest the inside is negative, about -70 mV.",
+          "state_id": "S1",
+          "start": 0,
+          "end": 2.5
+        },
+        {
+          "text": "High K+ inside and high Na+ outside.",
+          "state_id": "S2",
+          "start": 2.5,
+          "end": 4.0
+        },
+        {
+          "text": "K+ leakage keeps the resting potential.",
+          "state_id": "S3",
+          "start": 4.0,
+          "end": 6.0
+        }
+      ],
+      "route_reason": "Microscopic resting membrane with ion gradients and permeability must be a diagram.",
+      "entity_style_guide": [
+        {
+          "entity": "Extracellular fluid",
+          "geometry": "rectangle filling frame, frame-locked, baseline width 100 height 30 units, top band",
+          "color": "#376AAD",
+          "layer_order": 1
+        },
+        {
+          "entity": "Axon plasma membrane (lipid bilayer)",
+          "geometry": "horizontal rigid double-line slab, frame-locked, baseline width 100 height 8 units, centered",
+          "color": "#2D7A5E",
+          "layer_order": 2
+        },
+        {
+          "entity": "Cytoplasm",
+          "geometry": "rectangle filling frame, frame-locked, baseline width 100 height 62 units, bottom band",
+          "color": "#546B82",
+          "layer_order": 3
+        },
+        {
+          "entity": "Voltage-gated Na+ channel",
+          "geometry": "transmembrane pore spanning bilayer, purple",
+          "color": "#8C52D6",
+          "layer_order": 4
+        },
+        {
+          "entity": "Voltage-gated K+ channel",
+          "geometry": "transmembrane pore spanning bilayer, yellow-orange",
+          "color": "#E2901E",
+          "layer_order": 5
+        },
+        {
+          "entity": "Na+ ion",
+          "geometry": "small filled circle",
+          "color": "#E8534A",
+          "layer_order": 6
+        },
+        {
+          "entity": "K+ ion",
+          "geometry": "small filled triangle",
+          "color": "#4FC3E8",
+          "layer_order": 7
+        },
+        {
+          "entity": "Action potential curve",
+          "geometry": "single-line spike graph of membrane potential versus time, resting low, threshold mark, fixed peak",
+          "color": "#F2D24B",
+          "layer_order": 8
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_01",
+      "start": 0,
+      "end": 6
+    },
+    {
+      "title": "Threshold and Na+ channel opening",
+      "design": "Same cross-section and frame. A stimulus pulse nudges the yellow trace up to the threshold mark; purple Na+ channels visibly open. Na+ circles stream inward across the bilayer while K+ triangles remain mostly inside.",
+      "modality_route": "PROGRAMMATIC_DIAGRAM",
+      "duration": 6,
+      "observable_contract": {
+        "claim_ids": [
+          "C2",
+          "C3",
+          "C5"
+        ],
+        "initial_state": "Rigid green bilayer with closed purple Na+ channels and closed yellow-orange K+ channels; Na+ circles dense outside, K+ triangles dense inside; yellow trace low.",
+        "visible_action": "Trace rises to the threshold mark; purple channels open and Na+ circles flow inward; the trace climbs steeply.",
+        "end_state": "Na+ channels open, many Na+ circles now inside, trace near its fixed peak.",
+        "forbidden_errors": [
+          "no K+ efflux yet",
+          "no oversized larger action potential",
+          "no invented axis numbers"
+        ]
+      },
+      "diagram_labels": [
+        "Extracellular fluid",
+        "Plasma membrane",
+        "Cytoplasm",
+        "Threshold mark"
+      ],
+      "visual_scale": "micro_cellular",
+      "states": [
+        {
+          "state_id": "T1",
+          "start": 0,
+          "end": 1.5,
+          "condition_label": "Stimulus raises potential to threshold",
+          "visual_state": "Rigid green bilayer with closed purple Na+ channels and closed yellow-orange K+ channels; Na+ circles dense outside, K+ triangles dense inside; yellow trace low."
+        },
+        {
+          "state_id": "T2",
+          "start": 1.5,
+          "end": 3.0,
+          "condition_label": "Voltage-gated Na+ channels open",
+          "visual_state": "Purple Na+ channels open; Na+ circles begin crossing the bilayer inward; yellow trace at threshold mark."
+        },
+        {
+          "state_id": "T3",
+          "start": 3.0,
+          "end": 6.0,
+          "condition_label": "Na+ influx drives depolarization",
+          "visual_state": "Na+ circles stream inward through open purple channels; K+ triangles stay inside; yellow trace climbs steeply toward fixed peak."
+        }
+      ],
+      "captions": [
+        {
+          "text": "A stimulus depolarizes the membrane.",
+          "state_id": "T1",
+          "start": 0,
+          "end": 1.5
+        },
+        {
+          "text": "At threshold, voltage-gated Na+ channels open.",
+          "state_id": "T2",
+          "start": 1.5,
+          "end": 3.0
+        },
+        {
+          "text": "Na+ rushes in down its gradient.",
+          "state_id": "T3",
+          "start": 3.0,
+          "end": 6.0
+        }
+      ],
+      "route_reason": "Microscopic channel gating and cation influx must be shown as a diagram.",
+      "entity_style_guide": [
+        {
+          "entity": "Extracellular fluid",
+          "geometry": "rectangle filling frame, frame-locked, baseline width 100 height 30 units, top band",
+          "color": "#376AAD",
+          "layer_order": 1
+        },
+        {
+          "entity": "Axon plasma membrane (lipid bilayer)",
+          "geometry": "horizontal rigid double-line slab, frame-locked, baseline width 100 height 8 units, centered",
+          "color": "#2D7A5E",
+          "layer_order": 2
+        },
+        {
+          "entity": "Cytoplasm",
+          "geometry": "rectangle filling frame, frame-locked, baseline width 100 height 62 units, bottom band",
+          "color": "#546B82",
+          "layer_order": 3
+        },
+        {
+          "entity": "Voltage-gated Na+ channel",
+          "geometry": "transmembrane pore spanning bilayer, purple",
+          "color": "#8C52D6",
+          "layer_order": 4
+        },
+        {
+          "entity": "Voltage-gated K+ channel",
+          "geometry": "transmembrane pore spanning bilayer, yellow-orange",
+          "color": "#E2901E",
+          "layer_order": 5
+        },
+        {
+          "entity": "Na+ ion",
+          "geometry": "small filled circle",
+          "color": "#E8534A",
+          "layer_order": 6
+        },
+        {
+          "entity": "K+ ion",
+          "geometry": "small filled triangle",
+          "color": "#4FC3E8",
+          "layer_order": 7
+        },
+        {
+          "entity": "Action potential curve",
+          "geometry": "single-line spike graph of membrane potential versus time, resting low, threshold mark, fixed peak",
+          "color": "#F2D24B",
+          "layer_order": 8
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_02",
+      "start": 6,
+      "end": 12
+    },
+    {
+      "title": "K+ channel opening and repolarization",
+      "design": "Same cross-section and frame. With the trace at its fixed peak, purple Na+ channels close and yellow-orange K+ channels open; K+ triangles flow outward through the bilayer while the trace descends back toward baseline.",
+      "modality_route": "PROGRAMMATIC_DIAGRAM",
+      "duration": 6,
+      "observable_contract": {
+        "claim_ids": [
+          "C4",
+          "C5",
+          "C2"
+        ],
+        "initial_state": "Purple Na+ channels open, trace at its fixed peak, K+ triangles dense inside, yellow-orange channels closed.",
+        "visible_action": "Na+ channels close; yellow-orange K+ channels open and K+ triangles exit outward; the trace descends smoothly toward baseline.",
+        "end_state": "K+ channels open, K+ reduced inside, trace near the resting baseline.",
+        "forbidden_errors": [
+          "no larger-than-fixed peak",
+          "no invented axis values",
+          "no stale open-Na+ label"
+        ]
+      },
+      "diagram_labels": [
+        "Extracellular fluid",
+        "Plasma membrane",
+        "Cytoplasm",
+        "Repolarization trace"
+      ],
+      "visual_scale": "micro_cellular",
+      "states": [
+        {
+          "state_id": "R1",
+          "start": 0,
+          "end": 1.5,
+          "condition_label": "Peak reached, Na+ channels close",
+          "visual_state": "Purple Na+ channels open, trace at its fixed peak, K+ triangles dense inside, yellow-orange channels closed."
+        },
+        {
+          "state_id": "R2",
+          "start": 1.5,
+          "end": 3.5,
+          "condition_label": "Voltage-gated K+ channels open",
+          "visual_state": "Yellow-orange K+ channels open; K+ triangles begin crossing bilayer outward; purple Na+ channels closed; trace at fixed peak."
+        },
+        {
+          "state_id": "R3",
+          "start": 3.5,
+          "end": 6.0,
+          "condition_label": "K+ efflux returns to resting potential",
+          "visual_state": "K+ triangles flow outward through open yellow-orange channels; K+ reduced inside; yellow trace descends smoothly toward baseline."
+        }
+      ],
+      "captions": [
+        {
+          "text": "At the fixed peak, Na+ channels close.",
+          "state_id": "R1",
+          "start": 0,
+          "end": 1.5
+        },
+        {
+          "text": "Delayed voltage-gated K+ channels open.",
+          "state_id": "R2",
+          "start": 1.5,
+          "end": 3.5
+        },
+        {
+          "text": "K+ leaves, repolarizing toward -70 mV.",
+          "state_id": "R3",
+          "start": 3.5,
+          "end": 6.0
+        }
+      ],
+      "route_reason": "Microscopic K+ efflux and channel timing are diagrammatic.",
+      "entity_style_guide": [
+        {
+          "entity": "Extracellular fluid",
+          "geometry": "rectangle filling frame, frame-locked, baseline width 100 height 30 units, top band",
+          "color": "#376AAD",
+          "layer_order": 1
+        },
+        {
+          "entity": "Axon plasma membrane (lipid bilayer)",
+          "geometry": "horizontal rigid double-line slab, frame-locked, baseline width 100 height 8 units, centered",
+          "color": "#2D7A5E",
+          "layer_order": 2
+        },
+        {
+          "entity": "Cytoplasm",
+          "geometry": "rectangle filling frame, frame-locked, baseline width 100 height 62 units, bottom band",
+          "color": "#546B82",
+          "layer_order": 3
+        },
+        {
+          "entity": "Voltage-gated Na+ channel",
+          "geometry": "transmembrane pore spanning bilayer, purple",
+          "color": "#8C52D6",
+          "layer_order": 4
+        },
+        {
+          "entity": "Voltage-gated K+ channel",
+          "geometry": "transmembrane pore spanning bilayer, yellow-orange",
+          "color": "#E2901E",
+          "layer_order": 5
+        },
+        {
+          "entity": "Na+ ion",
+          "geometry": "small filled circle",
+          "color": "#E8534A",
+          "layer_order": 6
+        },
+        {
+          "entity": "K+ ion",
+          "geometry": "small filled triangle",
+          "color": "#4FC3E8",
+          "layer_order": 7
+        },
+        {
+          "entity": "Action potential curve",
+          "geometry": "single-line spike graph of membrane potential versus time, resting low, threshold mark, fixed peak",
+          "color": "#F2D24B",
+          "layer_order": 8
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_03",
+      "start": 12,
+      "end": 18
+    },
+    {
+      "title": "All-or-none summary",
+      "design": "Comparison diagram shown from frame zero: two parallel identical cross-sections with the yellow trace. Left: subthreshold stimulus nudges the trace but no spike, channels stay closed. Right: threshold-reaching stimulus triggers the full fixed spike, then repolarizes. Both use the same entity colors and geometry.",
+      "modality_route": "PROGRAMMATIC_DIAGRAM",
+      "duration": 6,
+      "observable_contract": {
+        "claim_ids": [
+          "C5",
+          "C2",
+          "C1"
+        ],
+        "initial_state": "Two identical cross-sections side by side, both traces at resting baseline, all voltage-gated channels closed.",
+        "visible_action": "Left trace rises slightly and returns without a spike; right trace reaches threshold, produces the fixed spike, then descends.",
+        "end_state": "Left flat at rest; right trace back near resting baseline after the fixed-size spike.",
+        "forbidden_errors": [
+          "no different spike heights",
+          "no invented numeric axes",
+          "no mismatched entity colors"
+        ]
+      },
+      "diagram_labels": [
+        "Below threshold",
+        "At threshold",
+        "Fixed spike",
+        "Plasma membrane"
+      ],
+      "visual_scale": "micro_cellular",
+      "states": [
+        {
+          "state_id": "A1",
+          "start": 0,
+          "end": 2.0,
+          "condition_label": "Both panels start at rest",
+          "visual_state": "Two identical cross-sections side by side, both traces at resting baseline, all voltage-gated channels closed."
+        },
+        {
+          "state_id": "A2",
+          "start": 2.0,
+          "end": 4.0,
+          "condition_label": "Subthreshold vs threshold stimulus",
+          "visual_state": "Left trace rises slightly then returns, all channels closed; right trace reaches threshold, purple Na+ channels open."
+        },
+        {
+          "state_id": "A3",
+          "start": 4.0,
+          "end": 6.0,
+          "condition_label": "No spike vs full spike",
+          "visual_state": "Left trace flat at rest with no spike; right trace shows full fixed spike then descends toward baseline."
+        }
+      ],
+      "captions": [
+        {
+          "text": "Weak stimulus: no threshold, no action potential.",
+          "state_id": "A2",
+          "start": 2.0,
+          "end": 4.0
+        },
+        {
+          "text": "Threshold reached: the same full spike every time.",
+          "state_id": "A3",
+          "start": 4.0,
+          "end": 6.0
+        }
+      ],
+      "route_reason": "Qualitative comparison of all-or-none behavior is a diagrammatic summary.",
+      "entity_style_guide": [
+        {
+          "entity": "Extracellular fluid",
+          "geometry": "rectangle filling frame, frame-locked, baseline width 100 height 30 units, top band",
+          "color": "#376AAD",
+          "layer_order": 1
+        },
+        {
+          "entity": "Axon plasma membrane (lipid bilayer)",
+          "geometry": "horizontal rigid double-line slab, frame-locked, baseline width 100 height 8 units, centered",
+          "color": "#2D7A5E",
+          "layer_order": 2
+        },
+        {
+          "entity": "Cytoplasm",
+          "geometry": "rectangle filling frame, frame-locked, baseline width 100 height 62 units, bottom band",
+          "color": "#546B82",
+          "layer_order": 3
+        },
+        {
+          "entity": "Voltage-gated Na+ channel",
+          "geometry": "transmembrane pore spanning bilayer, purple",
+          "color": "#8C52D6",
+          "layer_order": 4
+        },
+        {
+          "entity": "Voltage-gated K+ channel",
+          "geometry": "transmembrane pore spanning bilayer, yellow-orange",
+          "color": "#E2901E",
+          "layer_order": 5
+        },
+        {
+          "entity": "Na+ ion",
+          "geometry": "small filled circle",
+          "color": "#E8534A",
+          "layer_order": 6
+        },
+        {
+          "entity": "K+ ion",
+          "geometry": "small filled triangle",
+          "color": "#4FC3E8",
+          "layer_order": 7
+        },
+        {
+          "entity": "Action potential curve",
+          "geometry": "single-line spike graph of membrane potential versus time, resting low, threshold mark, fixed peak",
+          "color": "#F2D24B",
+          "layer_order": 8
+        }
+      ],
+      "continuity_from_scene_id": null,
+      "scene_id": "scene_04",
+      "start": 18,
+      "end": 24
+    }
+  ],
+  "normalizations": [
+    {
+      "scene_id": "scene_01",
+      "field": "states[0].visual_state",
+      "action": "backfilled_from_initial_state"
+    },
+    {
+      "scene_id": "scene_02",
+      "field": "states[0].visual_state",
+      "action": "backfilled_from_initial_state"
+    },
+    {
+      "scene_id": "scene_03",
+      "field": "states[0].visual_state",
+      "action": "backfilled_from_initial_state"
+    },
+    {
+      "scene_id": "scene_04",
+      "field": "states[0].visual_state",
+      "action": "backfilled_from_initial_state"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[0].color",
+      "before": "#1E3A5F",
+      "after": "#376AAD",
+      "reason": "dark_background_luminance"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[2].color",
+      "before": "#33414F",
+      "after": "#546B82",
+      "reason": "dark_background_luminance"
+    },
+    {
+      "scene_id": "storyboard",
+      "field": "entity_style_guide[4].color",
+      "before": "#D98A1C",
+      "after": "#E2901E",
+      "reason": "adjacent_layer_contrast"
+    }
+  ],
+  "max_generative_scenes": 2,
+  "duration_range": [
+    18,
+    24
+  ],
+  "total_duration": 24,
+  "review": {
+    "decision": "PASS",
+    "blocker_issues": [],
+    "minor_notes": [
+      "Scene_01 establishes the resting state with K+ permeability dominating, which is consistent with C1; the net K+ efflux through leakage channels is shown rather than net Na+ influx, matching the frozen facts.",
+      "Scene_02 correctly orders the mechanism: stimulus to threshold, then Na+ channel opening, then Na+ influx driving depolarization; the structural response (channel opening) begins alongside the trace reaching threshold, and the result (steep climb/peak) follows.",
+      "Scene_03 opens inherited at the fixed peak with Na+ channels open, then closes Na+ channels and opens delayed K+ channels before showing K+ efflux and descent, which correctly orders cause before response; the first visual_state and initial_state agree in meaning.",
+      "Scene_04 is a comparison summary and appropriately preserves shared geometry, colors, and topology across both panels; it does not introduce a premature outcome because each panel shows its own stimulus-to-result sequence.",
+      "The 0.4–0.8 s onset window, repeating stationary baseline particles, and exact trace styling are rendering details and are not treated as blockers.",
+      "Continuity_from_scene_id is null for all PROGRAMMATIC_DIAGRAM scenes as required."
+    ]
+  }
+}

@@ -1,0 +1,205 @@
+{
+  "facts": {
+    "claims": [
+      {
+        "id": "c1",
+        "statement": "Osmosis is the movement of free water molecules through a semipermeable membrane along the water's concentration gradient, which is inversely proportional to solute concentration; water moves from lower osmolarity (more water) toward higher osmolarity (less water).",
+        "passage_id": "8",
+        "source_url": "https://openstax.org/books/biology-2e/pages/5-2-passive-transport",
+        "evidence_id": "E_bc51b24509d1",
+        "location": "paragraph_26",
+        "support": "Tonicity describes how an extracellular solution can change a cell's volume by affecting osmosis. A solution's tonicity often directly correlates with the solution's osmolarity. Osmolarity describes the solution's total solute concentration. A solution with low osmolarity has a greater number of water molecules relative to the number of solute particles. A solution with high osmolarity has fewer water molecules with respect to solute particles. In a situation in which a membrane permeable to water, though not to the solute separates two different osmolarities, water will move from the membrane's side with lower osmolarity (and more water) to the side with higher osmolarity (and less water). This effect makes sense if you remember that the solute cannot move across the membrane, and thus the only component in the system that can move—the water—moves along its own concentration gradient. An important distinction that concerns living systems is that osmolarity measures the number of particles (which may be molecules) in a solution. Therefore, a solution that is cloudy with cells may have a lower osmolarity than a solution that is clear, if the second solution contains more dissolved molecules than there are cells."
+      },
+      {
+        "id": "c2",
+        "statement": "Because plant cytoplasm is slightly hypertonic to the cellular environment, water enters the cell and produces turgor pressure, which stiffens the cell walls and supports nonwoody plants.",
+        "passage_id": "1",
+        "source_url": "https://openstax.org/books/biology-2e/pages/5-2-passive-transport",
+        "evidence_id": "E_bc51b24509d1",
+        "location": "paragraph_36",
+        "support": "Various living things have ways of controlling the effects of osmosis—a mechanism we call osmoregulation. Some organisms, such as plants, fungi, bacteria, and some protists, have cell walls that surround the plasma membrane and prevent cell lysis in a hypotonic solution. The plasma membrane can only expand to the cell wall's limit, so the cell will not lyse. The cytoplasm in plants is always slightly hypertonic to the cellular environment, and water will always enter a cell if water is available. This water inflow produces turgor pressure, which stiffens the plant's cell walls ( Figure 5.13 ). In nonwoody plants, turgor pressure supports the plant. Conversely, if you do not water the plant, the extracellular fluid will become hypertonic, causing water to leave the cell. In this condition, the cell does not shrink because the cell wall is not flexible. However, the cell membrane detaches from the wall and constricts the cytoplasm. We call this plasmolysis . Plants lose turgor pressure in this condition and wilt ( Figure 5.14 )."
+      },
+      {
+        "id": "c3",
+        "statement": "Plant, fungal, and bacterial cells have cell walls surrounding the plasma membrane that prevent lysis in a hypotonic solution, since the plasma membrane can only expand to the cell wall's limit.",
+        "passage_id": "1",
+        "source_url": "https://openstax.org/books/biology-2e/pages/5-2-passive-transport",
+        "evidence_id": "E_bc51b24509d1",
+        "location": "paragraph_36",
+        "support": "Various living things have ways of controlling the effects of osmosis—a mechanism we call osmoregulation. Some organisms, such as plants, fungi, bacteria, and some protists, have cell walls that surround the plasma membrane and prevent cell lysis in a hypotonic solution. The plasma membrane can only expand to the cell wall's limit, so the cell will not lyse. The cytoplasm in plants is always slightly hypertonic to the cellular environment, and water will always enter a cell if water is available. This water inflow produces turgor pressure, which stiffens the plant's cell walls ( Figure 5.13 ). In nonwoody plants, turgor pressure supports the plant. Conversely, if you do not water the plant, the extracellular fluid will become hypertonic, causing water to leave the cell. In this condition, the cell does not shrink because the cell wall is not flexible. However, the cell membrane detaches from the wall and constricts the cytoplasm. We call this plasmolysis . Plants lose turgor pressure in this condition and wilt ( Figure 5.14 )."
+      },
+      {
+        "id": "c4",
+        "statement": "In a hypertonic extracellular solution, water leaves the cell; the rigid cell wall does not shrink, so the plasma membrane detaches from the wall and constricts the cytoplasm (plasmolysis), and the plant loses turgor pressure and wilts.",
+        "passage_id": "1",
+        "source_url": "https://openstax.org/books/biology-2e/pages/5-2-passive-transport",
+        "evidence_id": "E_bc51b24509d1",
+        "location": "paragraph_36",
+        "support": "Various living things have ways of controlling the effects of osmosis—a mechanism we call osmoregulation. Some organisms, such as plants, fungi, bacteria, and some protists, have cell walls that surround the plasma membrane and prevent cell lysis in a hypotonic solution. The plasma membrane can only expand to the cell wall's limit, so the cell will not lyse. The cytoplasm in plants is always slightly hypertonic to the cellular environment, and water will always enter a cell if water is available. This water inflow produces turgor pressure, which stiffens the plant's cell walls ( Figure 5.13 ). In nonwoody plants, turgor pressure supports the plant. Conversely, if you do not water the plant, the extracellular fluid will become hypertonic, causing water to leave the cell. In this condition, the cell does not shrink because the cell wall is not flexible. However, the cell membrane detaches from the wall and constricts the cytoplasm. We call this plasmolysis . Plants lose turgor pressure in this condition and wilt ( Figure 5.14 )."
+      },
+      {
+        "id": "c5",
+        "statement": "Tonicity describes how an extracellular solution changes cell volume via osmosis: in a hypertonic solution water leaves the cell, while in a hypotonic solution water enters and the cell swells.",
+        "passage_id": "14",
+        "source_url": "https://openstax.org/books/biology-2e/pages/5-2-passive-transport",
+        "evidence_id": "E_bc51b24509d1",
+        "location": "paragraph_33",
+        "support": "In a hypotonic environment, water enters a cell, and the cell swells. In an isotonic condition, the relative solute and solvent concentrations are equal on both membrane sides. There is no net water movement; therefore, there is no change in the cell's size. In a hypertonic solution, water leaves a cell and the cell shrinks. If either the hypo- or hyper- condition goes to excess, the cell’s functions become compromised, and the cell may be destroyed."
+      }
+    ],
+    "learning_objectives": [
+      "Describe osmosis as water movement through a semipermeable membrane down its concentration gradient.",
+      "Explain how water uptake generates turgor pressure that stiffens cell walls and supports the plant.",
+      "Explain how the rigid cell wall limits expansion and prevents lysis in a hypotonic solution.",
+      "Explain how a hypertonic extracellular solution causes water loss, plasmolysis, loss of turgor, and wilting."
+    ],
+    "forbidden_outcomes": [],
+    "allowed_simplifications": []
+  },
+  "review": {
+    "decision": "BLOCKED",
+    "passed_ids": [
+      "c1",
+      "c2",
+      "c3",
+      "c4"
+    ],
+    "blocking_reason": "Not all claim IDs passed: c5",
+    "research_gap": {
+      "missing_mechanisms": [],
+      "source_mismatch_reason": "",
+      "suggested_action": "",
+      "evidence_sufficient_for_repair": false
+    }
+  },
+  "raw_review": {
+    "decision": "PASS",
+    "passed_ids": [
+      "c1",
+      "c2",
+      "c3",
+      "c4"
+    ],
+    "blocking_reason": "",
+    "research_gap": {
+      "missing_mechanisms": [],
+      "source_mismatch_reason": "",
+      "suggested_action": "",
+      "evidence_sufficient_for_repair": false
+    }
+  },
+  "passages": {
+    "1": {
+      "evidence_id": "E_bc51b24509d1",
+      "passage": {
+        "location": "paragraph_36",
+        "text": "Various living things have ways of controlling the effects of osmosis—a mechanism we call osmoregulation. Some organisms, such as plants, fungi, bacteria, and some protists, have cell walls that surround the plasma membrane and prevent cell lysis in a hypotonic solution. The plasma membrane can only expand to the cell wall's limit, so the cell will not lyse. The cytoplasm in plants is always slightly hypertonic to the cellular environment, and water will always enter a cell if water is available. This water inflow produces turgor pressure, which stiffens the plant's cell walls ( Figure 5.13 ). In nonwoody plants, turgor pressure supports the plant. Conversely, if you do not water the plant, the extracellular fluid will become hypertonic, causing water to leave the cell. In this condition, the cell does not shrink because the cell wall is not flexible. However, the cell membrane detaches from the wall and constricts the cytoplasm. We call this plasmolysis . Plants lose turgor pressure in this condition and wilt ( Figure 5.14 )."
+      }
+    },
+    "2": {
+      "evidence_id": "E_bd79fda48817",
+      "passage": {
+        "location": "paragraph_12",
+        "text": "Pressure potential (Ψ p ), also called turgor potential, may be positive or negative ( Figure 30.32 ). Because pressure is an expression of energy, the higher the pressure, the more potential energy in a system, and vice versa. Therefore, a positive Ψp (compression) increases Ψ total , and a negative Ψ p (tension) decreases Ψ total . Positive pressure inside cells is contained by the cell wall, producing turgor pressure. Pressure potentials are typically around 0.6–0.8 MPa, but can reach as high as 1.5 MPa in a well-watered plant. A Ψ p of 1.5 MPa equates to 210 pounds per square inch (1.5 MPa x 140 lb/in -2 MPa -1 = 210 lb/in -2 ). As a comparison, most automobile tires are kept at a pressure of 30–34 psi. An example of the effect of turgor pressure is the wilting of leaves and their restoration after the plant has been watered ( Figure 30.33 ). Water is lost from the leaves via transpiration (approaching Ψ p = 0 MPa at the wilting point) and restored by uptake via the roots."
+      }
+    },
+    "3": {
+      "evidence_id": "E_bd79fda48817",
+      "passage": {
+        "location": "paragraph_34",
+        "text": "Once in the phloem, the photosynthates are translocated to the closest sink. Phloem sap is an aqueous solution that contains up to 30 percent sugar, minerals, amino acids, and plant growth regulators. The high percentage of sugar decreases Ψ s, which decreases the total water potential and causes water to move by osmosis from the adjacent xylem into the phloem tubes, thereby increasing pressure. This increase in total water potential causes the bulk flow of phloem from source to sink ( Figure 30.37 ). Sucrose concentration in the sink cells is lower than in the phloem STEs because the sink sucrose has been metabolized for growth, or converted to starch for storage or other polymers, such as cellulose, for structural integrity. Unloading at the sink end of the phloem tube occurs by either diffusion or active transport of sucrose molecules from an area of high concentration to one of low concentration. Water diffuses from the phloem by osmosis and is then transpired or recycled via the xylem back into the phloem sap."
+      }
+    },
+    "4": {
+      "evidence_id": "E_bc51b24509d1",
+      "passage": {
+        "location": "paragraph_29",
+        "text": "In an isotonic solution, the extracellular fluid has the same osmolarity as the cell. If the cell's osmolarity matches that of the extracellular fluid, there will be no net movement of water into or out of the cell, although water will still move in and out. Blood cells and plant cells in hypertonic, isotonic, and hypotonic solutions take on characteristic appearances ( Figure 5.12 )."
+      }
+    },
+    "5": {
+      "evidence_id": "E_bc51b24509d1",
+      "passage": {
+        "location": "paragraph_30",
+        "text": "Figure 5.12 Three different scenarios involving red blood cells (RBC) are shown. Left: A RBC placed in a hypotonic solution, where the concentration of solutes in the surrounding fluid is lower than those in the cell, will cause water to rush into the RBC and lead to lysis of the cell. Middle: there is no net water movement into or out of the cell as the concentration of the solutes inside the cell equal or is isotonic to that of the surrounding fluid. Right: a RBC placed in a hypertonic solution, where the concentration of solutes in the surrounding fluid is greater than that in the cell will cause water to rush out of the cell and into the surrounding fluid. This will cause the RBC to shrivel. Credit: Tag, A., Rao, A., Hawkins, A and Fletcher, S. Department of Biology, Texas A&M University."
+      }
+    },
+    "6": {
+      "evidence_id": "E_bd79fda48817",
+      "passage": {
+        "location": "paragraph_8",
+        "text": "Solute potential (Ψ s ), also called osmotic potential, is related to the solute concentration (in molarity). That relationship is given by the van 't Hoff equation: Ψ s = –M i RT; where M is the molar concentration of the solute, i is the van 't Hoff factor (the ratio of the amount of particles in the solution to amount of formula units dissolved), R is the ideal gas constant, and T is temperature in Kelvin degrees. The solute potential is negative in a plant cell and zero in distilled water. Typical values for cell cytoplasm are –0.5 to –1.0 MPa. Solutes reduce water potential (resulting in a negative Ψ w ) by consuming some of the potential energy available in the water. Solute molecules can dissolve in water because water molecules can bind to them via hydrogen bonds; a hydrophobic molecule like oil, which cannot bind to water, cannot go into solution. The energy in the hydrogen bonds between solute molecules and water is no longer available to do work in the system because it is tied up in the bond. In other words, the amount of available potential energy is reduced when solutes are added to an aqueous system. Thus, Ψ s decreases with increasing solute concentration. Because Ψ s is one of the four components of Ψ system or Ψ total , a decrease in Ψ s will cause a decrease in Ψ total . The internal water potential of a plant cell is more negative than pure water because of the cytoplasm’s high solute content ( Figure 30.32 ). Because of this difference in water potential water will move from the soil into a plant’s root cells via the process of osmosis. This is why solu"
+      }
+    },
+    "7": {
+      "evidence_id": "E_bd79fda48817",
+      "passage": {
+        "location": "paragraph_19",
+        "text": "Inside the leaf at the cellular level, water on the surface of mesophyll cells saturates the cellulose microfibrils of the primary cell wall. The leaf contains many large intercellular air spaces for the exchange of oxygen for carbon dioxide, which is required for photosynthesis. The wet cell wall is exposed to this leaf internal air space, and the water on the surface of the cells evaporates into the air spaces, decreasing the thin film on the surface of the mesophyll cells. This decrease creates a greater tension on the water in the mesophyll cells ( Figure 30.34 ), thereby increasing the pull on the water in the xylem vessels. The xylem vessels and tracheids are structurally adapted to cope with large changes in pressure. Rings in the vessels maintain their tubular shape, much like the rings on a vacuum cleaner hose keep the hose open while it is under pressure. Small perforations between vessel elements reduce the number and size of gas bubbles that can form via a process called cavitation. The formation of gas bubbles in xylem interrupts the continuous stream of water from the base to the top of the plant, causing a break termed an embolism in the flow of xylem sap. The taller the tree, the greater the tension forces needed to pull water, and the more cavitation events. In larger trees, the resulting embolisms can plug xylem vessels, making them nonfunctional."
+      }
+    },
+    "8": {
+      "evidence_id": "E_bc51b24509d1",
+      "passage": {
+        "location": "paragraph_26",
+        "text": "Tonicity describes how an extracellular solution can change a cell's volume by affecting osmosis. A solution's tonicity often directly correlates with the solution's osmolarity. Osmolarity describes the solution's total solute concentration. A solution with low osmolarity has a greater number of water molecules relative to the number of solute particles. A solution with high osmolarity has fewer water molecules with respect to solute particles. In a situation in which a membrane permeable to water, though not to the solute separates two different osmolarities, water will move from the membrane's side with lower osmolarity (and more water) to the side with higher osmolarity (and less water). This effect makes sense if you remember that the solute cannot move across the membrane, and thus the only component in the system that can move—the water—moves along its own concentration gradient. An important distinction that concerns living systems is that osmolarity measures the number of particles (which may be molecules) in a solution. Therefore, a solution that is cloudy with cells may have a lower osmolarity than a solution that is clear, if the second solution contains more dissolved molecules than there are cells."
+      }
+    },
+    "9": {
+      "evidence_id": "E_bd79fda48817",
+      "passage": {
+        "location": "paragraph_18",
+        "text": "Transpiration is the loss of water from the plant through evaporation at the leaf surface. It is the main driver of water movement in the xylem. Transpiration is caused by the evaporation of water at the leaf–atmosphere interface; it creates negative pressure (tension) equivalent to –2 MPa at the leaf surface. This value varies greatly depending on the vapor pressure deficit, which can be negligible at high relative humidity (RH) and substantial at low RH. Water from the roots is pulled up by this tension. At night, when stomata shut and transpiration stops, the water is held in the stem and leaf by the adhesion of water to the cell walls of the xylem vessels and tracheids, and the cohesion of water molecules to each other. This is called the cohesion–tension theory of sap ascent."
+      }
+    },
+    "10": {
+      "evidence_id": "E_bc51b24509d1",
+      "passage": {
+        "location": "paragraph_27",
+        "text": "Scientists use three terms—hypotonic, isotonic, and hypertonic—to relate the cell's osmolarity to the extracellular fluid's osmolarity that contains the cells. In a hypotonic situation, the extracellular fluid has lower osmolarity than the fluid inside the cell, and water enters the cell. (In living systems, the point of reference is always the cytoplasm, so the prefix hypo - means that the extracellular fluid has a lower solute concentration, or a lower osmolarity, than the cell cytoplasm.) It also means that the extracellular fluid has a higher water concentration in the solution than does the cell. In this situation, water will follow its concentration gradient and enter the cell."
+      }
+    },
+    "11": {
+      "evidence_id": "E_bd79fda48817",
+      "passage": {
+        "location": "paragraph_14",
+        "text": "Figure 30.33 When (a) total water potential (Ψ total ) is lower outside the cells than inside, water moves out of the cells and the plant wilts. When (b) the total water potential is higher outside the plant cells than inside, water moves into the cells, resulting in turgor pressure (Ψ p ) and keeping the plant erect. (credit: modification of work by Victor M. Vicente Selvas)"
+      }
+    },
+    "12": {
+      "evidence_id": "E_bc51b24509d1",
+      "passage": {
+        "location": "paragraph_21",
+        "text": "Osmosis is the movement of free water molecules through a semipermeable membrane according to the water's concentration gradient across the membrane, which is inversely proportional to the solutes' concentration. While diffusion transports material across membranes and within cells, osmosis transports only water across a membrane and the membrane limits the solutes' diffusion in the water. Not surprisingly, the aquaporins that facilitate water movement play a large role in osmosis, most prominently in red blood cells and the membranes of kidney tubules."
+      }
+    },
+    "13": {
+      "evidence_id": "E_bc51b24509d1",
+      "passage": {
+        "location": "paragraph_28",
+        "text": "As for a hypertonic solution, the prefix hyper - refers to the extracellular fluid having a higher osmolarity than the cell’s cytoplasm; therefore, the fluid contains less water than the cell does. Because the cell has a relatively higher water concentration, water will leave the cell."
+      }
+    },
+    "14": {
+      "evidence_id": "E_bc51b24509d1",
+      "passage": {
+        "location": "paragraph_33",
+        "text": "In a hypotonic environment, water enters a cell, and the cell swells. In an isotonic condition, the relative solute and solvent concentrations are equal on both membrane sides. There is no net water movement; therefore, there is no change in the cell's size. In a hypertonic solution, water leaves a cell and the cell shrinks. If either the hypo- or hyper- condition goes to excess, the cell’s functions become compromised, and the cell may be destroyed."
+      }
+    },
+    "15": {
+      "evidence_id": "E_bc51b24509d1",
+      "passage": {
+        "location": "paragraph_37",
+        "text": "Figure 5.13 The turgor pressure within a plant cell depends on the solution's tonicity in which it is bathed. (credit: modification of work by Mariana Ruiz Villareal)"
+      }
+    },
+    "16": {
+      "evidence_id": "E_bc51b24509d1",
+      "passage": {
+        "location": "paragraph_38",
+        "text": "Figure 5.14 Without adequate water, the plant on the left has lost turgor pressure, visible in its wilting. Watering the plant (right) will restore the turgor pressure. (credit: Victor M. Vicente Selvas)"
+      }
+    }
+  }
+}

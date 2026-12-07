@@ -1,0 +1,117 @@
+{
+  "archetype": "nested_compartments",
+  "compartments": [
+    {
+      "id": "cell_wall",
+      "label": "cell wall",
+      "layer_order": 1,
+      "shape": "rounded_rect",
+      "color": "#8C612E",
+      "mechanical_mode": "rigid",
+      "initial_state": "normal"
+    },
+    {
+      "id": "plasma_membrane",
+      "label": "plasma membrane",
+      "layer_order": 2,
+      "shape": "rounded_rect",
+      "color": "#E8642C",
+      "mechanical_mode": "deformable",
+      "initial_state": "normal"
+    },
+    {
+      "id": "cytoplasm",
+      "label": "cytoplasm",
+      "layer_order": 3,
+      "shape": "rounded_rect",
+      "color": "#F2C879",
+      "mechanical_mode": "deformable",
+      "initial_state": "normal"
+    },
+    {
+      "id": "central_vacuole",
+      "label": "central vacuole",
+      "layer_order": 4,
+      "shape": "ellipse",
+      "color": "#2E7DD1",
+      "mechanical_mode": "scalable",
+      "initial_state": "normal"
+    }
+  ],
+  "particle_populations": [
+    {
+      "id": "water",
+      "label": "Water",
+      "shape": "diamond",
+      "color": "#BFE3F2",
+      "host_id": "exterior",
+      "count": 12,
+      "permeant": true,
+      "bound_to_host": false
+    },
+    {
+      "id": "solute_outside",
+      "label": "Solute",
+      "shape": "circle",
+      "color": "#7B3FA0",
+      "host_id": "exterior",
+      "count": 4,
+      "permeant": false,
+      "bound_to_host": false
+    },
+    {
+      "id": "solute_inside",
+      "label": "Solute",
+      "shape": "circle",
+      "color": "#7B3FA0",
+      "host_id": "central_vacuole",
+      "count": 10,
+      "permeant": false,
+      "bound_to_host": true
+    }
+  ],
+  "events": [
+    {
+      "id": "water_influx",
+      "type": "flux",
+      "species_id": "water",
+      "from_host": "exterior",
+      "to_host": "central_vacuole",
+      "count": 8,
+      "waves": 3,
+      "start_frac": 0.1,
+      "end_frac": 0.9,
+      "cross_barrier": "plasma_membrane"
+    },
+    {
+      "id": "vacuole_swell",
+      "type": "compartment_transform",
+      "target_id": "central_vacuole",
+      "to_state": "expanded",
+      "start_frac": 0.4,
+      "end_frac": 0.9
+    }
+  ],
+  "callouts": [
+    {
+      "target_id": "cell_wall",
+      "text": "cell wall",
+      "appear_frac": 0.0
+    },
+    {
+      "target_id": "plasma_membrane",
+      "text": "plasma membrane",
+      "appear_frac": 0.0
+    },
+    {
+      "target_id": "central_vacuole",
+      "text": "central vacuole",
+      "appear_frac": 0.0
+    },
+    {
+      "target_id": "exterior",
+      "text": "extracellular fluid",
+      "appear_frac": 0.0
+    }
+  ]
+}
