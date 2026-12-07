@@ -1573,26 +1573,26 @@ observation is required or the schematic cannot demonstrate any original require
         if mode == "DEGRADED_STATIC":
             return self.save_candidate(scene, folder, record | {"passed": False,
                 "actionable_fix": "Only a static illustration is available; mechanism unverified."})
+        program_fixes = []
         if not l0["passed"]:
-            return self.save_candidate(scene, folder, record | {
-                "actionable_fix": l0_feedback(l0) + (" Fix the measured structural relationship: " + json.dumps(visible_feedback) if visible_feedback else "") + (" Verify rendered relationships: " + json.dumps(
-                    relation_failures[:4], ensure_ascii=False) if relation_failures else "")})
+            program_fixes.append(l0_feedback(l0) + (" Fix the measured structural relationship: " +
+                json.dumps(visible_feedback) if visible_feedback else "") + (" Verify rendered relationships: " +
+                json.dumps(relation_failures[:4], ensure_ascii=False) if relation_failures else ""))
         try:
             if "relative_width" in current["observable_contract"]:
                 width = audit_relative_width(self.models, current, raw, folder)
                 save(folder / "relative_width.json", width)
                 record["relative_width"] = width
-                if width["status"] == "UNMEASURED":
-                    return self.save_candidate(scene, folder, record | {
-                        "review_status": "NOT_COMPLETED", "review_error": width["reason"],
-                        "actionable_fix": "Resolve the subject and reference boundaries before judging motion."})
                 l0["checks"]["relative_width"] = width["status"] == "PASS"
-                if width["status"] == "REVISE":
-                    l0.update(passed=False, category="MOTION")
-                    save(folder / "l0.json", l0)
-                    return self.save_candidate(scene, folder, record | {"defect_category": "MOTION",
-                        "actionable_fix": width["repair"] + " Evidence: " +
-                        json.dumps({key:width[key] for key in ("requirement","defect","time_range","samples")})})
+                if width["status"] != "PASS":
+                    l0.update(passed=False, category=l0["category"] or "MOTION")
+                    record["defect_category"] = l0["category"]
+                    if width["status"] == "REVISE":
+                        program_fixes.append(width["repair"] + " Evidence: " +
+                            json.dumps({key:width[key] for key in ("requirement","defect","time_range","samples")}))
+                    else:
+                        program_fixes.append("Resolve the subject and reference boundaries: " + width["reason"])
+                        record.update(review_status="NOT_COMPLETED", review_error=width["reason"])
                 save(folder / "l0.json", l0)
                 measurements = measurements | {"endpoint_width": width}
             supplement = load(folder / "supplemental_evidence.json") if route == "research" else None
@@ -1640,12 +1640,20 @@ observation is required or the schematic cannot demonstrate any original require
                 followup = sample_sheet(movie, scene, folder / "contact_sheet_l2.jpg", local)
                 result = critic(self.models, current, facts, followup, movie, "l2_review", supplement, **kwargs)
                 save(folder / "l2.json", result)
+            if program_fixes:
+                return self.save_candidate(scene, folder, record | {
+                    "passed": False, "l1": review, "final_review": result,
+                    "checks": result["checks"] | l0["checks"], "defect_category": l0["category"],
+                    "actionable_fix": " ".join(filter(None, [*program_fixes, result.get("actionable_fix")])),
+                    "program_fixes": program_fixes})
             return self.save_candidate(scene, folder, record | {
                 "passed": review["verdict"] == "PASS" and result["verdict"] == "PASS", "l1": review, "final_review": result,
                 "checks": l0["checks"] | result["checks"], "defect_category": result["defect_category"],
                 "actionable_fix": result.get("actionable_fix"),
             })
         except (BudgetExhausted, ValueError, RuntimeError, OSError, APIError) as error:
+            if program_fixes:
+                record.update(program_fixes=program_fixes, actionable_fix=" ".join(program_fixes))
             status = http_status(error)
             return self.save_candidate(scene, folder, record | {"review_error": str(error)[:1300],
                 "review_status": "SERVICE_UNAVAILABLE" if isinstance(error, APIError) else "NOT_COMPLETED",

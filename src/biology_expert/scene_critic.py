@@ -465,6 +465,12 @@ requires REVISE. A missing comparison is uncertain. Primary visual_finding is st
         verdict = "REVISE"
     findings = result.get("findings")
     if isinstance(findings, list):
+        # Version attribution requires an actual baseline image, not a prior verdict alone.
+        if not any(tile.get("version") == "baseline" or tile.get("id") == "OLD VERSION" for tile in tiles):
+            findings = [item | {"status": "open", "reported_status": item["status"]}
+                        if isinstance(item, dict) and item.get("status") in ("persistent", "introduced")
+                        else item for item in findings]
+            result = result | {"findings": findings}
         active = [item for item in findings if isinstance(item, dict) and item.get("blocking") is True
                   and item.get("status") in ("open", "persistent", "introduced")]
         if active:
