@@ -1076,6 +1076,13 @@ the inset outline by pad. Check rounded corners and nested contours separately
 against their true outlines, and verify clearance in poses after deformation.
 Only particles actively crossing may briefly intersect the stroke in transit.
 Preserve explicitly declared contents inside safe interiors.
+Map the style guide's design coordinates into the available illustration area before
+placing text. "Full width" refers to the content panel between the label rails.
+Choose one uniform scene scale to preserve proportions, and apply that transform to
+all outlines, particles, paths and anchor endpoints in every pose. If a physical
+measurement is declared, retain it in the drawing's coordinate system. Keep fonts
+in display coordinates. Fit label boxes using measured text width, and derive each
+leader endpoint from the transformed target geometry.
 Three-zone layout for 16:9 diagrams:
 1. Center the main container within |x| <= 2.35, |y| <= 1.45. A side-by-side
    two-compartment comparison may extend to |x| <= 2.8, |y| <= 1.35.

@@ -9,10 +9,11 @@ from copy import deepcopy
 import requests
 from openai import APIError
 
+from .annotation_repair import apply_positions, apply_source_edits, positions
 from .code2video_adapter import probe
 from .diagram_compiler import compile_diagram_ir_to_manim
 from .diagram_ir import IR_PROMPT, SharedDiagramRegistry, diagram_presentation
-from .diagram_renderer import (diagram_prompt, normalized_code_sha256, preflight_diagram_contract, render_diagram,
+from .diagram_renderer import (SHAPES, diagram_prompt, normalized_code_sha256, preflight_diagram_contract, render_diagram,
                                unwrap_code_fence, validate_manim)
 from .overlay_composer import OverlayComposer, encode_args, ffmpeg, symbol_legend
 from .relative_width import audit as audit_relative_width
@@ -1447,7 +1448,12 @@ observation is required or the schematic cannot demonstrate any original require
                             save(folder / "prior_repair_errors.json", errors)
                             self.state.event("diagram_repair", "PRIOR_CODE_ERRORS", {"errors": errors}, sid)
                         if route == "manim":
-                            code = self.generate_distinct_repair(prompt, inputs, prior_code, folder, sid)
+                            code = None
+                            if (inputs.get("previous_code")
+                                    and before.get("raw") and self.models.ledger.remaining("deepseek") >= 2):
+                                code = self.choose_diagram_repair(scene, facts, before, prior_code, folder)
+                            if code is None:
+                                code = self.generate_distinct_repair(prompt, inputs, prior_code, folder, sid)
                         else:
                             code = self.ask_diagram_code(purpose, prompt, inputs, sid, {"used": False})
                     raw = render_diagram(code, folder, labels=scene.get("diagram_labels", ()), facts=facts, scene=scene)
@@ -1658,6 +1664,40 @@ observation is required or the schematic cannot demonstrate any original require
             return self.save_candidate(scene, folder, record | {"review_error": str(error)[:1300],
                 "review_status": "SERVICE_UNAVAILABLE" if isinstance(error, APIError) else "NOT_COMPLETED",
                 "review_http_status": status})
+
+    def choose_diagram_repair(self, scene, facts, before, source, folder):
+        slots = positions(source)
+        sid = scene["scene_id"]
+        history = []
+        for path in sorted(folder.parent.glob("*/diagram_action.json")):
+            previous = load(path)
+            evaluation = load(path.with_name("evaluation.json"), {})
+            history.append({key: previous.get(key) for key in ("tool", "reason", "candidate", "fallback_reason")}
+                           | {"passed": evaluation.get("passed"), "observed": evaluation.get("actionable_fix")})
+        plan = self.ask("annotation_action",
+                        "Choose move_labels (edits:{id:[x,y]}), patch_source (edits:[{first_line,last_line,replacement}] inclusive baseline line numbers, fully indented Python without line numbers), or revise_diagram. Return {tool,reason,edits}. Select the smallest effective changes addressing all measured defects. "
+                        "Move only text when this can fix the measured issues and preserve attached leaders. "
+                        "For paths, leaders or motion patch the baseline with exact source edits. Choose full regeneration only when the representation itself must change. Preserve successful checks. Avoid failed edits.",
+                        {"scene": scene, "numbered_source": list(enumerate(source.splitlines(), 1)), "passing_checks": [k for k,v in before.get("checks", {}).items() if v is True], "repair_feedback": before.get("actionable_fix"),
+                         "issues": (before.get("l0", {}).get("in_canvas") or {}).get("issues", [])[:20],
+                         "positions": {key: {"label": row[0], "xyz": row[1]} for key, row in slots.items()},
+                         "allowed_shapes": sorted(SHAPES), "prior_actions": history})
+        candidate = None
+        action = {"baseline": digest(source), "tool": plan.get("tool"), "reason": plan.get("reason")}
+        if plan.get("tool") in ("move_labels", "patch_source"):
+            try:
+                candidate = (apply_positions(source, slots, plan.get("edits")) if plan["tool"] == "move_labels"
+                             else apply_source_edits(source, plan.get("edits")))
+                validate_manim(candidate, labels=scene.get("diagram_labels", ()), facts=facts)
+                if any(item.get("candidate") == digest(candidate) for item in history):
+                    raise ValueError("Previously attempted annotation edit")
+                action.update(edits=plan["edits"], candidate=digest(candidate))
+            except (ValueError, SyntaxError) as error:
+                candidate = None
+                action["fallback_reason"] = str(error)
+        save(folder / "diagram_action.json", action)
+        self.state.event("diagram_action", "LOCAL_EDIT" if candidate else "REVISE_DIAGRAM", action, sid)
+        return candidate
 
     def generate_distinct_repair(self, prompt, inputs, prior_code, folder, sid):
         blocked = {}
