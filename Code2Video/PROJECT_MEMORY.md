@@ -215,3 +215,7 @@ development/multisource-rag 在教师复核版本上加入可复核的外部证�
 ## 2026-12-07 过程事件的定位实验
 
 服务器 ordered-evidence-1207d 留存两部原视频、seed-audit2、leaf-audit2 的帧与判定和 challenges 的同池负例。水稻、含羞草都找到有序画面，帝王蝶仍缺化蛹的可核验时间点。视觉审核误收跨个体拼接一次。复核与复跑见 experiments/phase_references/event_acceptance.md。服务器此开发检出使用 GitHub 账号 chu62928-cloud 的作者和提交者身份。
+
+## 2026-12-07 服务器工作区整理
+
+服务器固定 Git 工作区为 /root/autodl-tmp/code2biovideo/BioVideo，直接关联 GitHub 的 development/live-evidence。暂定发布标签 v6.6。最近实验在同级 runs，V6.5 与 V6.6 原始验收输出在 runs/release-acceptance。旧版本映射在 archive/inventory/versions.tsv，本地改动和历史现场在校验过的 archive/checkouts-20261207.tar.zst。V5.1 网页在 services/web-v5.1 运行。新位置的命令行入口可用，91 项相关回归通过，核对了两部原片及六张定位帧的哈希。

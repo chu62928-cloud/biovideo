@@ -15,3 +15,7 @@
 - Keep verified results separate from pending plans. Preserve frozen protocols, data splits, and explicit invariants.
 - Never write passwords, tokens, private keys, cookies, or credential-bearing URLs into project memory.
 <!-- maintain-project-memory:end -->
+
+## 服务器开发
+
+在 motion-data 上，项目的固定 Git 工作区是 `/root/autodl-tmp/code2biovideo/BioVideo`。代码沿用本仓库的 Code2Video 目录结构，版本通过 Git 分支、提交和标签定位。运行输出写入同级 `runs/<任务名>/`。服务器根目录的 README.md 记录环境、旧服务和历史归档的位置。

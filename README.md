@@ -12,6 +12,10 @@
 
 [观看最终镜头](deliveries/v6.6.6/自动局部返工/scene.mp4) · [修订前后对照](deliveries/v6.6.6/自动局部返工/contact_sheet_repair.jpg) · [完整修复记录](deliveries/v6.6.6/自动局部返工/修复记录.md)
 
+## 开发目录
+
+业务代码沿用 Code2Video 的目录结构。生成、检索和审核模块在 `Code2Video/src/biology_expert/`，实验脚本在 `Code2Video/experiments/`。服务器上的开发仓库为 `/root/autodl-tmp/code2biovideo/BioVideo`，任务输出放在同级 `runs/<任务名>/`。开发分支是 `development/live-evidence`，暂定发布版可通过标签 `v6.6` 查看。
+
 ## 运行入口
 
 本地开发分支增加按需求搜索的机构网页与文献来源。V6 会用模型生成英文检索式，打开来源正文，再独立审核事实。对状态转换镜头，参考图按阶段选择，缺图时保留缺口。[服务器真实取证记录](Code2Video/experiments/phase_references/chinese_monarch_initial.json) · [按阶段下载复测](Code2Video/experiments/phase_references/dynamic_nps_result.json) · [前沿技术与后续对照实验](docs/分镜取证前沿技术与实验.md)
