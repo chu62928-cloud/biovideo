@@ -24,8 +24,9 @@ or figure caption is optional unless requested. Omit it from claims and learning
 and never make it a required shot. If indispensable as context, label it as optional
 background under allowed_simplifications without requiring its depiction."""
 FACT_DRAFT = """Return JSON {claims:[{id,statement,passage_id}],learning_objectives:[string],
-forbidden_outcomes:[],allowed_simplifications:[]}. Draft 3–5 compact claims from
+forbidden_outcomes:[],allowed_simplifications:[]}. Draft only the compact claims necessary for the requested lesson, up to five, from
 the supplied passages, covering the requested mechanism and relevant conditions.
+For each claim ask whether removing it would prevent a student from understanding the requested visible change. Omit incidental structures or functions even when the passage covers them.
 Use exact passage IDs and distinct claim IDs; exclude unsupported measurements.
 Keep every claim within its cited passage. Never append an unstated reversal or
 recovery outcome, or a downstream extension outside task.request.
@@ -581,8 +582,8 @@ def _check_request_coverage(review, draft, request, event, index):
 
 def _bind(draft, passages):
     claims = draft.get("claims", [])
-    if not 3 <= len(claims) <= 5 or len({_claim_id(item["id"]) for item in claims}) != len(claims):
-        raise ValueError("Expected 3–5 distinct claims")
+    if not 1 <= len(claims) <= 5 or len({_claim_id(item["id"]) for item in claims}) != len(claims):
+        raise ValueError("Expected 1–5 distinct claims")
     result = []
     for claim in claims:
         if not claim["id"].strip() or not claim["statement"].strip():

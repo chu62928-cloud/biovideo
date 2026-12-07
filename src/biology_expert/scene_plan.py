@@ -1070,7 +1070,7 @@ relative luminance of at least 0.06. Keep hue consistent with scene descriptions
 and increase lightness for very dark colors. Give consecutive nested layers clearly
 different hue or brightness, avoiding neighboring shades that read as one layer.
 Define one shared palette with 1–12 unique task entities, shape/geometry descriptions
-and #RRGGBB colors. Each repeated entity keeps its geometry and color across routes.
+of at most 100 characters and #RRGGBB colors. Each repeated entity keeps its geometry and color across routes.
 Check these counts and ranges before returning JSON.
 Every frozen claim ID MUST be covered; group compatible claims in a diagram if necessary.
 Before replying, verify that no supplied claim ID was omitted. Each scene
@@ -1198,6 +1198,18 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         else:
             proposal = ask("scene_plan", prompt, context)
         normalized, normalizations = _normalize_plan(proposal, duration_range, ceiling)
+        guide = normalized.get("entity_style_guide") if isinstance(normalized, dict) else None
+        if isinstance(guide, list):
+            for idx, item in enumerate(guide):
+                if not isinstance(item, dict) or not isinstance(item.get("geometry"), str) or len(item["geometry"].strip()) <= 100:
+                    continue
+                shortened = ask("scene_geometry_summary", "Return JSON {geometry:string}. Shorten this drawing description "
+                    "to at most 100 characters. Preserve identifying shape, layer order and topology. Edit only the description.",
+                    {"entity": item.get("entity"), "geometry": item["geometry"]}).get("geometry")
+                if isinstance(shortened, str) and 0 < len(shortened.strip()) <= 100:
+                    normalizations.append({"field": f"entity_style_guide[{idx}].geometry",
+                                           "before": item["geometry"], "after": shortened.strip()})
+                    item["geometry"] = shortened.strip()
         proposal_hash = digest(normalized)
         if normalizations and event:
             event("scene_plan", "NORMALIZED", {"attempt": attempt, "normalizations": normalizations})
