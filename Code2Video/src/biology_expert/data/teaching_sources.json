@@ -1,0 +1,143 @@
+[
+  {
+    "id": "inhale",
+    "url": "https://www.nhlbi.nih.gov/health/lungs/breathing-benefits",
+    "title": "What Breathing Does for the Body",
+    "publisher": "NHLBI",
+    "keywords": [
+      "inhalation",
+      "breathing",
+      "diaphragm",
+      "吸气",
+      "膈肌"
+    ],
+    "text": "When you breathe in, or inhale, your diaphragm contracts and moves downward. This increases the space in your chest cavity, and your lungs expand into it.",
+    "location": "inhale"
+  },
+  {
+    "id": "exhale",
+    "url": "https://www.nhlbi.nih.gov/health/lungs/breathing-benefits",
+    "title": "What Breathing Does for the Body",
+    "publisher": "NHLBI",
+    "keywords": [
+      "exhalation",
+      "breathing",
+      "diaphragm",
+      "呼气",
+      "膈肌"
+    ],
+    "text": "When you breathe out, or exhale, your diaphragm and rib muscles relax, reducing the space in the chest cavity.",
+    "location": "exhale"
+  },
+  {
+    "id": "airways",
+    "url": "https://www.nhlbi.nih.gov/health/lungs/respiratory-system",
+    "title": "The Respiratory System",
+    "publisher": "NHLBI",
+    "keywords": [
+      "airway",
+      "lungs",
+      "breathing",
+      "肺",
+      "气道"
+    ],
+    "text": "Inside your lungs, the bronchial tubes branch into thousands of thinner tubes called bronchioles. The bronchioles end in clusters of tiny air sacs called alveoli.",
+    "location": "airways",
+    "reference_figures": [
+      {
+        "figure_id": "nhlbi-0",
+        "caption": "The image shows an enlarged view of the airways and lungs, as well as the trachea; bronchial tubes, or bronchi; and bronchioles. ",
+        "alt_text": "The image shows an enlarged view of the airways and lungs, as well as the trachea; bronchial tubes, or bronchi; and bronchioles. ",
+        "image_url": "https://www.nhlbi.nih.gov/sites/default/files/inline-images/How%20Lungs%20Work%20Illustration_edited.jpg",
+        "source_url": "https://www.nhlbi.nih.gov/health/lungs/respiratory-system",
+        "evidence_id": "airways",
+        "reference_use": "anatomy",
+        "reuse_allowed": false
+      },
+      {
+        "figure_id": "nhlbi-1",
+        "caption": "The main image shows the location of the lungs, pleura, and diaphragm. An inset image shows a closer view of the two layers of the pleura and the pleural space. ",
+        "alt_text": "The main image shows the location of the lungs, pleura, and diaphragm. An inset image shows a closer view of the two layers of the pleura and the pleural space. ",
+        "image_url": "https://www.nhlbi.nih.gov/sites/default/files/inline-images/Pleura_Image_dev2.jpg",
+        "source_url": "https://www.nhlbi.nih.gov/health/lungs/respiratory-system",
+        "evidence_id": "airways",
+        "reference_use": "anatomy",
+        "reuse_allowed": false
+      }
+    ]
+  },
+  {
+    "id": "sodium",
+    "url": "https://faculty.washington.edu/chudler/ap.html",
+    "title": "The Action Potential",
+    "publisher": "University of Washington",
+    "keywords": [
+      "depolarization",
+      "sodium",
+      "action potential",
+      "动作电位"
+    ],
+    "text": "sodium ions rush into the neuron. Remember, sodium has a positive charge, so the neuron becomes more positive and becomes depolarized.",
+    "location": "sodium"
+  },
+  {
+    "id": "potassium",
+    "url": "https://faculty.washington.edu/chudler/ap.html",
+    "title": "The Action Potential",
+    "publisher": "University of Washington",
+    "keywords": [
+      "repolarization",
+      "potassium",
+      "action potential",
+      "动作电位"
+    ],
+    "text": "It takes longer for potassium channels to open. When they do open, potassium rushes out of the cell, reversing the depolarization.",
+    "location": "potassium"
+  },
+  {
+    "id": "turgor",
+    "url": "https://doi.org/10.3390/plants3040583",
+    "title": "Plasmolysis: Loss of Turgor and Beyond",
+    "publisher": "Lang et al., Plants (CC BY 4.0)",
+    "keywords": [
+      "osmosis",
+      "turgor",
+      "plasmolysis",
+      "plant cell",
+      "渗透",
+      "质壁分离"
+    ],
+    "text": "In hyperosmotic solutions such as sucrose, mannitol or sorbitol, water is extruded from the vacuole causing a loss of turgor pressure.",
+    "location": "turgor"
+  },
+  {
+    "id": "separation",
+    "url": "https://doi.org/10.3390/plants3040583",
+    "title": "Plasmolysis: Loss of Turgor and Beyond",
+    "publisher": "Lang et al., Plants (CC BY 4.0)",
+    "keywords": [
+      "osmosis",
+      "plasmolysis",
+      "cell wall",
+      "渗透",
+      "质壁分离"
+    ],
+    "text": "If this state persists, the protoplast retracts further, causing the detachment of the plasma membrane from the rigid cell wall.",
+    "location": "separation"
+  },
+  {
+    "id": "recovery",
+    "url": "https://doi.org/10.3390/plants3040583",
+    "title": "Plasmolysis: Loss of Turgor and Beyond",
+    "publisher": "Lang et al., Plants (CC BY 4.0)",
+    "keywords": [
+      "osmosis",
+      "turgor",
+      "deplasmolysis",
+      "渗透",
+      "复原"
+    ],
+    "text": "During a plasmolytic cycle, the semipermeable membranes, plasma membrane and tonoplast, were forced to adjust to the loss of water from the vacuole in hypertonic solutions (plasmolysis), or to the water uptake until full turgor is reinstated (deplasmolysis).",
+    "location": "recovery"
+  }
+]

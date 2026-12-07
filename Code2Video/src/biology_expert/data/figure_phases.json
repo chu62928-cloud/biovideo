@@ -1,0 +1,5 @@
+[
+  ["inhal(?:e|ing|ation)|inspiration", "exhal(?:e|ing|ation)|expiration"],
+  ["depolariz[a-z]*", "repolariz[a-z]*"],
+  ["plasmolysis", "deplasmolysis"]
+]

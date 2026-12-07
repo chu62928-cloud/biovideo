@@ -1,7 +1,9 @@
 """Two-tier evidence discovery with bounded, audited re-planning."""
 import re
+from time import perf_counter
 
 from .contract_builder import ScientificEvidenceRetriever
+from .passage_search import curated_sources, rank
 from .retrieval_quality import source_quality
 from .state import digest
 from .textbook_discovery import (SOURCE_ERRORS, STOP_WORDS, TEXTBOOK_CANDIDATE_LIMIT,
@@ -52,6 +54,16 @@ General qualifications can be added without introducing unsupported numbers.
 On review_scope=omitted_claims, exclude whole-task coverage and assess only the supplied IDs.
 Return REVISE if the draft elevates optional content to a required claim or objective.
 Request removal of that requirement, without treating it as missing evidence.""" + "\n" + REQUEST_SCOPE
+FACT_DRAFT += """
+For claims that will be animated, state the supported conditions, moving entity,
+source/destination or direction, and before/after ordering when applicable.
+Add missing visual details to allowed_simplifications as uncertainties. A static
+image can support geometry; it cannot establish speed, phase order or causality.
+Keep measured values, spatial proportions and durations unspecified unless sourced."""
+FACT_REVIEW += """
+Check the conditions, direction, compartments and phase order in drawable claims.
+Return a research gap if a required visual event would require inventing these.
+Keep presentation timing and drawing scale separate from biological measurements."""
 DISCOVERY = """Return JSON {search_queries:[string]}. Write up to four short English search
 queries for distinct required mechanisms. Include the broader mechanism names and
 standard textbook section names as search terms. Use both views: the specific biological mechanism terms and separate, broader
@@ -786,6 +798,11 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                     continue
                 route, discovery = tier, candidates_found
                 break
+            if isinstance(retriever, ScientificEvidenceRetriever):
+                query = " ".join([task["request"], *_queries(proposal), *(gap or {}).get("missing_mechanisms", [])])
+                supplements = curated_sources(query)
+                new = list({src["evidence_id"]: src for src in new + supplements}.values())
+                event("curated_search", "RANKED", {"round": index, "candidates": [s["evidence_id"] for s in supplements]})
             candidates = [src for src in new if src["evidence_id"] not in originally_seen]
             if index == 0:
                 candidates = list({src["evidence_id"]: src for src in all_sources + candidates}.values())
@@ -799,6 +816,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             event("research_evidence", "FETCHED", {"round": index, "tier": route,
                   "attempts": attempts, "filters": filters, "errors": errors, "discovery": discovery})
 
+        ranked_at = perf_counter()
         passages = _select_passages([src for src in all_sources if src["evidence_id"] in accepted_ids],
                                     task["request"], gap)
         if action == "partial_fact_repair" and prior_passages:
@@ -807,6 +825,10 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                              if src["evidence_id"] in accepted_ids}
             passages = {key: (sources_by_id[row["evidence_id"]], row["passage"])
                         for key, row in prior_passages.items() if row["evidence_id"] in sources_by_id}
+        event("passage_selection", "READY", {"round": index, "elapsed_ms": round(1000*(perf_counter()-ranked_at), 2),
+              "reuse_prior_ids": bool(action == "partial_fact_repair" and prior_passages),
+              "passages": [{"id": key, "source": src["evidence_id"], "location": p["location"],
+                            "sha256": digest(p["text"])} for key, (src, p) in passages.items()]})
         identity = digest(sorted({p["text"] for _, p in passages.values()}))
         record = {"round": index, "source_route": route, "action": action, "plan": proposal,
                   "attempts": attempts, "attempted_urls": attempts, "literature_queries": queries,
@@ -886,20 +908,19 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
 
 
 def _select_passages(evidence, goal, gap, limit=16):
-    def words(value):
-        return set(re.findall(r"[a-z]{4,}", value.lower()))
-    targets = words(goal + " " + str(gap or ""))
-    candidates = [
-        (source, passage) for source in evidence
-        for passage in source_quality(source)["usable_passages"]
-    ]
-    candidates.sort(key=lambda row: (
-        -len(words(row[1]["text"]) & targets),
-        {"TEXTBOOK": 0, "ENCYCLOPEDIA": 1, "FULL_TEXT": 1, "ABSTRACT": 2}.get(row[0].get("evidence_level"), 1),
-    ))
-    unique = {passage["text"]: (source, passage) for source, passage in reversed(candidates)}
-    return {str(index): (source, passage | {"text": passage["text"][:1600]})
-            for index, (source, passage) in enumerate(list(reversed(unique.values()))[:limit], 1)}
+    query = (goal + " " + str(gap or "")).strip()
+    unique = {}
+    for source in evidence:
+        for passage in source_quality(source)["usable_passages"]:
+            # Rank the exact text that the fact verifier will receive.
+            for offset in range(0, len(passage["text"]), 1400):
+                chunk = passage["text"][offset:offset + 1600].strip()
+                if offset and len(chunk.split()) < 12:
+                    continue
+                unique.setdefault(chunk, (source, passage | {"text": chunk}))
+    rows = list(unique.values())
+    order = rank(query, [row["text"] for _, row in rows], limit)
+    return {str(pos): rows[idx] for pos, idx in enumerate(order, 1)}
 
 
 
@@ -907,7 +928,8 @@ def research_scene_gap(root, task, context, ask):
     """Collect independent support for a located scene defect without editing frozen claims."""
     evidence_path = root / "supplemental_evidence.json"
     cached = load(evidence_path)
-    if cached is not None:
+    context_hash = digest({"task": task["request"], "context": context})
+    if cached and cached.get("context_sha256") == context_hash:
         return cached
     retriever = ScientificEvidenceRetriever(root / "research", limit=8, visual_limit=0)
     queries = ask("scene_evidence_plan", """Return JSON {search_queries:[string]}.
@@ -916,7 +938,8 @@ Preserve the subject, biological scope and meaning of the frozen claims.""", con
     scope = {"topic_id": "scene_gap", "user_request": task["request"]}
     evidence, failures, _, _, _ = _retrieve(retriever, scope, LITERATURE, queries, set(), set(), ask)
     bound = {claim["source_url"] for claim in context["claims"]}
-    added = [row for row in evidence if row["url"] not in bound]
+    local = curated_sources(" ".join([task["request"], *_queries(queries), str(context.get("repair_feedback", ""))]))
+    added = [row for row in evidence + local if row["url"] not in bound]
     passages = _select_passages(added, task["request"], context.get("repair_feedback"))
     citations = {key: {"url": source["url"], "location": passage["location"], "text": passage["text"]}
                  for key, (source, passage) in passages.items()}
@@ -931,6 +954,6 @@ Return the real supporting passage IDs. The scene video still needs its own revi
     ids = review.get("passage_ids", [])
     passed = review.get("decision") == "PASS" and bool(ids) and all(key in citations for key in ids)
     record = {"passed": passed, "review": review, "source_passages": citations,
-              "retrieval_failures": failures}
+              "retrieval_failures": failures, "context_sha256": context_hash}
     save(evidence_path, record)
     return record

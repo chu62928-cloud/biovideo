@@ -191,3 +191,7 @@ V5 freeze 719b38a; 1/5 videos, 0 approved, two baseline MP4. See experiments/bio
 ## 2026-12-07 教师成片复核开发分支
 
 以 v6.6（f8c3b99）为基线，development/teacher-review 增加独立复核命令 review_lesson.py，LangGraph 和 SQLite 保存教师等待点与决定。4 项跨进程回归通过。另以 V6.6.1 两个已通过自动验收的整片和 V6.6.2 草稿副本回放，两个候选恢复并记录模拟退修，草稿被拦截。此次验证覆盖审核入口；学科评审与生成质量评测留待真实标注。技术选型与验证计划见仓库根目录。
+
+## 2026-12-07 多源检索开发分支
+
+development/multisource-rag 在教师复核版本上加入可复核的外部证据、混合召回与重排、分镜相位选图和段落追踪。Linux 定向回归 26 项通过。固定八段原文、十二道英文开发题的名次见 experiments/evidence_retrieval/results.json。新增六对切点历史对照。尚待独立主题、教师盲标与整片同预算验证。

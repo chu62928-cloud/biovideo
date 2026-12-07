@@ -2,6 +2,7 @@
 import io
 import json
 import re
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -99,6 +100,10 @@ def rank_figures(figures, request, facts, *, filtered=None):
     exclusive_core = scope - terms(" ".join(background)) - _FIGURE_GENERIC
     ranked = []
     for figure in figures:
+        if not phase_compatible(request, figure["alt_text"] + " " + figure["caption"]):
+            if filtered is not None:
+                filtered.append({"figure_id": figure["figure_id"], "reason": "opposite_phase_only"})
+            continue
         alt = terms(figure["alt_text"])
         words = terms(figure["caption"]) | alt
         relevance = len(words & targets) + max((len(words & claim) for claim in claims), default=0)
@@ -160,6 +165,10 @@ def build_morphology_reference(root, task, facts, models, event, retriever=None)
                 for entry in rd.get("filters", []) if entry.get("accepted")}
     figures = []
     for source in load(root/"evidence.json", []):
+        if source["evidence_id"] in accepted:
+            figures.extend(row for row in source.get("curated_reference_figures", [])
+                           if urlparse(row["image_url"]).hostname == "www.nhlbi.nih.gov"
+                           and row["source_url"] == source["url"])
         if (source["evidence_id"] not in accepted or urlparse(source["url"]).hostname not in
             {"openstax.org", "www.openstax.org"} or not source.get("saved_text")):
             continue
@@ -244,13 +253,37 @@ Frozen claim statements: """ + json.dumps([row["statement"] for row in facts["cl
     return report
 
 
+@lru_cache(maxsize=1)
+def phase_pairs():
+    vocab = load(Path(__file__).parent / "data" / "figure_phases.json")
+    return [(re.compile(r"\b(?:" + a + r")\b", re.I), re.compile(r"\b(?:" + b + r")\b", re.I))
+            for a, b in vocab]
+
+
+def phase_compatible(query, description):
+    for first, second in phase_pairs():
+        for wanted, opposite in ((first, second), (second, first)):
+            if (wanted.search(query) and not opposite.search(query)
+                    and opposite.search(description) and not wanted.search(description)):
+                return False
+    return True
+
+
 def scoped_references(scene, report, root):
     blueprint = scope_entity_style_guide(scene, report.get("visual_morphology_reference", []))
     figures = {row["figure_id"]: row for row in report.get("downloaded_figures", [])}
+    contract = scene.get("observable_contract", {})
+    query = " ".join(str(item or "") for item in
+                     (scene.get("title"), contract.get("visible_action"), contract.get("end_state")))
+    candidates = []
     for entity in blueprint:
         row = figures.get(entity["figure_id"])
         if row:
+            description = (row.get("alt_text", "") + " " + row.get("caption", "")).strip()
+            if not phase_compatible(query, description):
+                continue
+            score = len(terms(description) & terms(query))
             path = root / row["path"]
             if path.is_file() and digest(path) == row["sha256"]:
-                return [path]
-    return []
+                candidates.append((score, path))
+    return [max(candidates, key=lambda item: item[0])[1]] if candidates else []

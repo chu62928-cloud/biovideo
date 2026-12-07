@@ -1,0 +1,140 @@
+[
+  {
+    "task": "D02",
+    "scenes": [
+      "scene_01",
+      "scene_02"
+    ],
+    "before": {
+      "video_sha256": "bee086d8af879eb086d830ae7426360b0c08ee84ac2af49e0cbb8299224dd063",
+      "frames": [
+        149,
+        150
+      ],
+      "verdict": "REVISE"
+    },
+    "after": {
+      "video_sha256": "1d25ce6f2f8f288bdcd741664cdad91d77e0ade647bffad919b14789b21f89d3",
+      "frames": [
+        149,
+        150
+      ],
+      "verdict": "PASS"
+    }
+  },
+  {
+    "task": "D02",
+    "scenes": [
+      "scene_02",
+      "scene_03"
+    ],
+    "before": {
+      "video_sha256": "bee086d8af879eb086d830ae7426360b0c08ee84ac2af49e0cbb8299224dd063",
+      "frames": [
+        299,
+        300
+      ],
+      "verdict": "REVISE"
+    },
+    "after": {
+      "video_sha256": "1d25ce6f2f8f288bdcd741664cdad91d77e0ade647bffad919b14789b21f89d3",
+      "frames": [
+        299,
+        300
+      ],
+      "verdict": "PASS"
+    }
+  },
+  {
+    "task": "D02",
+    "scenes": [
+      "scene_03",
+      "scene_04"
+    ],
+    "before": {
+      "video_sha256": "bee086d8af879eb086d830ae7426360b0c08ee84ac2af49e0cbb8299224dd063",
+      "frames": [
+        449,
+        450
+      ],
+      "verdict": "PASS"
+    },
+    "after": {
+      "video_sha256": "1d25ce6f2f8f288bdcd741664cdad91d77e0ade647bffad919b14789b21f89d3",
+      "frames": [
+        449,
+        450
+      ],
+      "verdict": "PASS"
+    }
+  },
+  {
+    "task": "D03",
+    "scenes": [
+      "scene_01",
+      "scene_02"
+    ],
+    "before": {
+      "video_sha256": "0d7e9a198e8d7a7c2b79ad9d8e1085323196276a6c9abd017b189577a5c5db58",
+      "frames": [
+        179,
+        180
+      ],
+      "verdict": "REVISE"
+    },
+    "after": {
+      "video_sha256": "6b9a7e055c9f9c3cc053f6e1fb413d6fe13a4e78042f830820727fd790d8c1b7",
+      "frames": [
+        179,
+        180
+      ],
+      "verdict": "PASS"
+    }
+  },
+  {
+    "task": "D03",
+    "scenes": [
+      "scene_02",
+      "scene_03"
+    ],
+    "before": {
+      "video_sha256": "0d7e9a198e8d7a7c2b79ad9d8e1085323196276a6c9abd017b189577a5c5db58",
+      "frames": [
+        359,
+        360
+      ],
+      "verdict": "REVISE"
+    },
+    "after": {
+      "video_sha256": "6b9a7e055c9f9c3cc053f6e1fb413d6fe13a4e78042f830820727fd790d8c1b7",
+      "frames": [
+        359,
+        360
+      ],
+      "verdict": "PASS"
+    }
+  },
+  {
+    "task": "D03",
+    "scenes": [
+      "scene_03",
+      "scene_04"
+    ],
+    "before": {
+      "video_sha256": "0d7e9a198e8d7a7c2b79ad9d8e1085323196276a6c9abd017b189577a5c5db58",
+      "frames": [
+        539,
+        540
+      ],
+      "verdict": "REVISE"
+    },
+    "after": {
+      "video_sha256": "6b9a7e055c9f9c3cc053f6e1fb413d6fe13a4e78042f830820727fd790d8c1b7",
+      "frames": [
+        539,
+        540
+      ],
+      "verdict": "PASS"
+    }
+  }
+]
