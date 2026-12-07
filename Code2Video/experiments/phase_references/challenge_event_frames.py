@@ -5,12 +5,11 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from biology_expert.v6_models import PhaseModels
-from biology_expert.v6_state import load, save
-from localize_event import REVIEW_PROMPT, window
+from biology_expert.v6_state import save
+from localize_event import REVIEW_PROMPT, review_frames
 
 
 def compare(run, output, vision):
-    result = load(run / "result.json")
     files = sorted((run / "coarse").glob("frame-*.jpg"), key=lambda p: int(p.stem.split("-")[-1]))
     output.mkdir(parents=True, exist_ok=False)
     middle = len(files) // 2
@@ -22,19 +21,26 @@ def compare(run, output, vision):
             ordered = [files[-1]] * len(files)
         canvas = Image.new("RGB", (1290, 1038))
         draw = ImageDraw.Draw(canvas)
+        views = output / variant
+        views.mkdir()
+        paths = []
         for i, file in enumerate(ordered):
             with Image.open(file) as im:
                 if variant == "specimen_switch":
                     x = im.width // 3 if i < middle else 2 * im.width // 3
                     im = im.crop((x, 0, x + im.width // 3, im.height))
+                path = views / f"{i+1}.png"
+                im.save(path)
+                paths.append(path)
                 canvas.paste(im, (i % 3 * 430, i // 3 * 346))
             draw.text((i % 3 * 430 + 6, i // 3 * 346 + 322), str(i+1), fill="white")
         path = output / (variant + ".jpg")
         canvas.save(path)
         event = "The same rice seed develops a protrusion that grows beyond its initial outline."
         reply = vision("event_localization", REVIEW_PROMPT.format(event=event), path, None)
+        review = review_frames(reply, list(range(1, len(files)+1)), paths, event, vision)
         save(output / (variant + ".json"), {"variant": variant, "expected": variant == "original",
-             "accepted": bool(window(reply, list(range(len(files))))), "reply": reply})
+             "accepted": bool(review["match"]), "reply": reply, **review})
 
 
 if __name__ == "__main__":

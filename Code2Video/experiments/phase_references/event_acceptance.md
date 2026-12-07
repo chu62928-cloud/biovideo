@@ -29,3 +29,9 @@
 PYTHONPATH=.:src python experiments/phase_references/localize_event.py seed.mp4 https://pmc.ncbi.nlm.nih.gov/articles/PMC11571745/ 'On the middle rice seed, a small shoot or root emerges and extends beyond the upper seed outline.' seed-review
 PYTHONPATH=.:src python experiments/phase_references/challenge_event_frames.py seed-review seed-challenges
 ~~~
+
+## 跨个体误判修复
+
+旧审核接受了模型对同一个体的布尔判断和一段标志描述。第 4 帧来自中央种子，第 5 帧来自右侧种子。重新询问模型时，它还可能把事件起点移到换样之后。定位器现在对整个送审序列检查身份，包括起点之前的画面。视觉模型定位目标标志区域，OpenCV 的 SIFT 特征匹配核对相邻帧并记录有效点数和断点；有原视频时可在低置信边界加密采样。重复终态另有内容哈希检查。运行环境使用 opencv-python-headless==4.12.0.88。
+
+用原始回复与一组重新生成的回复分别回放，均拦截了换样、倒序与重复终态，换样定位在第 4→5 帧。水稻原视频定位成功。九张离散原顺序图片在暗首帧处证据不足，两个回放均返回未确认。含羞草原视频在冻结回复下通过，重新生成的标志区域在第 4→5 帧跟踪失败。统计限于本组受控回放。

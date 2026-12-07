@@ -219,3 +219,7 @@ development/multisource-rag 在教师复核版本上加入可复核的外部证�
 ## 2026-12-07 服务器工作区整理
 
 服务器固定 Git 工作区为 /root/autodl-tmp/code2biovideo/BioVideo，直接关联 GitHub 的 development/live-evidence。暂定发布标签 v6.6。最近实验在同级 runs，V6.5 与 V6.6 原始验收输出在 runs/release-acceptance。旧版本映射在 archive/inventory/versions.tsv，本地改动和历史现场在校验过的 archive/checkouts-20261207.tar.zst。V5.1 网页在 services/web-v5.1 运行。新位置的命令行入口可用，91 项相关回归通过，核对了两部原片及六张定位帧的哈希。
+
+## 2026-12-07 事件身份连续性修复
+
+服务器 runs/specimen-continuity-1207 下 frozen-final 与 live-final 分别保存冻结及重新生成回复的回放，均拒绝三种负例。水稻换样断点为第 4→5 帧。独立事件定位脚本增加局部特征跟踪、补帧和重复帧检查，误拒记录见 experiments/phase_references/event_acceptance.md。

@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from PIL import Image, ImageDraw
+from specimen_tracking import ANCHOR_PROMPT, track
 from biology_expert.state import digest
 from biology_expert.v6_models import PhaseModels
 from biology_expert.v6_state import save
@@ -54,6 +55,49 @@ def window(reply, frames):
     return [frames[i-1] for i in indices]
 
 
+def review_frames(reply, frames, paths, event, vision, *, video=None):
+    match = window(reply, frames)
+    if not match:
+        return {"match": [], "identity": {"confirmed": False, "reason": "event_unconfirmed"}}
+    if len({digest(p) for p in paths}) < 3:
+        return {"match": [], "identity": {"confirmed": False, "reason": "repeated_frames"}}
+    anchor_index = reply["before"] - 1
+    prompt = ANCHOR_PROMPT + "\nEvent: " + event + "\nLandmark: " + reply["landmark"]
+    anchor = vision("specimen_landmark", prompt, paths[anchor_index], None)
+    # A model can select an interval entirely after a splice. Anchor both passes
+    # to the same annotated frame and verify every boundary in the supplied clip.
+    identity = track(paths[anchor_index:], anchor.get("box"))
+    for step in identity.get("steps", []):
+        step["pair"] = [i + anchor_index for i in step["pair"]]
+    if anchor_index:
+        earlier = track(paths[:anchor_index+1][::-1], anchor.get("box"))
+        if "steps" not in earlier:
+            return {"match": [], "identity": earlier}
+        for step in earlier["steps"]:
+            step["pair"] = [anchor_index + 2 - i for i in step["pair"]]
+        identity.setdefault("steps", []).extend(earlier["steps"])
+    for step in identity.get("steps", []):
+        if step["supported"]:
+            continue
+        left, right = step["pair"]
+        if video is not None:
+            folder = paths[0].parent / f"bridge-{left}-{right}"
+            folder.mkdir()
+            times = samples(frames[min(left,right)-1]["seek_seconds"], frames[max(left,right)-1]["seek_seconds"], 7)
+            if left > right:
+                times.reverse()
+            _, extra = sheet(video, times, folder)
+            bridge = track([folder / f"frame-{i+1}.jpg" for i in range(len(extra))], step["region"])
+            step["bridge"] = {"frames": extra, "identity": bridge}
+            if bridge["confirmed"]:
+                continue
+        identity.update(confirmed=False, failed_pair=sorted([left, right]), reason="landmark_lost")
+        break
+    else:
+        identity["confirmed"] = bool(identity.get("steps"))
+    return {"identity": identity, "match": match if identity["confirmed"] else []}
+
+
 def locate(video, event, source, output, vision):
     output.mkdir(parents=True, exist_ok=False)
     video = video.resolve(strict=True)
@@ -68,8 +112,10 @@ def locate(video, event, source, output, vision):
         directory.mkdir()
         image, frames = sheet(video, samples(start, end, 9 if stage == "coarse" else 13), directory)
         reply = vision("event_localization", REVIEW_PROMPT.format(event=event), image, None)
-        match = window(reply, frames)
-        result["passes"].append({"stage": stage, "frames": frames, "reply": reply, "match": match})
+        paths = [directory / f"frame-{f['frame']}.jpg" for f in frames]
+        review = review_frames(reply, frames, paths, event, vision, video=video)
+        match = review["match"]
+        result["passes"].append({"stage": stage, "frames": frames, "reply": reply, **review})
         save(output / "result.json", result)
         if not match:
             break
