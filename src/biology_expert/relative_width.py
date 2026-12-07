@@ -17,20 +17,23 @@ def contract_error(rule, duration):
         return "name distinct visible subject and reference"
     if rule.get("direction") not in ("increase", "decrease"):
         return "expected increase or decrease"
+    for flag in ("fixed_framing", "monotonic"):
+        if flag in rule and type(rule[flag]) is not bool:
+            return f"expected a boolean for {flag}"
     start, end = rule.get("start"), rule.get("end")
     if not all(type(t) in (int, float) and math.isfinite(t) for t in (start, end, duration)) or not 0 <= start < end <= duration:
         return "expected a valid scene-relative interval"
 
 
-def endpoints(video, fractions):
+def sample_frames(video, fractions):
     with av.open(str(video)) as media:
         stream = media.streams.video[0]
         times = [frame.time for frame in media.decode(stream)]
     if len(times) < 2 or any(t is None for t in times):
         raise ValueError("missing presentation timestamps")
     indices = [min(range(len(times)), key=lambda i: abs(times[i]-times[0]-f*(times[-1]-times[0]))) for f in fractions]
-    if indices[0] >= indices[1]:
-        raise ValueError("interval contains fewer than two distinct frames")
+    if len(set(indices)) != len(indices):
+        raise ValueError("interval too short for distinct review frames")
     with av.open(str(video)) as media:
         return [(times[i]-times[0], frame.to_image()) for i, frame in enumerate(media.decode(video=0)) if i in indices]
 
@@ -60,25 +63,27 @@ def audit(models, scene, raw, folder):
     rule = scene["observable_contract"]["relative_width"]
     report = {"raw_sha256": digest(raw), "requirement": rule, "samples": [], "status": "UNMEASURED"}
     try:
-        frames = endpoints(raw, [rule[k]/scene["duration"] for k in ("start", "end")])
+        count = 5 if rule.get("fixed_framing") or rule.get("monotonic") else 2
+        fractions = np.linspace(rule["start"], rule["end"], count) / scene["duration"]
+        frames = sample_frames(raw, fractions)
         images = []
         for i, (_, image) in enumerate(frames):
             path = folder / f"width_endpoint_{i}.png"
             image.save(path)
             images.append(path)
         names = json.dumps({k:rule[k] for k in ("subject","reference")}, ensure_ascii=False)
-        prompt = ("Locate the same subject and size reference in both images in input order. "
+        prompt = ("Locate the same subject and size reference in every image in input order. "
                   "For each, report the widest visible horizontal diameter between its own boundaries, on one row. "
                   "Coordinates normalized 0..1000 relative to each entire image. "
                   "Return JSON {same_subject:bool,comparable_view:bool,frames:[{subject:[left,right,y],"
-                  "reference:[left,right,y]},{subject:[left,right,y],reference:[left,right,y]}]}. "
+                  "reference:[left,right,y]}, ...]}. Include exactly one row per image. "
                   "Use null for ambiguous, occluded or unidentifiable spans. Ignore labels. Objects: "+names)
         views = [image for _, image in frames]
         for attempt in range(2):
             loc = models.vision("width_landmarks", prompt, images[0], scene["scene_id"], references=images[1:])
             report.setdefault("localizations", []).append(loc)
             rows = loc.get("frames")
-            if loc.get("same_subject") is not True or loc.get("comparable_view") is not True or not isinstance(rows,list) or len(rows)!=2:
+            if loc.get("same_subject") is not True or loc.get("comparable_view") is not True or not isinstance(rows,list) or len(rows)!=len(frames):
                 raise ValueError("endpoints do not show comparable identified subjects")
             samples = []
             try:
@@ -117,17 +122,49 @@ def audit(models, scene, raw, folder):
                 continue
             report["samples"] = samples
             break
-        first,last = report["samples"]
-        # Allow two pixels of width uncertainty in each measured span.
-        def bounds(s):
-            a,b = s["subject_px"],s["reference_px"]
-            return (a-2)/(b+2), (a+2)/(b-2)
-        lo,hi = bounds(first)
-        final_lo,final_hi = bounds(last)
-        direction = "increase" if final_lo > hi else "decrease" if final_hi < lo else None
-        if direction is None:
-            raise ValueError("change falls within pixel tolerance")
-        report.update(direction=direction,status="PASS" if direction==rule["direction"] else "REVISE")
+        report.update(classify(rule, report["samples"]))
     except ValueError as exc:
         report["reason"] = str(exc)
     return report
+
+def classify(rule, samples):
+    """Bound localization noise before assigning a teachable motion or camera defect."""
+    def bounds(row):
+        a, b = row["subject_px"], row["reference_px"]
+        return (a-2)/(b+2), (a+2)/(b-2)
+
+    def direction(left, right):
+        lo, hi = bounds(left)
+        final_lo, final_hi = bounds(right)
+        if final_lo > hi:
+            return "increase"
+        if final_hi < lo:
+            return "decrease"
+
+    def defect(kind, first, last, instruction):
+        return dict(status="REVISE", defect=kind, time_range=[first["raw_time_s"], last["raw_time_s"]],
+                    repair=instruction)
+
+    if rule.get("fixed_framing"):
+        smallest = min(samples, key=lambda row: row["reference_px"])
+        largest = max(samples, key=lambda row: row["reference_px"])
+        # Allow 10% reference scale variation after accounting for pixel uncertainty.
+        if largest["reference_px"]-2 > 1.10*(smallest["reference_px"]+2):
+            first, last = sorted([smallest, largest], key=lambda row: row["raw_time_s"])
+            return defect("framing_drift", first, last,
+                          f"Lock the viewpoint and screen width of {rule['reference']} to the opening frame.")
+    expected = rule["direction"]
+    if rule.get("monotonic"):
+        for j, right in enumerate(samples):
+            for left in reversed(samples[:j]):
+                observed = direction(left, right)
+                if observed and observed != expected:
+                    return defect("opposite_motion", left, right,
+                                  f"Keep the relative width of {rule['subject']} changing in the {expected} direction throughout this interval.")
+    observed = direction(samples[0], samples[-1])
+    if observed is None:
+        return dict(status="UNMEASURED", reason="change falls within pixel tolerance")
+    if observed != expected:
+        return defect("wrong_direction", samples[0], samples[-1],
+                      f"Change the width of {rule['subject']} relative to {rule['reference']} in the {expected} direction.") | {"direction": observed}
+    return dict(status="PASS", direction=observed)

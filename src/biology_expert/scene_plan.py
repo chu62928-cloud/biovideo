@@ -1005,7 +1005,7 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
 title, design, duration, modality_route, visual_scale?, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
-When a teaching claim requires an increase or decrease in horizontal size across two states of one subject in a comparable view, declare observable_contract.relative_width with subject, reference (another identifiable structure of stable size), direction (increase or decrease), start and end in scene seconds. Use only for two visibly resolvable widths.
+When a teaching claim requires an increase or decrease in horizontal size across two states of one subject in a comparable view, declare observable_contract.relative_width with subject, reference (another identifiable structure of stable size), direction (increase or decrease), start and end in scene seconds. Use only for two visibly resolvable widths. Set fixed_framing=true when the reference must retain its on-screen size and viewpoint. Set monotonic=true when a one-way change throughout the interval matters. Split multi-phase responses into distinct shots when needed.
 For a flat diagram whose educational goal requires a connected branching path entering each depicted
 region, or an interface that must follow a visible region boundary, declare observable_contract.visible_relations.
 Each row has id, kind (terminal_inside or boundary_follows), source and target (distinct exact style guide

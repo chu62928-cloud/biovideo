@@ -1461,8 +1461,8 @@ class LessonRun:
                     l0.update(passed=False, category="MOTION")
                     save(folder / "l0.json", l0)
                     return self.save_candidate(scene, folder, record | {"defect_category": "MOTION",
-                        "actionable_fix": "Correct the direction of the relative width change: " +
-                        json.dumps({key:width[key] for key in ("requirement","direction","samples")})})
+                        "actionable_fix": width["repair"] + " Evidence: " +
+                        json.dumps({key:width[key] for key in ("requirement","defect","time_range","samples")})})
                 save(folder / "l0.json", l0)
                 measurements = measurements | {"endpoint_width": width}
             supplement = load(folder / "supplemental_evidence.json") if route == "research" else None

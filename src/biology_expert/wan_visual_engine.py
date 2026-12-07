@@ -152,6 +152,9 @@ def _compile_prompt(scene, spec, moving, limit, *, opening=""):
     action = action.strip()
     if moving and not action:
         raise ValueError("Wan I2V requires a complete single_motion_action")
+    width_rule = scene.get("observable_contract", {}).get("relative_width", {})
+    if moving and width_rule.get("fixed_framing"):
+        framing = f"Lock viewpoint and keep {width_rule['reference']} at its opening screen width. " + framing
     framing_text = ". ".join(filter(None, (framing, layers)))
     support = ("Keep the subject's existing physical support and contact unchanged through the final pose."
                if moving and framing else "")
