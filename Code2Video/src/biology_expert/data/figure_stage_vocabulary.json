@@ -1,0 +1,8 @@
+[
+  {"term":"egg","aliases":"\\beggs?\\b|虫卵|蝶卵"},
+  {"term":"larva","aliases":"\\b(?:larva(?:e|l)?|caterpillars?|instars?)\\b|幼虫|毛毛虫"},
+  {"term":"pupa","aliases":"\\b(?:pupae?|pupal|chrysal(?:is|ides|ises))\\b|蛹"},
+  {"term":"adult","aliases":"\\badults?\\b|成虫","visual_cues":[
+    {"all":["\\bbutterfl(?:y|ies)\\b","\\b(?:wings?|winged|perched|nectaring)\\b"],"exclude":["egg","pupa","larva"]}
+  ]}
+]

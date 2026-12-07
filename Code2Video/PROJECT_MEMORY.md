@@ -195,3 +195,7 @@ V5 freeze 719b38a; 1/5 videos, 0 approved, two baseline MP4. See experiments/bio
 ## 2026-12-07 多源检索开发分支
 
 development/multisource-rag 在教师复核版本上加入可复核的外部证据、混合召回与重排、分镜相位选图和段落追踪。Linux 定向回归 26 项通过。固定八段原文、十二道英文开发题的名次见 experiments/evidence_retrieval/results.json。新增六对切点历史对照。尚待独立主题、教师盲标与整片同预算验证。
+
+## 2026-12-07 实时取证与分镜多图
+
+服务器 motion-data 运行目录 /root/autodl-tmp/code2biovideo/tmp/live-evidence-1207a。中文帝王蝶需求自动生成四个查询，通过两页来源冻结五条事实。动态选图使用九个候选，最新回放覆盖幼虫、蛹、成虫，缺卵。指定来源五项选择命中图注。详见 experiments/phase_references。分镜取证三项后续对照设计见仓库 docs。

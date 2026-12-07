@@ -3,6 +3,7 @@ import re
 from time import perf_counter
 
 from .contract_builder import ScientificEvidenceRetriever
+from .institutional_search import discover
 from .passage_search import curated_sources, rank
 from .retrieval_quality import source_quality
 from .state import digest
@@ -799,6 +800,13 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 route, discovery = tier, candidates_found
                 break
             if isinstance(retriever, ScientificEvidenceRetriever):
+                live, live_trace = discover(root / "research", task["request"], _queries(proposal),
+                                            excluded=attempted_urls | rejected_urls, literature=route != LITERATURE)
+                new.extend(live)
+                event("institutional_search", "COMPLETED", {"round": index, "trace": live_trace,
+                      "pages": [{"url": s["url"], "provider": s["discovery_provider"]} for s in live]})
+                attempts.extend(s["url"] for s in live)
+                attempted_urls.update(s["url"] for s in live)
                 query = " ".join([task["request"], *_queries(proposal), *(gap or {}).get("missing_mechanisms", [])])
                 supplements = curated_sources(query)
                 new = list({src["evidence_id"]: src for src in new + supplements}.values())
@@ -939,7 +947,8 @@ Preserve the subject, biological scope and meaning of the frozen claims.""", con
     evidence, failures, _, _, _ = _retrieve(retriever, scope, LITERATURE, queries, set(), set(), ask)
     bound = {claim["source_url"] for claim in context["claims"]}
     local = curated_sources(" ".join([task["request"], *_queries(queries), str(context.get("repair_feedback", ""))]))
-    added = [row for row in evidence + local if row["url"] not in bound]
+    live, discovery = discover(root / "research", task["request"], _queries(queries), excluded=bound, literature=False)
+    added = [row for row in evidence + live + local if row["url"] not in bound]
     passages = _select_passages(added, task["request"], context.get("repair_feedback"))
     citations = {key: {"url": source["url"], "location": passage["location"], "text": passage["text"]}
                  for key, (source, passage) in passages.items()}
@@ -954,6 +963,6 @@ Return the real supporting passage IDs. The scene video still needs its own revi
     ids = review.get("passage_ids", [])
     passed = review.get("decision") == "PASS" and bool(ids) and all(key in citations for key in ids)
     record = {"passed": passed, "review": review, "source_passages": citations,
-              "retrieval_failures": failures, "context_sha256": context_hash}
+              "retrieval_failures": failures, "discovery": discovery, "context_sha256": context_hash}
     save(evidence_path, record)
     return record

@@ -166,9 +166,8 @@ class LessonRun:
         for shot in board["scenes"]:
             paths = scoped_references(shot, self.morphology_report, self.root)
             if paths:
-                pictured[shot["scene_id"]] = digest(paths[0])
-                if paths[0] not in refs:
-                    refs.append(paths[0])
+                pictured[shot["scene_id"]] = [digest(path) for path in paths]
+                refs.extend(path for path in paths if path not in refs)
         if not refs:
             return context
         brief = {"request": self.task.get("request"), "scenes": board["scenes"], "reference_by_scene": pictured,

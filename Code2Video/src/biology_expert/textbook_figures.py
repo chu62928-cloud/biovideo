@@ -16,8 +16,11 @@ from .state import digest
 from .textbook_discovery import retry_openstax, STOP_WORDS
 from .v6_state import load, save
 
-ROLE_GUIDANCE = """Image 1 is the candidate to review. Image 2 is a textbook
-anatomical reference. Check relevant contours, structures and topology of state
+ROLE_GUIDANCE = """Image 1 is the candidate to review. Subsequent images are source
+references. Use each only for its assigned state, viewpoint, and observable features.
+For a multi-panel figure identify the matching panel from the caption and depicted
+landmarks; abstain if ambiguous. A still image cannot prove that a transition occurred.
+Check relevant contours, structures and topology of state
 change. Ignore the textbook layout, background, callouts, lettering and 2D style.
 First identify the required structures by their outlines and relative positions in the actual
 candidate. Check whether one painted structure cuts across or hides another structure that
@@ -46,6 +49,25 @@ def extract_figures(html, page, evidence_id):
         figures.append({"figure_id": identifier, "image_url": url, "caption": caption,
                         "alt_text": alt, "source_url": page, "evidence_id": evidence_id})
     return list({item["figure_id"]: item for item in figures}.values())
+
+
+def source_figures(source):
+    """Normalize page-extracted figure metadata from any accepted evidence source."""
+    result = []
+    for row in source.get("figures", []):
+        src = row.get("url") or row.get("image_url")
+        caption = str(row.get("caption") or "").strip()
+        alt = str(row.get("alt") or row.get("alt_text") or "").strip()
+        if not src or len(caption + alt) < 8:
+            continue
+        url = urljoin(source["url"], src)
+        if urlparse(url).scheme != "https" or not urlparse(url).hostname:
+            continue
+        fid = sha256(f"{source['evidence_id']}|{url}".encode()).hexdigest()[:16]
+        result.append({"figure_id": fid, "image_url": url, "source_url": source["url"],
+                       "evidence_id": source["evidence_id"], "caption": caption, "alt_text": alt,
+                       **{k: row[k] for k in ("credit", "license") if row.get(k)}})
+    return result
 
 
 MICRO_TERMS = {"cell", "cellular", "subcellular", "microscopic", "organelle", "molecule", "molecular"}
@@ -156,6 +178,27 @@ def _blueprint_rows(reply, downloaded):
     return result
 
 
+def fetch_figure(root, figure, retriever):
+    folder = root / "evidence" / "figures"
+    folder.mkdir(parents=True, exist_ok=True)
+    response = retry_openstax(lambda: retriever.get(figure["image_url"], kind="visual", timeout=12))
+    with Image.open(io.BytesIO(response.content)) as image:
+        alpha = image.mode in {"RGBA", "LA", "PA"} or "transparency" in image.info
+        if alpha:
+            rgba = image.convert("RGBA")
+            rgb = Image.new("RGB", rgba.size, "white")
+            rgb.paste(rgba, mask=rgba.getchannel("A"))
+        else:
+            rgb = image.convert("RGB")
+        fingerprint = difference_hash(rgb)
+        rgb.thumbnail((1280, 1280))
+        file = folder / (figure["figure_id"] + ".jpg")
+        rgb.save(file, "JPEG", quality=88)
+    return figure | {"path": file.relative_to(root).as_posix(), "sha256": digest(file),
+                     "source_image_sha256": sha256(response.content).hexdigest(),
+                     "alpha_composited_on_white": alpha, "dhash": f"{fingerprint:016x}"}
+
+
 def build_morphology_reference(root, task, facts, models, event, retriever=None):
     manifest = root / "evidence" / "textbook_figures.json"
     if manifest.is_file():
@@ -165,19 +208,17 @@ def build_morphology_reference(root, task, facts, models, event, retriever=None)
                 for entry in rd.get("filters", []) if entry.get("accepted")}
     figures = []
     for source in load(root/"evidence.json", []):
-        if source["evidence_id"] in accepted:
-            figures.extend(row for row in source.get("curated_reference_figures", [])
-                           if urlparse(row["image_url"]).hostname == "www.nhlbi.nih.gov"
-                           and row["source_url"] == source["url"])
-        if (source["evidence_id"] not in accepted or urlparse(source["url"]).hostname not in
-            {"openstax.org", "www.openstax.org"} or not source.get("saved_text")):
+        if source["evidence_id"] not in accepted:
+            continue
+        figures.extend(row for row in source.get("curated_reference_figures", [])
+                       if urlparse(row["image_url"]).scheme == "https" and row["source_url"] == source["url"])
+        figures.extend(source_figures(source))
+        if not source.get("saved_text"):
             continue
         html = Path(source["saved_text"]).with_suffix(".html")
         if html.is_file():
             figures.extend(extract_figures(html.read_text(encoding="utf-8"), source["url"], source["evidence_id"]))
     figures = list({f["figure_id"]: f for f in figures}.values())
-    folder = root/"evidence"/"figures"
-    folder.mkdir(parents=True, exist_ok=True)
     downloaded, paths = [], []
     duplicates, filtered = [], []
     for figure in rank_figures(figures, task["request"], facts, filtered=filtered):
@@ -189,29 +230,13 @@ def build_morphology_reference(root, task, facts, models, event, retriever=None)
             duplicates.append({"figure_id": figure["figure_id"], "reason": "caption_similarity"})
             continue
         try:
-            response = retry_openstax(lambda: retriever.get(figure["image_url"], kind="visual", timeout=12))
-            with Image.open(io.BytesIO(response.content)) as image:
-                alpha = image.mode in {"RGBA", "LA", "PA"} or "transparency" in image.info
-                if alpha:
-                    rgba = image.convert("RGBA")
-                    rgb = Image.new("RGB", rgba.size, "white")
-                    rgb.paste(rgba, mask=rgba.getchannel("A"))
-                else:
-                    rgb = image.convert("RGB")
-                fingerprint = difference_hash(rgb)
-                source_hash = sha256(response.content).hexdigest()
-                if any(source_hash == item["source_image_sha256"]
-                       or (fingerprint ^ int(item["dhash"], 16)).bit_count() <= 6 for item in downloaded):
-                    duplicates.append({"figure_id": figure["figure_id"], "reason": "image_similarity"})
-                    continue
-                rgb.thumbnail((1280, 1280))
-                file = folder / (figure["figure_id"]+".jpg")
-                rgb.save(file, "JPEG", quality=88)
-            downloaded.append(figure | {"path": file.relative_to(root).as_posix(),
-                                        "alpha_composited_on_white": alpha,
-                                        "sha256": digest(file),
-                                        "source_image_sha256": source_hash, "dhash": f"{fingerprint:016x}"})
-            paths.append(file)
+            row = fetch_figure(root, figure, retriever)
+            if any(row["source_image_sha256"] == item["source_image_sha256"]
+                   or (int(row["dhash"], 16) ^ int(item["dhash"], 16)).bit_count() <= 6 for item in downloaded):
+                duplicates.append({"figure_id": figure["figure_id"], "reason": "image_similarity"})
+                continue
+            downloaded.append(row)
+            paths.append(root / row["path"])
         except Exception as exc:
             event("textbook_figures", "DOWNLOAD_FAILED", {"figure_id": figure["figure_id"], "error": str(exc)[:400]})
     blueprint = []
@@ -269,21 +294,150 @@ def phase_compatible(query, description):
     return True
 
 
-def scoped_references(scene, report, root):
-    blueprint = scope_entity_style_guide(scene, report.get("visual_morphology_reference", []))
-    figures = {row["figure_id"]: row for row in report.get("downloaded_figures", [])}
+def scene_phases(scene):
+    states = [(s.get("state_id", str(i)), s.get("condition_label", ""), s.get("visual_state", ""))
+              for i, s in enumerate(scene.get("states", []), 1)]
     contract = scene.get("observable_contract", {})
-    query = " ".join(str(item or "") for item in
-                     (scene.get("title"), contract.get("visible_action"), contract.get("end_state")))
-    candidates = []
-    for entity in blueprint:
-        row = figures.get(entity["figure_id"])
-        if row:
-            description = (row.get("alt_text", "") + " " + row.get("caption", "")).strip()
-            if not phase_compatible(query, description):
+    fallback = [(phase, "", contract[key]) for phase, key in
+                (("opening", "initial_state"), ("end", "end_state")) if contract.get(key)]
+    return states or fallback or [("scene", "", scene.get("title") or scene.get("design", ""))]
+
+
+_VIEW = [r"frontal|coronal", r"lateral|sagittal", r"transverse|axial"]
+_PLOT = re.compile(r"\b(graph|chart|table|plot|trace|curve)s?\b", re.I)
+_GENERIC = _FIGURE_GENERIC | {"state", "stage", "opening", "end", "image", "frame", "change", "view",
+                             "first", "next", "later", "reference", "compare", "visible", "whole", "shape"}
+
+
+def matching_views(text):
+    return {i for i, regex in enumerate(_VIEW) if re.search(r"\b(?:" + regex + r")\b", text, re.I)}
+
+
+def state_terms(text):
+    tokens = terms(text)
+    # Stage numbers discriminate instars and numbered developmental stages.
+    tokens.update(re.findall(r"\b\d+(?:st|nd|rd|th)\b", text.casefold()))
+    for canonical, synonym, _ in stage_vocabulary():
+        if synonym.search(text):
+            tokens.add(canonical)
+    return tokens
+
+
+@lru_cache(maxsize=1)
+def stage_vocabulary():
+    rows = load(Path(__file__).parent / "data" / "figure_stage_vocabulary.json", [])
+    return [(row["term"], re.compile(row["aliases"], re.I), row.get("visual_cues", [])) for row in rows]
+
+
+def depicted_terms(description, alt):
+    result = state_terms(description)
+    alt_terms = state_terms(alt)
+    for canonical, _, rules in stage_vocabulary():
+        for rule in rules:
+            if alt_terms.isdisjoint(rule["exclude"]) and all(re.search(pattern, alt, re.I) for pattern in rule["all"]):
+                result.add(canonical)
+    return result
+
+
+def rank_state_figures(phase, phases, scene, figures, linked_ids):
+    _, label, depiction = phase
+    target = label + " " + depiction
+    words = state_terms(target) - _GENERIC
+    other_words = set().union(*(state_terms(item[1] + " " + item[2]) for item in phases if item != phase))
+    contrast = (state_terms(label) or words) - other_words - _GENERIC
+    views = matching_views(scene.get("design", "") + " " + target)
+    chart = bool(_PLOT.search(target))
+    ranked = []
+    for row in figures:
+        caption = row.get("caption", "")
+        alt = row.get("alt_text", "")
+        description = caption + " " + alt
+        if not phase_compatible(label or depiction, description):
+            continue
+        candidate_views = matching_views(description)
+        if views and candidate_views and not views & candidate_views:
+            continue
+        if _PLOT.search(alt or caption) and not chart:
+            continue
+        if re.search(r"\b(?:banner|logo|image of pdf|map of|migration routes)\b", alt, re.I):
+            continue
+        depicted = depicted_terms(description, alt)
+        overlap = depicted & words
+        phase_hits = contrast & depicted
+        if len(phases) > 1 and contrast and not phase_hits:
+            continue
+        linked = row["figure_id"] in linked_ids
+        if not (overlap or linked):
+            continue
+        if not linked and not (overlap - MICRO_TERMS - MACRO_TERMS):
+            continue
+        score = len(overlap) + 3 * len(phase_hits) + len(views & candidate_views) + int(linked)
+        ranked.append((score, row))
+    return [row for _, row in sorted(ranked, key=lambda pair: -pair[0])]
+
+
+def select_scene_figures(root, scene, report, retriever=None):
+    """Resolve source images by state, persisting selections and missing evidence."""
+    phases = scene_phases(scene)
+    linked = {r["figure_id"] for r in scope_entity_style_guide(scene, report.get("visual_morphology_reference", []))}
+    downloaded = {r["figure_id"]: r for r in report.get("downloaded_figures", [])}
+    pool = {r["figure_id"]: r for r in report.get("textbook_figures", [])}
+    pool.update(downloaded)
+    cache_key = digest(["state-selection-v2", scene.get("scene_id"), scene.get("design"), phases, sorted(linked), list(pool.values())])
+    cache = root / "evidence" / "scene_reference_selections" / (cache_key + ".json")
+    prior = load(cache)
+    if prior and not prior.get("download_failures") and all((root / row["path"]).is_file() and digest(root / row["path"]) == row["sha256"]
+                     for row in prior["selections"] if row.get("path")):
+        return prior
+    selections, failed = [], {}
+    for phase in phases:
+        candidates = rank_state_figures(phase, phases, scene, pool.values(), linked)
+        entry = {"state_id": phase[0], "state": (phase[1] + " " + phase[2]).strip(), "status": "missing"}
+        for row in candidates:
+            fid = row["figure_id"]
+            if fid in failed:
                 continue
-            score = len(terms(description) & terms(query))
+            known = downloaded.get(fid)
+            if not known or not (root / known["path"]).is_file() or digest(root / known["path"]) != known["sha256"]:
+                try:
+                    if retriever is None:
+                        retriever = ScientificEvidenceRetriever(root / "research", visual_limit=12)
+                    known = fetch_figure(root, row, retriever)
+                    downloaded[fid] = known
+                except Exception as exc:
+                    failed[fid] = str(exc)[:250]
+                    continue
+            entry.update(known, status="selected")
+            break
+        if entry["status"] == "missing":
+            entry["reason"] = "download_failed" if candidates else "no_depicted_state"
+        selections.append(entry)
+    result = {"scene_id": scene.get("scene_id"), "selections": selections, "download_failures": failed}
+    save(cache, result)
+    return result
+
+
+class ReferencePaths(list):
+    """Image order and corresponding state assignments for one vision request."""
+    def __init__(self, paths, assignments):
+        super().__init__(paths)
+        self.assignments = assignments
+
+
+def reference_guidance(paths):
+    return ROLE_GUIDANCE + "\nSource captions and state assignments: " + json.dumps(
+        getattr(paths, "assignments", []), ensure_ascii=False)
+
+
+def scoped_references(scene, report, root):
+    selection = select_scene_figures(root, scene, report)
+    paths, assignments = [], []
+    for row in selection["selections"]:
+        assignment = {"state_id": row["state_id"], "status": row["status"]}
+        if row["status"] == "selected":
             path = root / row["path"]
-            if path.is_file() and digest(path) == row["sha256"]:
-                candidates.append((score, path))
-    return [max(candidates, key=lambda item: item[0])[1]] if candidates else []
+            if path not in paths:
+                paths.append(path)
+            assignment.update(image=2 + paths.index(path), caption=row.get("caption", ""), alt=row.get("alt_text", ""))
+        assignments.append(assignment)
+    return ReferencePaths(paths, assignments)

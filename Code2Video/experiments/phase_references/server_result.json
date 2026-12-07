@@ -1,0 +1,108 @@
+[
+  {
+    "scene_id": "monarch-instars",
+    "selections": [
+      {
+        "state_id": "1",
+        "state": "1st instar Monarch caterpillar at first instar",
+        "status": "selected",
+        "figure_id": "978c96874eec76e5",
+        "image_url": "https://mjv.nyc3.cdn.digitaloceanspaces.com/general/1st_draw_452_128_all_3_c1-1.png",
+        "caption": "1st instar (Kristen Kuda)",
+        "alt_text": "1st instar (Kristen Kuda)",
+        "source_url": "https://monarchjointventure.org/monarch-biology/life-cycle",
+        "evidence_id": "monarch-instars",
+        "path": "evidence/figures/978c96874eec76e5.jpg",
+        "sha256": "6fbd4115bd671408b803468f7e9ddc531c8c3f0051cdff24f787e26eafe386d3",
+        "source_image_sha256": "28a10002078c1e417b7ad2b29e2def7ed5930213114cf8404cd843538a26f05f",
+        "alpha_composited_on_white": true,
+        "dhash": "e0b3bb3b2b33100c",
+        "expected_caption_substring": "1st instar",
+        "matched_expected": true
+      },
+      {
+        "state_id": "2",
+        "state": "3rd instar Monarch caterpillar at third instar",
+        "status": "selected",
+        "figure_id": "c748f03567c3ff97",
+        "image_url": "https://mjv.nyc3.cdn.digitaloceanspaces.com/general/3_draw_191_76_all_3_c1.gif",
+        "caption": "3rd ​instar (Kristen Kuda)",
+        "alt_text": "",
+        "source_url": "https://monarchjointventure.org/monarch-biology/life-cycle",
+        "evidence_id": "monarch-instars",
+        "path": "evidence/figures/c748f03567c3ff97.jpg",
+        "sha256": "101ab459112d3ced17ccb53d176897acc3c45ba16ae61a161d0df01128dc5e88",
+        "source_image_sha256": "42b9ec935f8d4f783f482f0a04c5e49942b7e9fc1c5f5738b4b2ff7471d59e4c",
+        "alpha_composited_on_white": false,
+        "dhash": "4a069c93868cf073",
+        "expected_caption_substring": "3rd",
+        "matched_expected": true
+      },
+      {
+        "state_id": "3",
+        "state": "5th instar Monarch caterpillar at fifth instar",
+        "status": "selected",
+        "figure_id": "13471d9365981c64",
+        "image_url": "https://mjv.nyc3.cdn.digitaloceanspaces.com/general/5th_draw_353_101_all_3_c1.gif",
+        "caption": "5th instar (Kristen Kuda)",
+        "alt_text": "",
+        "source_url": "https://monarchjointventure.org/monarch-biology/life-cycle",
+        "evidence_id": "monarch-instars",
+        "path": "evidence/figures/13471d9365981c64.jpg",
+        "sha256": "77209e4458dd31836a57f13db9f7d8b7ef482940b8aa60993317b394cbf11d6f",
+        "source_image_sha256": "4925ea40f3299a9c86043fd723b131fdac31a457a0a990af7ce980c4aacef87e",
+        "alpha_composited_on_white": false,
+        "dhash": "086362dcc7d6d898",
+        "expected_caption_substring": "5th",
+        "matched_expected": true
+      }
+    ],
+    "download_failures": {},
+    "source_page": "https://monarchjointventure.org/monarch-biology/life-cycle",
+    "candidate_count": 5
+  },
+  {
+    "scene_id": "ovarian-cycle",
+    "selections": [
+      {
+        "state_id": "1",
+        "state": "mature egg follicle Micrograph of an egg follicle on the surface of tissue",
+        "status": "selected",
+        "figure_id": "7c9b704c54044044",
+        "image_url": "https://openstax.org/apps/image-cdn/v1/f=webp/apps/archive/20260604.144757/resources/3cc41b2770bcc1125d674d3e4cde7f3b2f20ae87",
+        "caption": "Figure 43.16 This mature egg follicle may rupture and release an egg. (credit: scale-bar data from Matt Russell)",
+        "alt_text": "Micrograph shows a spherical egg growing on the surface of a tissue.",
+        "source_url": "https://openstax.org/books/biology-2e/pages/43-4-hormonal-control-of-human-reproduction",
+        "evidence_id": "ovarian-cycle",
+        "path": "evidence/figures/7c9b704c54044044.jpg",
+        "sha256": "61ffd2838d06fcccebe653f3499841059eb4bdcaac66ff15a071c474ef3eaca3",
+        "source_image_sha256": "7f0cd06825cc9bc143ef5c21ac043e5a583bdeed306efa6a08b9b02077009e99",
+        "alpha_composited_on_white": true,
+        "dhash": "f2a0418001416c25",
+        "expected_caption_substring": "43.16",
+        "matched_expected": true
+      },
+      {
+        "state_id": "2",
+        "state": "hormone levels Graph of changing hormone levels during the follicular and luteal phases",
+        "status": "selected",
+        "figure_id": "7358a3a7518a0301",
+        "image_url": "https://openstax.org/apps/image-cdn/v1/f=webp/apps/archive/20260604.144757/resources/cefa331b8c1d4d4665aed9c48d3a95fcf5a61a27",
+        "caption": "Figure 43.15 The ovarian and menstrual cycles of female reproduction are regulated by hormones produced by the hypothalamus, pituitary, and ovaries.",
+        "alt_text": "Hormone levels during the follicular phase, ovulation, and the luteal phase are compared. During the follicular phase, L H and F S H secreted from the pituitary stimulate several follicles to grow. The follicles produce low levels of estradiol that inhibit G n R H secretion by the hypothalamus, keeping L H and F S H levels low. Low levels of estradiol also cause the endometrial arteries to constrict, resulting in menstruation. During the time leading up to ovulation, L H and F S H stimulate maturation of one of the follicles. The growing follicle begins to produce high levels of estradiol, which stimulates G n R H secretion by the hypothalamus. As a result, L H and F S H levels rise, resulting in ovulation about a day later. Estradiol also causes the endometrium to thicken. After ovulation, the ovarian cycle enters the luteal phase. L H from the pituitary stimulates growth of the corpus luteum from the ruptured follicle. The corpus luteum secretes estradiol and progesterone that block G n R H production by the hypothalamus and L H and F S H production by the pituitary. Estradiol and progesterone also cause the endometrium to further develop.",
+        "source_url": "https://openstax.org/books/biology-2e/pages/43-4-hormonal-control-of-human-reproduction",
+        "evidence_id": "ovarian-cycle",
+        "path": "evidence/figures/7358a3a7518a0301.jpg",
+        "sha256": "cf2efe50f72b4d2b64b7a037b077a9fe627cf9db6cdb205ce8cc8a1c26936445",
+        "source_image_sha256": "fe00c67f84c5aa897730f7eb7061861dbe3be9c46dd8b2b44d6903b75d638fcc",
+        "alpha_composited_on_white": true,
+        "dhash": "9c8c8d85f07074b4",
+        "expected_caption_substring": "43.15",
+        "matched_expected": true
+      }
+    ],
+    "download_failures": {},
+    "source_page": "https://openstax.org/books/biology-2e/pages/43-4-hormonal-control-of-human-reproduction",
+    "candidate_count": 4
+  }
+]

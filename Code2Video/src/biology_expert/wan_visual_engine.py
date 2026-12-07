@@ -429,9 +429,9 @@ Context: """ + json.dumps(context, ensure_ascii=False)
     else:
         prompt += "\n" + MACRO_GUIDANCE
     if references:
-        from .textbook_figures import ROLE_GUIDANCE
+        from .textbook_figures import reference_guidance
 
-        prompt += "\n" + ROLE_GUIDANCE
+        prompt += "\n" + reference_guidance(references)
     review = models.vision("keyframe_review", prompt, keyframe, scene["scene_id"],
                            **({"references": references} if references else {}))
     flags = ("morphology_pass", "no_embedded_text_pass", "spatial_topology_pass")

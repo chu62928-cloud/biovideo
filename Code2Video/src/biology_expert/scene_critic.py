@@ -395,9 +395,9 @@ visual encodings do not imply invented measurements. For uncertainty use a local
 """.replace("VISUAL_FLAG", final_visual_flag) + clarity_rules + "\nContext: " + json.dumps(context | {"supplemental_evidence": supplement},
                            ensure_ascii=False)
     if references:
-        from .textbook_figures import ROLE_GUIDANCE
+        from .textbook_figures import reference_guidance
 
-        prompt += "\n" + ROLE_GUIDANCE
+        prompt += "\n" + reference_guidance(references)
     if measurements:
         # Annotate the measured geometry with its physical units and independent
         # painted-edge evidence, preserving the observations the critic may dispute.
