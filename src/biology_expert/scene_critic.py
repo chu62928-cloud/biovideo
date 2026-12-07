@@ -67,16 +67,17 @@ def l0_check(video, base, expected_duration, layout, canvas_audit=None):
             "metrics": metrics, "error": error, "in_canvas": canvas_audit, **counts}
 
 
-def l0_feedback(report):
+def l0_feedback(report, visible_action=None):
     checks = report["checks"]
     notes = []
     if checks.get("motion") is False and "motion_score" in report["metrics"]:
         score = report["metrics"]["motion_score"]
         notes.append(f"The current motion_score is {score:.7f}; pixel motion requires at least "
                      f"{MIN_PIXEL_MOTION:.5f}, and the canvas probe did not verify sustained geometry motion. "
-                     "Move more visible persistent particles farther across the actual boundary, or make the "
-                     "physical outline visibly expand or contract together with its interior. Spread the "
-                     "motion across the relevant timing window; avoid long static holds and label-only changes.")
+                     "Make the specified movement legible on the actual moving subjects during the planned interval. "
+                     "Preserve stationary references, planned holds and the declared direction and boundaries.")
+        if visible_action:
+            notes.append("Required visible action: " + visible_action)
     if checks.get("continuity") is False and report["metrics"].get("jump_times"):
         notes.append("Use continuous interpolation across the jumps at seconds "
                      + ", ".join(map(str, report["metrics"]["jump_times"])) + ".")

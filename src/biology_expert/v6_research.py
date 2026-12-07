@@ -861,8 +861,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 "suggested_action": "rewrite_query" if route == ENCYCLOPEDIA else "switch_source_tier",
                 "evidence_sufficient_for_repair": False,
             }}
-        elif (identity in seen or (index and not any(src["evidence_id"] not in originally_seen and
-                src["evidence_id"] in accepted_ids for src in new))) and not permit_partial:
+        elif identity in seen and not permit_partial:
             review = {"decision": "BLOCKED", "blocking_reason": "No new relevant source or passage; prior evidence not re-reviewed",
                       "research_gap": gap}
         else:
@@ -931,7 +930,15 @@ def _select_passages(evidence, goal, gap, limit=16):
                     continue
                 unique.setdefault(chunk, (source, passage | {"text": chunk}))
     rows = list(unique.values())
-    order = rank(query, [row["text"] for _, row in rows], limit)
+    documents = [row["text"] for _, row in rows]
+    missing = gap.get("missing_mechanisms", []) if isinstance(gap, dict) else []
+    queries = [q for q in missing if isinstance(q, str) and q.strip()] if isinstance(missing, list) else []
+    if queries:
+        # Interleave the verifier's specific gaps and the original objective.
+        rankings = [rank(q, documents, limit) for q in dict.fromkeys([*queries, goal])]
+        order = list(dict.fromkeys(i for group in zip(*rankings) for i in group))[:limit]
+    else:
+        order = rank(query, documents, limit)
     return {str(pos): rows[idx] for pos, idx in enumerate(order, 1)}
 
 

@@ -1575,7 +1575,7 @@ observation is required or the schematic cannot demonstrate any original require
                 "actionable_fix": "Only a static illustration is available; mechanism unverified."})
         program_fixes = []
         if not l0["passed"]:
-            program_fixes.append(l0_feedback(l0) + (" Fix the measured structural relationship: " +
+            program_fixes.append(l0_feedback(l0, scene["observable_contract"].get("visible_action")) + (" Fix the measured structural relationship: " +
                 json.dumps(visible_feedback) if visible_feedback else "") + (" Verify rendered relationships: " +
                 json.dumps(relation_failures[:4], ensure_ascii=False) if relation_failures else ""))
         try:

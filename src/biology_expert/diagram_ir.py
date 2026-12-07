@@ -22,9 +22,16 @@ A stationary closed passage requires neither a transfer nor an opening event.
 Use freeform Manim for branched paths, paired independent bodies, custom hinged or
 domed sheets, and transfer along a continuous conduit. A nested stack of contours
 does not implement these relationships. Set required_geometry to a list drawn from
-branched_path, paired_bodies, shaped_sheet, conduit_flow when applicable. Keep the
+branched_path, paired_bodies, shaped_sheet, conduit_flow, particle_trajectories when applicable.
+Use particle_trajectories for independent random paths or continuous redistribution within one region.
+Show individual tracks and their collective distribution. The compiler supports discrete transfers between hosts. Keep the
 same recognizable topology for recurring visible structures across the sequence.
 Use contact only where the frozen science requires the specified degree of contact."""
+
+PARTICLE_TRAJECTORIES = re.compile(
+    r"\b(?:particles?|dots?|molecules?|tracers?)\b[^.;]*?"
+    r"\b(?:random (?:jitter|walks?|motion)|(?:move|wander|jitter) randomly|diffuse outward|Brownian motion)\b", re.I,
+)
 
 CUSTOM_GEOMETRY = {
     "branched_path": re.compile(r"\b(?:branch(?:ed|ing)|bifurcat(?:ed|ing|ion))\b", re.I),
@@ -59,7 +66,7 @@ def diagram_presentation(scene, guide=None):
     if not isinstance(relations, list) or any(not isinstance(label, str) or not label.strip() for label in relations):
         return {}, "spanning_entities must list entity labels"
     required = spec.get("required_geometry", [])
-    if not isinstance(required, list) or any(not isinstance(k, str) or k not in CUSTOM_GEOMETRY for k in required):
+    if not isinstance(required, list) or any(not isinstance(k, str) or k not in (*CUSTOM_GEOMETRY, "particle_trajectories") for k in required):
         return {}, "required_geometry must list supported geometry requirements"
     visible = contract.get("entity_states") or {}
     visible = visible if isinstance(visible, dict) else {}
@@ -79,6 +86,8 @@ def diagram_presentation(scene, guide=None):
             break
     description = " ".join([text, str(scene.get("design", "")), *descriptions])
     required = sorted(set(required) | {k for k, pattern in CUSTOM_GEOMETRY.items() if pattern.search(description)})
+    if PARTICLE_TRAJECTORIES.search(str(contract.get("visible_action", ""))):
+        required = sorted(set(required) | {"particle_trajectories"})
     presentation = {"simultaneous_panels": count, "renderer": renderer, "spanning_entities": relations}
     if required:
         presentation.update(renderer="freeform", required_geometry=required)

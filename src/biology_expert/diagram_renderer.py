@@ -1040,6 +1040,8 @@ must return its computed value or points, and may use up to 40 statements and
 with no captures, external state or object calls. Use bounded loops. Lambdas,
 helper classes, file and system operations are blocked. The sandbox preloads pi, sin, cos, tan, sqrt
 from math and numpy as np, including sign, clip and linspace from numpy.
+For independent particle paths use deterministic coordinate lists or bounded arithmetic indexed by particle and beat.
+Keep poses reproducible. The numpy.random API and RandomState are unavailable.
 Every point/vector has three numeric coordinates
 [x, y, 0], even in a flat 2D scene. If using an array constructor use np.array only
 after import numpy as np, or explicitly import the allowed function. Never unpack
