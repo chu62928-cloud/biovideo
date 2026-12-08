@@ -2,16 +2,16 @@
 import math
 from dataclasses import dataclass
 
-from .overlay_composer import font
+from .overlay_composer import font, WIDTH, TITLE_HEIGHT, STAGE_HEIGHT
 
 
 FLOW_PROMPT = """When the shot teaches directed transfer or regulation between rigid subjects,
 return {archetype:"flow_chain", nodes:[{id,entity_name,role_label,visual_kind}],
 edges:[{from,to,edge_type,start_frac,end_frac}], node_events:[{node_id,start_frac}]}.
-Convert every explicit state boundary into fractions of scene duration. An empty connector opening must last through the entire specified hold. Activate concurrent role labels together at their state boundary. Use the frozen scene's display order, English names, timing and relations. visual_kind is
+For each edge require start_frac < end_frac even for concurrent activations. Use the duration of the reveal state for the activation interval. Convert every explicit state boundary into fractions of scene duration. An empty connector opening must last through the entire specified hold. Activate concurrent role labels together at their state boundary. Use the frozen scene's display order, English names, timing and relations. visual_kind is
 organism or symbol. role_label is empty unless the scene asks for it. A node event reveals
 its role label and keeps it visible. Include one event per nonempty role. edge_type is
-energy, matter, signal or inhibition. Edges remain visible after their activation.
+energy, matter, signal or inhibition. initial_state is hidden (default) or dim for a visible placeholder. Edges remain visible after their activation.
 Supply no coordinates. For other mechanisms use the other diagram archetypes below.
 """
 
@@ -39,7 +39,9 @@ def validate_flow(ir):
         nodes[node["id"]] = node
     used = set()
     for edge in ir["edges"]:
-        fields(edge, "from to edge_type start_frac end_frac")
+        fields(edge, "from to edge_type start_frac end_frac" + (" initial_state" if "initial_state" in edge else ""))
+        if edge.get("initial_state","hidden") not in ("hidden","dim"):
+            raise ValueError("Unknown edge initial state")
         pair = (edge["from"], edge["to"])
         if pair[0] == pair[1] or set(pair) - nodes.keys() or edge["edge_type"] not in {"energy","matter","signal","inhibition"}:
             raise ValueError("Invalid flow relation or unknown endpoint")
@@ -105,7 +107,7 @@ class SmartLabel:
         raise LayoutConflict(sorted(conflicts), time_window, overflow)
 
 
-def compile_flow(ir, scene, folder, run):
+def compile_flow(ir, scene, folder, run, replacements=None):
     from PIL import Image
     from .diagram_compiler import CompiledDiagram
     from .rigid_sprite import fetch_or_generate_sprite
@@ -114,7 +116,9 @@ def compile_flow(ir, scene, folder, run):
     validate_flow(ir)
     nodes = ir["nodes"]
     count = len(nodes)
-    width = 1200/count
+    left, right = 60, WIDTH-60
+    top, bottom = TITLE_HEIGHT+16, TITLE_HEIGHT+STAGE_HEIGHT-16
+    width = (right-left)/count
     starts = {e["node_id"]:e["start_frac"] for e in ir["node_events"]}
     palette = {e["entity"].casefold():e["color"] for e in scene.get("entity_style_guide",[]) if e.get("color")}
     occupied, objects, events, centers = [], [], [], {}
@@ -126,16 +130,16 @@ def compile_flow(ir, scene, folder, run):
         name, key = node["entity_name"], node["id"]
         if polygon:
             angle = -math.pi/2 + 2*math.pi*i/count
-            x,y = 640+430*math.cos(angle), 310+180*math.sin(angle)
+            x,y = 640+430*math.cos(angle), (top+bottom)/2+145*math.sin(angle)
         else:
-            x,y = 40+(i+.5)*width, 300
+            x,y = left+(i+.5)*width, 300
         color = palette.get(name.casefold(), ["#83C59B","#E1C6A5","#DF9B76","#76ABD5"][i%4])
         w,h = min(width*.46,180), 160 if not polygon else 105
         asset = None
         if node["visual_kind"] == "organism":
             geometry = next((row.get("geometry","") for row in scene.get("entity_style_guide",[])
                              if row["entity"].casefold()==name.casefold()), "")
-            source = fetch_or_generate_sprite(name, color, run.root, run, scene["scene_id"], geometry)
+            source = fetch_or_generate_sprite(name, color, run.root, run, scene["scene_id"], geometry, replace_sha=(replacements or {}).get(key))
             asset = "sprite_" + digest(source) + ".svg"
             from .rigid_sprite import vector_outline
             vector_outline(source, folder/asset)
@@ -153,8 +157,8 @@ def compile_flow(ir, scene, folder, run):
                 continue
             label_id = role+":"+key
             baseline = y+h/2+dy
-            slots = [(max(12,x-width*.47), cy-39,min(1268,x+width*.47),cy+39)
-                     for cy in (baseline, y-h/2-dy) if 46 <= cy <= 674]
+            slots = [(max(left,x-width*.47), cy-39,min(right,x+width*.47),cy+39)
+                     for cy in (baseline, y-h/2-dy) if top+39 <= cy <= bottom-39]
             if not slots:
                 raise LayoutConflict([label_id],(start,1),78)
             label = SmartLabel.fit(text,label_id,slots,(start,1),occupied)
@@ -173,7 +177,7 @@ def compile_flow(ir, scene, folder, run):
         if (end[0]-begin[0])*dx+(end[1]-begin[1])*dy < 35*length:
             raise LayoutConflict([edge["from"],edge["to"]],(edge["start_frac"],1),35)
         events.append(dict(kind=edge["edge_type"],id=f"edge_{i}",begin=begin,end=end,
-                           start=edge["start_frac"],stop=edge["end_frac"]))
+                           initial_state=edge.get("initial_state","hidden"),start=edge["start_frac"],stop=edge["end_frac"]))
     registry = dict(objects=objects,events=events,duration=scene["duration"])
     save(folder/"object_registry.json",registry)
     save(folder/"diagram_ir.json",ir)

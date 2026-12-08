@@ -591,6 +591,25 @@ def _normalize_plan(value, bounds=None, ceiling=10):
                     if len(set(keys)) == len(keys):
                         updates["entity_states"] = {key: {k: v for k, v in row.items() if k not in ("entity_id", "entity", "id")}
                                                     for key, row in zip(keys, states)}
+            state_map = updates.get("entity_states", states)
+            beats = normalized.get("beats", [])
+            references = []
+            if isinstance(beats,list):
+                references.extend(b.get("claim_id") for b in beats if isinstance(b,dict))
+            if isinstance(state_map, dict):
+                derived = {}
+                for key,row in state_map.items():
+                    if not isinstance(row,dict) or not isinstance(row.get("events",[]),list):
+                        derived[key] = row
+                        continue
+                    events = row.get("events",[])
+                    references.extend(e.get("claim_id") for e in events if isinstance(e,dict))
+                    end = events[-1].get("to_state") if events and isinstance(events[-1],dict) else row.get("opening")
+                    derived[key] = row | {"end":end}
+                updates["entity_states"] = derived
+            refs = [ref for ref in references if isinstance(ref,str)]
+            if refs and ("beats" in normalized or not contract.get("claim_ids")):
+                updates["claim_ids"] = list(dict.fromkeys(refs))
             relations = contract.get("relations")
             if isinstance(relations, list):
                 rows = []
@@ -621,6 +640,9 @@ def _normalize_plan(value, bounds=None, ceiling=10):
     if bounds is not None:
         changes.extend(_balance_durations(scenes, bounds, ceiling))
     guide = value.get("entity_style_guide")
+    if isinstance(guide,list):
+        guide = [row | {"geometry":row["role"],"color":row["color_hint"]}
+                 if isinstance(row,dict) and "role" in row and "color_hint" in row else row for row in guide]
     if isinstance(guide, list) and any(isinstance(item, dict) and type(item.get("layer_order")) is int
                                        and item["layer_order"] == 0 for item in guide):
         guide = list(guide)
@@ -1104,6 +1126,12 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
                "then retain it. Reveal role labels at declared state boundaries. Use energy, matter, signal or "
                "inhibition semantics. Only request additional instruments or geometry when the teaching goal "
                "requires them. Use English common names and visible morphology in the style guide.")
+    prompt += (" For rigid flow subjects use only {entity,role,color_hint} in the style guide, color_hint in hex. "
+               "Use beats:[{claim_id}] to cite every depicted claim including static context. The compiler derives "
+               "claim_ids and each entity end from its last event or opening. Omit these derived fields. "
+               "The flow compiler supports rigid nodes, four directed edge types, hidden or dim initial edges and role labels. "
+               "Build within these primitives. Limit the lesson to the request. Explicit omissions in allowed_simplifications "
+               "exclude those mechanisms and their entities from all shots.")
     prompt += "\n" + RELATION_PROMPT + "\n" + SPECIMEN_GUIDANCE + "\n" + MODALITY_BUDGET_GUIDANCE
     prompt += """
 For a new causal sequence author the timed entity events first. On each effect event add

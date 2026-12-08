@@ -371,3 +371,5 @@ The plant-turgor semantic repair could edit causal links while being unable to e
 正式 V6 取证入口使用四工具研究代理。每次模型选择一个工具，根据新来源、已下载正文或审核缺口决定下一步。送审前持久化规范化段落集合的哈希，跨重试去重。核心声明须有可核对的引文，示例或常识桥接须引用本轮核心声明。新旧来源清单都可用于下游选图。服务器 research-tools-final-food-chain 与 research-tools-final-blink-reflex 分别用一次和三次工具行动冻结了事实表。该结果衡量自动事实审核，尚不能代表最终视频通过率或人工科学审核。运行数据保存在服务器。
 
 阶段 2A 进行中。flow_chain 使用无坐标拓扑、刚体剪影、按时间窗求解的文字槽位和实际解码帧的事件审核。固定食物链分镜回放 flow-2a-replay-6uod 的 replay_c 两镜均走编译器。首镜三个标签与两个传递事件通过程序检查，独立审核退回右侧文字边距。次镜独立审核退回形态和箭头时序。后续调整了轮廓审核、合成边距及箭头展开。6 项拓扑、布局和实际编码视频测试及 9 项标注回归通过。空目录 flow-2a-goal-Rm0D 冻结事实表，分镜重复生成未对齐的实体事件，最终 RESUMABLE。此前 flow-2a-goal-zuwe 已到逐镜审核。阶段 2A 验收仍须获得 TERMINAL_APPROVED。阶段 3 与 2B 待该验收后开展。
+
+阶段 2A 固定输入 rigid-review-WtKB，scenes/scene_01/spacing 与 scene_02/spacing 均经 flow_chain 渲染并通过完整 L0。L1 两次返回阿里云 Arrearage，未取得视觉判决。恢复服务后重用已生成视频和审核拼图。阶段 3 初步接入事件终态和声明引用派生。空目录食物链与眨眼均通过取证和分镜，最终均为 RESUMABLE / VIDEO_CANDIDATE。食物链仍有镜头路由到自由绘图；其冻结声明包含热量损失，简化条款没有明文排除。调整事实起草提示后的效果待重新验证。未完成 2B 和跨题验收。

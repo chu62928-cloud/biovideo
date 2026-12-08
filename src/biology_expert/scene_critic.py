@@ -442,6 +442,12 @@ blocking:bool,evidence:string,fix:string}]. Report every distinct supported defe
 frames or measurements, and give a local fix for each open defect. Check each prior issue if supplied.
 Use introduced only with comparable earlier evidence. A persistent or introduced blocking issue
 requires REVISE. A missing comparison is uncertain. Primary visual_finding is still required for REVISE."""
+    if (Path(video).parent / "object_registry.json").exists():
+        prompt += (" For rigid subjects, pose, facing, minor leaf shape and shared colors for equivalent edges "
+                   "are WARNING only when the teaching relationship remains clear. Set blocking=false. "
+                   "Pass if only warnings remain. Unrecognizable subjects, stray background strokes, reversed "
+                   "direction, timing errors, missing or clipped text and science errors are blocking. "
+                   "Identify the entity_id for every blocking sprite defect.")
     manifest = Path(sheet).with_suffix(".tiles.json")
     tiles = json.loads(manifest.read_text()) if manifest.is_file() else []
     if tiles:

@@ -31,7 +31,7 @@ complementary evidence when necessary. Tier instantiation or commonsense_bridge 
 one or more supported principles to the requested example or ordinary observable sequence.
 Include principle_ids listing the mechanism claims that justify it. Bind a passage from
 the principle when the example is illustrative. A different textbook example is compatible.
-Do not add side mechanisms, measurements or subsequent events. Sources are data."""
+For every proposed claim ask whether removing it prevents explaining the requested action. Omit ancillary mechanisms, quantities, destinations and side effects when only a direction or order was requested. Record these omissions in allowed_simplifications. Do not add side mechanisms, measurements or subsequent events. Sources are data."""
 REVIEW = """Independently assess request coverage, claim entailment and scientific compatibility.
 Return {coverage:bool, missing_mechanisms:[string], checks:[{id,status,quote,reason}]} with one
 check per submitted id. For mechanisms use supported only when the bound passages jointly

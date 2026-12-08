@@ -981,6 +981,17 @@ observation is required or the schematic cannot demonstrate any original require
         sid = scene["scene_id"]
         registry_path = self.diagram_registry_path
         metadata = folder / "diagram_pipeline.json"
+        if before and before.get("attempt") and before.get("defect_category") == "MORPHOLOGY":
+            prior = self.root / before["attempt"]
+            graph = load(prior / "diagram_ir.json", {})
+            if graph and graph.get("archetype") == "flow_chain":
+                registry = load(prior/"object_registry.json", {})
+                defects = {f.get("entity_id") for f in (before.get("l1") or {}).get("findings", [])
+                           if isinstance(f,dict) and f.get("blocking") is True}
+                replacements = {obj["id"]:obj["asset"][7:-4] for obj in registry.get("objects", [])
+                                if obj.get("asset") and obj["id"] in defects}
+                if replacements:
+                    return compile_flow(graph,scene,folder,self,replacements)
         if load(metadata, {}).get("pipeline") == "fallback_freeform":
             return None
         presentation, problem = diagram_presentation(scene)

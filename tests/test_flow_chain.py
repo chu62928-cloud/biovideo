@@ -43,3 +43,28 @@ def test_decoded_flow_events(tmp_path,mode,passed):
     writer.release()
     event=dict(kind="energy",id="edge",start=0,stop=1,begin=[400,300],end=[650,300])
     assert audit_flow(path,dict(duration=1,events=[event]))["passed"] is passed
+
+
+def test_fragmented_silhouettes_are_rejected_before_review():
+    from PIL import Image
+    from biology_expert.rigid_sprite import clean_alpha
+    alpha = np.zeros((90,140),np.uint8)
+    alpha[10:40,10:40] = 255
+    alpha[1,1] = 255
+    clean, metrics = clean_alpha(Image.fromarray(alpha))
+    assert np.asarray(clean)[1,1] == 0 and metrics["frag_count"] == 0
+    for x in range(10,120,20):
+        alpha[65:71,x:x+6] = 255
+    with pytest.raises(ValueError,match="Fragmented"):
+        clean_alpha(Image.fromarray(alpha))
+
+
+def test_derive_scene_claims_and_entity_end():
+    from biology_expert.scene_plan import _normalize_plan
+    states = {"subject":{"opening":"absent","end":"present","events":[
+        {"at_frac":.3,"to_state":"appearing","claim_id":"c2"}]}}
+    shot = {"beats":[{"claim_id":"c1"}],"observable_contract":{"entity_states":states}}
+    normalized,_ = _normalize_plan({"scenes":[shot]})
+    result = normalized["scenes"][0]["observable_contract"]
+    assert result["claim_ids"] == ["c1","c2"]
+    assert result["entity_states"]["subject"]["end"] == "appearing"

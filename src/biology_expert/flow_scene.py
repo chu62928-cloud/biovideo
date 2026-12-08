@@ -29,7 +29,7 @@ class Lesson(Scene):
                     shape = Circle(radius=min(obj["width"],obj["height"])/180,color=obj["color"],fill_opacity=.6)
             else:
                 lines = [Text(line,font="DejaVu Sans",font_size=obj["size"]) for line in obj["lines"]]
-                shape = VGroup(*lines).arrange([0,-1,0],buff=.05)
+                shape = VGroup(*lines).arrange(np.array([0.,-1.,0.]),buff=.23)
                 left,top,right,bottom = obj["box"]
                 shape.scale(min((right-left-4)/90/shape.width,(bottom-top)/90/shape.height))
             shape.move_to(point(obj["center"]))
@@ -51,10 +51,12 @@ class Lesson(Scene):
                 edge = VGroup(Line(a,b),Line(b-perp,b+perp)).set_color(colors[kind])
             else:
                 edge = Arrow(a,b,buff=0,color=colors[kind],stroke_width=4,max_tip_length_to_length_ratio=.16)
-            reveal = (FadeIn(edge,run_time=seconds) if kind=="inhibition" else GrowArrow(edge,run_time=seconds,rate_func=linear))
+            if event.get("initial_state") == "dim":
+                self.add(edge.copy().set_opacity(.3))
+            count = 3 if kind == "matter" else 1
+            reveal = (FadeIn(edge,run_time=seconds) if kind=="inhibition" else GrowArrow(edge,run_time=seconds/count,rate_func=linear))
             track(event["start"],reveal)
             if kind != "inhibition":
-                count = 3 if kind == "matter" else 1
                 for i in range(count):
                     marker = (Circle(radius=.12,stroke_width=4,color="#EF58EF") if kind=="signal"
                               else Dot(radius=.085,color="#EF58EF"))

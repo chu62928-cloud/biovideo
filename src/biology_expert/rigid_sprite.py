@@ -1,5 +1,9 @@
 """Resolve reusable silhouettes outside the renderer and retain source provenance."""
 import io
+import os
+import fcntl
+from pathlib import Path
+import cv2
 from urllib.parse import urljoin
 
 import numpy as np
@@ -11,7 +15,23 @@ from .v6_state import load, save
 from .wan_visual_engine import IMAGE_MODEL
 
 
+def clean_alpha(alpha):
+    mask = (np.asarray(alpha) >= 110).astype("uint8")
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    if count < 2:
+        raise ValueError("Empty silhouette")
+    areas = stats[1:,cv2.CC_STAT_AREA]
+    keep = np.flatnonzero(areas >= areas.max()*.01) + 1
+    fragments = [i for i in keep if i != 1+areas.argmax()]
+    slender = sum(max(stats[i,2:4]) > 9*min(stats[i,2:4]) for i in fragments)
+    metrics = dict(main_ratio=float(areas.max()/areas.sum()),frag_count=len(fragments),slender_count=int(slender))
+    if len(fragments)>4 or slender>=3:
+        raise ValueError(f"Fragmented silhouette: {metrics}")
+    return Image.fromarray(np.where(np.isin(labels,keep),np.asarray(alpha),0).astype("uint8")), metrics
+
+
 def phylopic(query):
+    query = query.casefold().strip()
     api = "https://api.phylopic.org"
     def get(path, params=None):
         r = requests.get(urljoin(api, path), params=params, timeout=12)
@@ -33,28 +53,45 @@ def phylopic(query):
         with Image.open(io.BytesIO(r.content)) as bitmap:
             alpha = bitmap.convert("RGBA").getchannel("A")
         if alpha.getextrema() == (0,255):
-            return alpha, dict(source=url, author=info["contributor"]["title"],
+            yield alpha, dict(source=url, author=info["contributor"]["title"],
                                taxon=image["title"], license=license_url)
     return None
 
 
-def fetch_or_generate_sprite(name, style, root, run, scene_id, geometry=""):
-    folder = root / "sprites" / digest([name.casefold(),style,geometry])
+def fetch_or_generate_sprite(name, style, root, run, scene_id, geometry="", *, replace_sha=None):
+    cache = Path(os.environ.get("BIOVIDEO_SPRITE_CACHE", Path(__file__).resolve().parents[3]/"runs"/"sprite_cache_v2"))
+    folder = cache / digest([name.casefold(),style])
     folder.mkdir(parents=True, exist_ok=True)
+    with (folder/"asset.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        return _resolve(name,style,folder,run,scene_id,replace_sha)
+
+
+def _resolve(name,style,folder,run,scene_id,replace_sha):
     manifest = folder / "asset.json"
     metadata = load(manifest, {})
-    path = folder / "sprite.png"
-    if path.exists() and metadata.get("sha256") == digest(path) and metadata.get("approved"):
+    path = folder / metadata.get("file","sprite.png")
+    if path.exists() and metadata.get("sha256") == digest(path) and metadata.get("approved") and replace_sha != metadata["sha256"]:
         return path
+    cache_root = folder
+    if replace_sha:
+        folder = folder / "replacement"
+        folder.mkdir(exist_ok=True)
     queries = [name]
-    for index in range(3):
+    for index in ([2] if replace_sha else range(3)):
         asset = None
         if index == 1:
             query = run.ask("sprite_taxonomy", "Return JSON {taxon: a scientific name for a representative of the requested subject}.", {"entity":name})
             queries.append(str(query.get("taxon", "")).strip())
         if index < 2 and queries[index]:
             try:
-                asset = phylopic(queries[index])
+                for candidate, provenance in phylopic(queries[index]):
+                    try:
+                        alpha, metrics = clean_alpha(candidate)
+                    except ValueError:
+                        continue
+                    asset = alpha, provenance | metrics
+                    break
             except requests.RequestException:
                 pass
             if not asset:
@@ -62,7 +99,7 @@ def fetch_or_generate_sprite(name, style, root, run, scene_id, geometry=""):
         if asset:
             alpha, meta = asset
         else:
-            prompt = f"Single isolated solid black silhouette of {name}, {geometry}. Centered, solid filled outline on pure white background. No markings, shadows, lettering or detached strokes."
+            prompt = f"Single isolated solid black silhouette of {name}. Centered, solid filled outline on pure white background. No markings, shadows, lettering or detached strokes."
             payload = {"model": IMAGE_MODEL, "input":{"messages":[{"role":"user","content":[{"text":prompt}]}]},
                        "parameters":{"size":"1600*900","n":1,"watermark":False,"prompt_extend":False}}
             link, _ = run.wan._request("wan_t2i", scene_id, folder, payload, prompt, digest(payload))
@@ -72,19 +109,27 @@ def fetch_or_generate_sprite(name, style, root, run, scene_id, geometry=""):
             with Image.open(download) as im:
                 alpha = Image.fromarray(np.clip((245-np.asarray(im.convert("L"),dtype=float))*2,0,255).astype("uint8"))
             meta = dict(source=IMAGE_MODEL, author="generated", license="provider terms")
+        alpha, metrics = clean_alpha(alpha)
+        meta.update(metrics)
         if not alpha.getbbox():
             continue
         alpha = alpha.crop(alpha.getbbox())
         alpha.thumbnail((360,300))
         sprite = Image.new("RGBA", alpha.size, style)
         sprite.putalpha(alpha)
+        path = folder / "candidate.png"
         sprite.save(path)
         preview = Image.new("RGB", (400,340), "#101720")
         preview.paste(sprite, ((400-sprite.width)//2,(340-sprite.height)//2),sprite)
         preview_path = folder / "preview.png"
         preview.save(preview_path)
-        review = run.models.vision("sprite_review", f"Is this a recognizable complete silhouette of {name} for a school diagram? The required visible pose and outline are: {geometry}. Reject visibly incompatible shapes or missing features. Return JSON {{approved:boolean,reason:string}}.", preview_path, scene_id)
-        save(manifest, meta | dict(entity=name,sha256=digest(path),review=review,approved=review.get("approved") is True))
+        review = run.models.vision("sprite_review", f"Is this a recognizable complete silhouette of {name} for a school diagram? Judge recognizability without text and whether the silhouette is clean and free of background branches, extra strokes or unrelated objects. Ignore pose. Return JSON {{approved:boolean,reason:string}}.", preview_path, scene_id)
+        if review.get("approved") is True:
+            sha = digest(path)
+            published = cache_root / (sha + ".png")
+            path.replace(published)
+            path = published
+            save(manifest, meta | dict(entity=name,file=path.name,sha256=sha,review=review,approved=True))
         if review.get("approved") is True:
             return path
     raise ValueError(f"No approved rigid sprite for {name}")
