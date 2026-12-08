@@ -9,6 +9,7 @@ from .v6_state import load
 def approved_sources(root):
     history = load(root / "research_rounds.json", [])
     accepted = {row["evidence_id"] for rd in history for row in rd.get("filters", []) if row.get("accepted")}
+    accepted.update(load(root / "research_agent.json", {}).get("accepted", []))
     return [s for s in load(root / "evidence.json", []) if s["evidence_id"] in accepted]
 
 

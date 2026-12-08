@@ -87,6 +87,12 @@ class ScientificEvidenceRetriever:
   eid='E_'+hashlib.sha256(url.encode()).hexdigest()[:12];dest=self.root/topic_id;dest.mkdir(exist_ok=True)
   (dest/(eid+'.html')).write_text(response.text);(dest/(eid+'.txt')).write_text(text)
   paragraphs=[]
+  for section in soup.select("[data-type='exercise'], [data-type='note'][data-element-type='link-to-learning'], .review-questions, .critical-thinking"):
+   section.decompose()
+  for section in soup.find_all(['section','div'], id=True):
+   heading=section.find(['h1','h2','h3','h4'], recursive=False)
+   if heading and heading.get_text(' ',strip=True).casefold() in {'review questions','critical thinking questions','visual connection questions','practice questions'}:
+    section.decompose()
   for index,paragraph in enumerate(soup.find_all(['p','figcaption'])):
    body=paragraph.get_text(' ',strip=True)
    if len(body)>40:

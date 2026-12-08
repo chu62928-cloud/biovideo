@@ -25,7 +25,8 @@ from .state import digest
 from .transport import http_status
 from .v6_models import BudgetExhausted, PhaseModels, decode_diagram_response
 from .textbook_figures import build_morphology_reference, scoped_references
-from .v6_research import freeze_facts, research_scene_gap
+from .research_agent import freeze_facts
+from .v6_research import research_scene_gap
 from .renderer_choice import SUITABILITY, generation_available, proposed_scene
 from .scene_plan import PLAN_AUDIT, validate_plan, _grade_plan_audit
 from .cut_revision import revise_cut_plan

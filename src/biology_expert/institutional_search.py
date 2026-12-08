@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 from .contract_builder import ScientificEvidenceRetriever
 from .passage_search import bm25
 from .retrieval_quality import source_quality
+from .textbook_discovery import STOP_WORDS
 
 
 def directory_hits(get, provider, query):
@@ -44,7 +45,12 @@ def discover(root, goal, queries, *, excluded=(), literature=True):
         for query in queries[:2]:
             try:
                 if provider == "MedlinePlus":
-                    query = " ".join(query.split()[:3])
+                    terms = [w for w in re.findall(r"[\w-]+", query) if w.lower() not in STOP_WORDS]
+                    if len(terms) < 2:
+                        terms.extend(w for w in re.findall(r"[\w-]+", goal) if w.lower() not in STOP_WORDS)
+                    query = " ".join(list(dict.fromkeys(terms))[:3])
+                    if len(query.split()) < 2:
+                        continue
                 hits = directory_hits(run.get, provider, query)
             except Exception as exc:
                 trace.append({"provider": provider, "query": query, "error": type(exc).__name__ if provider == "NPS" else str(exc)[:300]})

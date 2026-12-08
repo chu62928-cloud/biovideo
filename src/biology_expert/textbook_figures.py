@@ -207,12 +207,9 @@ def build_morphology_reference(root, task, facts, models, event, retriever=None)
     if manifest.is_file():
         return load(manifest)
     retriever = retriever or ScientificEvidenceRetriever(root/"research", visual_limit=12)
-    accepted = {entry["evidence_id"] for rd in load(root/"research_rounds.json", [])
-                for entry in rd.get("filters", []) if entry.get("accepted")}
+    from .figure_gap import approved_sources
     figures = []
-    for source in load(root/"evidence.json", []):
-        if source["evidence_id"] not in accepted:
-            continue
+    for source in approved_sources(root):
         figures.extend(row for row in source.get("curated_reference_figures", [])
                        if urlparse(row["image_url"]).scheme == "https" and row["source_url"] == source["url"])
         figures.extend(source_figures(source))
