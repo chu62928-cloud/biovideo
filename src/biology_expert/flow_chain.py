@@ -122,6 +122,7 @@ def compile_flow(ir, scene, folder, run, replacements=None):
     starts = {e["node_id"]:e["start_frac"] for e in ir["node_events"]}
     palette = {e["entity"].casefold():e["color"] for e in scene.get("entity_style_guide",[]) if e.get("color")}
     occupied, objects, events, centers = [], [], [], {}
+    masks = {}
     edges = ir["edges"]
     # Linear chains preserve the declared display order. Long or return edges use a polygon layout.
     indices = {n["id"]:i for i,n in enumerate(nodes)}
@@ -144,6 +145,7 @@ def compile_flow(ir, scene, folder, run, replacements=None):
             from .rigid_sprite import vector_outline
             vector_outline(source, folder/asset)
             with Image.open(source) as image:
+                masks[key] = image.getchannel("A")
                 factor = min(w/image.width,h/image.height)
                 w,h = image.width*factor,image.height*factor
         centers[key] = (x,y,w,h)
@@ -170,10 +172,22 @@ def compile_flow(ir, scene, folder, run, replacements=None):
         a,b = (centers[edge[k]] for k in ("from","to"))
         dx,dy = b[0]-a[0],b[1]-a[1]
         length = math.hypot(dx,dy)
-        def endpoint(center, sign):
-            f = min(center[2]/2/abs(dx) if dx else math.inf,center[3]/2/abs(dy) if dy else math.inf)+14/length
-            return [center[0]+sign*f*dx,center[1]+sign*f*dy]
-        begin,end = endpoint(a,1),endpoint(b,-1)
+        def endpoint(key, center, sign):
+            x,y,w,h = center
+            mask = masks.get(key)
+            ux,uy = sign*dx/length,sign*dy/length
+            if mask is None:
+                radius = min(w,h)/2
+                return [x+radius*ux,y+radius*uy]
+            # Walk inward on the connection axis to the outermost painted pixel.
+            for radius in range(math.ceil(math.hypot(w,h)/2),-1,-1):
+                px = math.floor((.5+radius*ux/w)*mask.width)
+                py = math.floor((.5+radius*uy/h)*mask.height)
+                if 0 <= px < mask.width and 0 <= py < mask.height and mask.getpixel((px,py)) >= 110:
+                    return [x+radius*ux,y+radius*uy]
+            raise LayoutConflict([key],(edge["start_frac"],1),1)
+        begin = endpoint(edge["from"],a,1)
+        end = endpoint(edge["to"],b,-1)
         if (end[0]-begin[0])*dx+(end[1]-begin[1])*dy < 35*length:
             raise LayoutConflict([edge["from"],edge["to"]],(edge["start_frac"],1),35)
         events.append(dict(kind=edge["edge_type"],id=f"edge_{i}",begin=begin,end=end,

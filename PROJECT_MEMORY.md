@@ -375,3 +375,5 @@ The plant-turgor semantic repair could edit causal links while being unable to e
 阶段 2A 固定输入 rigid-review-WtKB，scenes/scene_01/spacing 与 scene_02/spacing 均经 flow_chain 渲染并通过完整 L0。L1 两次返回阿里云 Arrearage，未取得视觉判决。恢复服务后重用已生成视频和审核拼图。阶段 3 初步接入事件终态和声明引用派生。空目录食物链与眨眼均通过取证和分镜，最终均为 RESUMABLE / VIDEO_CANDIDATE。食物链仍有镜头路由到自由绘图；其冻结声明包含热量损失，简化条款没有明文排除。调整事实起草提示后的效果待重新验证。未完成 2B 和跨题验收。
 
 服务器 V6 视觉审核已切换到 qwen3.8-flash，关闭深度思考，模型与思考设置参与缓存标识并记入调用记录。固定回放 rigid-review-WtKB 的 spacing 候选复用原有拼图完成两次独立审核，首镜因连接线端点与主体轮廓有空隙而 REVISE，次镜 PASS。
+
+固定分镜首镜 contour-review-tTY9 改用沿连接轴与透明蒙版可见轮廓求交的端点，L0 与 Flash L1 均通过。与 rigid-review-WtKB 的已通过次镜拼接为 fixed_storyboard_replay.mp4。此为工程修改后的固定输入复测，尚待空目录全流程及正式跨镜验收。
