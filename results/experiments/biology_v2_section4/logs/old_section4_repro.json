@@ -1,6 +1,0 @@
-{
-  "reproduced": true,
-  "error_type": "IndentationError",
-  "line": 69,
-  "message": "unexpected indent"
-}
