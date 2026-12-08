@@ -1306,11 +1306,6 @@ observation is required or the schematic cannot demonstrate any original require
                                          {"attempt": self.relative(folder), "fields": local_fields,
                                           "candidate_sha256": digest(proposal)}, sid)
                     proposal = deepcopy(kept) | {key: proposal[key] for key in local_fields if key in proposal}
-                if last and before and before.get("video") and isinstance(proposal, dict) and (
-                        proposal.get("archetype") == last.get("archetype") and isinstance(proposal.get("callouts"), list)):
-                    # Preserve verified label intervals across a mechanism-only revision.
-                    if before.get("defect_category") in {"MOTION", "MORPHOLOGY"}:
-                        proposal = proposal | {"callouts": deepcopy(last.get("callouts", []))}
                 ir = preflight_diagram_contract(proposal, scene, complete_labels=True, facts=facts)
             except ValueError as error:
                 reason = str(error)
@@ -1339,7 +1334,13 @@ observation is required or the schematic cannot demonstrate any original require
                 self.state.event("diagram_ir", "LAYOUT_REJECTED",
                                  {"attempt": self.relative(folder), "reason": reason}, sid)
         if identical and before and before.get("video"):
-            raise IdenticalDiagram("No candidate changes the compiled animation")
+            required = scene.get("observable_contract", {}).get("relations", [])
+            if any(row.get("kind") in {"contact", "separation"} for row in required):
+                raise IdenticalDiagram("Compiled contours required; no candidate changes the animation")
+            reason = "Compiled repairs repeated the rendered baseline; try a distinct Manim source edit"
+            save(metadata, {"pipeline": "fallback_freeform", "attempt": self.relative(folder), "reasons": [reason]})
+            self.state.event("diagram_ir", "FALLBACK", {"reason": reason}, sid)
+            return None
         repair_without_video = (folder.name in {"repair_1", "diagram_followup"}
                                 and (before or {}).get("video_sha256") is None
                                 and len(failures) == 2)
