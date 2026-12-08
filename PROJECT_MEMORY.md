@@ -383,3 +383,17 @@ Harness 第一检查点。从 dd8974b 建立独立调度包和永久架构协议
 Harness 第二检查点。基线 68e8b1c。服务器 goal-lessons-kXgV/harness-restart-3bZV 从旧首镜 REVISE 和次镜 PASS 导入相同视频与事实哈希。制作代理选用新版编译器，首镜提交 L0 后进程被 SIGKILL，正式 --resume 直接审核落盘视频，次镜无新增按镜头计费调用。装配初版跨镜被拒，加入导演生成的英文提示并再次审核后，18 秒 1280×720、30 FPS 成片 VIDEO_APPROVED。final_video.mp4 SHA-256 为 34943c6330d12e4bca06c9b8668db7c509e754e2ab177b8de1cfad716f81f174。调用与状态记录位于该目录 calls/model_calls.json 与 harness_state.sqlite。中断时一个制作代理调用保留 pending，无法据本地账本核定供应商结算。开发中多次恢复并更新装配审核实现，此为真实检查点验收。10 项离线 Harness 测试通过，全量回归一次 367 通过、3 失败，三个失败均在原提交独立复现。后续为阶段 2B 的开合和梯度插件及跨题验收。
 
 Phase 2B offline checkpoint, implementation 3b10f10 (baseline fb5290f). All 431 tests passed in 740.69 s with one audioop dependency deprecation warning. The 24 new tests cover seven decoded positive modes, nine corrupted clips, six invalid contracts, three-plugin mock dispatch and subtitle sizing. Both protected Harness files have zero diff. The real food-chain cold start and Step 4 paid runs are pending user review. The earlier approved food-chain video was a checkpoint recovery. Full suite log on motion-data: /tmp/phase2b-all-final.log.
+
+## 阶段 2B 空目录实测
+
+代码 faebf9d。服务器 runs/step4-mvkJlU 下五题独立输入英文目标，时长 18 秒，自动路线，每题文本调用预算 45。五题均产出事实表和分镜。下表命中数统计分镜显式登记的 Harness 原型。视觉审核使用 qwen3.8-flash，关闭深度思考。
+
+| 任务 | 镜头 | 命中 | 最终状态 | DeepSeek 调用 | 通义调用 | 已知 Token | 草稿 SHA-256 |
+|---|---:|---:|---|---:|---:|---:|---|
+| blink-reflex | 2 | 0 | VIDEO_CANDIDATE | 29 | 5 | 183700 | 6617e98bcc6d8e3e17db6ddf9926b7d88da92b050481a4c50c35f3e15f37d838 |
+| diffusion | 2 | 0 | RENDER_FAILED | 34 | 2 | 199483 | — |
+| food-chain | 3 | 0 | RENDER_FAILED | 27 | 3 | 93851 | — |
+| osmosis | 3 | 0 | VIDEO_CANDIDATE | 39 | 11 | 368820 | ea7a29046fc966820415ae7a3a4ad51b0289edbf7f0aca325a9696cbf7b52379 |
+| pupil | 3 | 0 | RENDER_FAILED | 36 | 2 | 187543 | — |
+
+原始规划输出缺少镜头原型，正式调度转入旧路线。首次启动的输出父目录阻止低权限渲染用户穿越，运行中已修正目录访问并验证。食物链素材兜底另缺万相工作区配置。该批次包含环境故障，不能据此估计插件渲染质量。下次先在低权限环境预检路径与提供方配置，并验证实际规划器对原型字段的输出。尚未满足 12 题评测启动条件。
