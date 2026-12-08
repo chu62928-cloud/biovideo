@@ -1135,6 +1135,12 @@ observation is required or the schematic cannot demonstrate any original require
                         relations.append({"id": "opening_contact_" + child["id"], "kind": "contact",
                                           "entities": pair, "start_frac": 0., "end_frac": stop,
                                           "side": "all", "mode": "edge"})
+            if baseline_layout and last and before.get("checks", {}).get("motion") is False:
+                # Callout timing can change the source hash without changing subject motion.
+                baseline_motion = {key: value for key, value in last.items() if key != "callouts"}
+                proposed_motion = {key: value for key, value in ir.items() if key != "callouts"}
+                if baseline_motion == proposed_motion and not positions:
+                    raise IdenticalDiagram("Only callouts changed after measured subject motion failed")
             code = compile_diagram_ir_to_manim(ir, trial, scene["duration"],
                                                style_guide=scene.get("entity_style_guide", []),
                                                relations=relations, avoid_leaders=avoid, use_symbol_legend=True,
