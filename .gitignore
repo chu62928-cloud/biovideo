@@ -1,6 +1,5 @@
 .env
 .env.*
-!.env.example
 **/api_config.json
 **/__pycache__/
 **/.cache/
@@ -9,3 +8,25 @@
 env/
 conda-pkgs/
 texlive/
+
+# Local run artifacts and model service configuration
+results/
+outputs/
+runs/
+logs/
+deliveries/
+*.log
+*.mp4
+*.mov
+*.key
+*.pem
+.env
+.env.*
+api_config*.json
+/experiments/**/*_result.json
+/experiments/**/*_results.json
+/experiments/**/results.json
+/experiments/phase_references/chinese_monarch_initial.json
+/experiments/phase_references/gap_replay.json
+/experiments/phase_references/gap_swallowtail.json
+/experiments/phase_references/menstrual_discovery.json
