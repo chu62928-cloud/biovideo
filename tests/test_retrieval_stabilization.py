@@ -19,6 +19,9 @@ class Retriever:
     def textbook_candidates(self, queries, *, excluded):
         return [row for row in self.chapters if row["canonical_url"] not in excluded], []
 
+    def encyclopedia_candidates(self, queries):
+        return [], []
+
     def fetch(self, url, _):
         self.fetched.append(url)
         return source(url)
@@ -46,7 +49,7 @@ def run(root, retriever, stages, events, **options):
     return freeze_facts(root, TASK, ask, lambda *row: events.append(row), retriever, **options)
 
 
-def test_wikipedia_disabled_by_default_in_research_tiers(tmp_path):
+def test_wikipedia_available_by_default_and_can_be_disabled(tmp_path):
     import pytest
     for enabled in (False, True):
         def stages(purpose, prompt, context):
@@ -54,7 +57,7 @@ def test_wikipedia_disabled_by_default_in_research_tiers(tmp_path):
             assert ("WIKIPEDIA" in prompt) == enabled
             assert ("WIKIPEDIA" in context["available_tiers"]) == enabled
             return {"action": "escalate_human"}
-        options = {"enable_wikipedia": True} if enabled else {}
+        options = {} if enabled else {"enable_wikipedia": False}
         with pytest.raises(ValueError, match="No independently verified"):
             run(tmp_path / str(enabled), Retriever(), stages, [], **options)
 

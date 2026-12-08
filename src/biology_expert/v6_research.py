@@ -63,6 +63,18 @@ source/destination or direction, and before/after ordering when applicable.
 Add missing visual details to allowed_simplifications as uncertainties. A static
 image can support geometry; it cannot establish speed, phase order or causality.
 Keep measured values, spatial proportions and durations unspecified unless sourced."""
+FACT_DRAFT += """
+Distinguish mechanism, instantiation, and commonsense_bridge with a tier field.
+For a requested illustrative example, label the assumed scenario explicitly and
+cite the general rule it illustrates. For actual species behavior or anatomical
+actions obtain support for those facts. Combine complementary passages by supplying
+additional_passage_ids. Never infer opposite motion from one supported direction."""
+FACT_REVIEW += """
+A different example in a source does not contradict the requested instantiation.
+Check that the example correctly applies the cited rule. Assess observational claims
+and action order against the combined passages. Reserve contradicted for evidence
+that affirmatively conflicts. Do not forbid a detail merely because support is missing.
+"""
 FACT_REVIEW += """
 Check the conditions, direction, compartments and phase order in drawable claims.
 Return a research gap if a required visual event would require inventing these.
@@ -127,7 +139,7 @@ def _gap(review, default):
             "evidence_sufficient_for_repair": raw.get("evidence_sufficient_for_repair") is True}
 
 
-def _source_index(sources, goal, gap, ask):
+def _source_index(sources, goal, gap, ask, queries=()):
     accepted, skipped, samples = [], [], {}
     for source in sources:
         quality = source_quality(source)
@@ -136,8 +148,8 @@ def _source_index(sources, goal, gap, ask):
         if not quality["usable_passages"]:
             skipped.append(meta | {"accepted": False, "reason": "No substantive accessible passage"})
             continue
-        passages = _select_passages([source], goal, gap, limit=4)
-        samples[key] = (source, meta | {"excerpts": [p["text"][:950] for _, p in passages.values()]})
+        passages = _select_passages([source], goal, gap, limit=4, queries=queries)
+        samples[key] = (source, meta | {"excerpts": [p["text"] for _, p in passages.values()]})
     if samples:
         result = ask("source_relevance", """Return JSON {sources:[{id,accepted:bool,reason:string}]}.
 Judge each actual excerpt and source independently before claims are drafted. Accept
@@ -418,7 +430,7 @@ def _complete_fact_review(raw, draft, task, ask, event, index):
                 start, end = span
                 quote = "".join(sentences[start-1:end]).strip() if 1 <= start <= end <= len(sentences) else ""
             supported = (status == "supported" and isinstance(quote, str) and quote.strip()
-                         and quote in by_id[key]["support"])
+                         and any(quote in body for body in _support_texts(by_id[key])))
             rejected = status in ("insufficient", "contradicted") and bool(str(item.get("reason") or "").strip())
             if supported or rejected:
                 checks[key] = item | {"status": status, "quote": quote}
@@ -572,8 +584,8 @@ def _check_request_coverage(review, draft, request, event, index, ask=None):
     if review.get("decision") != "PASS":
         return review
     objectives = _coverage_words(" ".join(draft["learning_objectives"]))
-    evidence = _coverage_words(" ".join(claim[field] for claim in draft["claims"]
-                                        for field in ("statement", "support")))
+    evidence = _coverage_words(" ".join(text for claim in draft["claims"]
+                                       for text in (claim["statement"], *_support_texts(claim))))
     optional = _coverage_words(" ".join(item for item in draft.get("allowed_simplifications", [])
         if isinstance(item, str) and re.search(
             r"\b(?:optional|not required|omit(?:ted)?|exclud(?:e|ed)|out of scope|may be skipped)\b", item, re.I)))
@@ -595,7 +607,7 @@ Return {supported:[...]}. Omit terms with missing or contradictory scientific ev
         supported = {row["term"] for row in findings.get("supported", []) if isinstance(row, dict)
                      and isinstance(row.get("term"), str) and isinstance(row.get("claim_id"), str)
                      and row["claim_id"] in claims and isinstance(row.get("quote"), str)
-                     and row["quote"].strip() and row["quote"] in claims[row["claim_id"]]["support"]}
+                     and row["quote"].strip() and any(row["quote"] in body for body in _support_texts(claims[row["claim_id"]]))}
         event("fact_review", "SEMANTIC_COVERAGE", {"round": index, "terms": missing,
                                                   "supported": sorted(supported & set(missing))})
         missing = [word for word in missing if word not in supported]
@@ -609,6 +621,10 @@ Return {supported:[...]}. Omit terms with missing or contradictory scientific ev
     }}
 
 
+def _support_texts(claim):
+    return [claim["support"], *(row["support"] for row in claim.get("additional_support", []))]
+
+
 def _bind(draft, passages):
     claims = draft.get("claims", [])
     if not isinstance(claims, list) or not claims or len({_claim_id(item["id"]) for item in claims}) != len(claims):
@@ -618,6 +634,17 @@ def _bind(draft, passages):
         if not claim["id"].strip() or not claim["statement"].strip():
             raise ValueError("Empty claim")
         source, passage = passages[str(claim["passage_id"])]
+        additional = claim.get("additional_passage_ids", [])
+        if not isinstance(additional, list):
+            raise ValueError("additional_passage_ids must be a list")
+        bindings = []
+        for key in dict.fromkeys(str(key) for key in additional if str(key) != str(claim["passage_id"])):
+            extra_source, extra = passages[key]
+            bindings.append({"source_url": extra_source["url"], "evidence_id": extra_source["evidence_id"],
+                             "location": extra["location"], "support": extra["text"]})
+        claim = {k: v for k, v in claim.items() if k != "additional_support"}
+        if bindings:
+            claim["additional_support"] = bindings
         result.append({**claim, "source_url": source["url"], "evidence_id": source["evidence_id"],
                        "location": passage["location"], "support": passage["text"]})
     return draft | {"claims": result,
@@ -661,7 +688,7 @@ def _requested_scope(plan, request):
     return result if any(result.values()) else {}
 
 
-def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=False):
+def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=True):
     frozen = root / "fact_sheet.json"
     facts = load(frozen)
     if facts and facts.get("verified"):
@@ -717,7 +744,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
     lesson_scope = _requested_scope(history[0].get("plan", {}), task["request"]) if history else {}
 
     repair_count = sum(row.get("action") == "partial_fact_repair" for row in history)
-    scope_revised = any(row["action"] == "revise_to_request" for row in history)
+    scope_revised = any(row.get("action") == "revise_to_request" for row in history)
     retrieval_count = len(history) - repair_count - int(scope_revised)
     for index in range(len(history), 6):
         groups, directory, siblings = {}, [], []
@@ -860,6 +887,8 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                     })
                     continue
                 route, discovery = tier, candidates_found
+                if not new:
+                    event("research_evidence", "EMPTY_TIER", {"round": index, "tier": tier})
                 break
             if isinstance(retriever, ScientificEvidenceRetriever):
                 live, live_trace = discover(root / "research", task["request"], _queries(proposal),
@@ -876,7 +905,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             candidates = [src for src in new if src["evidence_id"] not in originally_seen]
             if index == 0:
                 candidates = list({src["evidence_id"]: src for src in all_sources + candidates}.values())
-            accepted, filtered = _source_index(candidates, task["request"], gap, ask)
+            accepted, filtered = _source_index(candidates, task["request"], gap, ask, _queries(proposal))
             accepted_ids.update(source["evidence_id"] for source, _ in accepted)
             filters = [meta for _, meta in accepted] + filtered
             rejected_urls.update(item["url"] for item in filtered if item.get("url"))
@@ -888,7 +917,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
 
         ranked_at = perf_counter()
         passages = _select_passages([src for src in all_sources if src["evidence_id"] in accepted_ids],
-                                    task["request"], gap)
+                                    task["request"], gap, queries=_queries(proposal))
         if reuse and prior_passages:
             # Keep passage IDs stable across repairs even when the gap changes ranking.
             sources_by_id = {src["evidence_id"]: src for src in all_sources
@@ -987,7 +1016,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
     raise ValueError("No independently verified fact sheet after bounded evidence replanning")
 
 
-def _select_passages(evidence, goal, gap, limit=16):
+def _select_passages(evidence, goal, gap, limit=16, *, queries=()):
     query = (goal + " " + str(gap or "")).strip()
     unique = {}
     for source in evidence:
@@ -1001,7 +1030,8 @@ def _select_passages(evidence, goal, gap, limit=16):
     rows = list(unique.values())
     documents = [row["text"] for _, row in rows]
     missing = gap.get("missing_mechanisms", []) if isinstance(gap, dict) else []
-    queries = [q for q in missing if isinstance(q, str) and q.strip()] if isinstance(missing, list) else []
+    missing_queries = [q for q in missing if isinstance(q, str) and q.strip()] if isinstance(missing, list) else []
+    queries = [*missing_queries, *queries[:2]]
     if queries:
         # Interleave the verifier's specific gaps and the original objective.
         rankings = [rank(q, documents, limit) for q in dict.fromkeys([*queries, goal])]

@@ -21,6 +21,8 @@ def validate_queries(plan,task=None):
 def source_quality(evidence):
     title=evidence.get('title','').strip();passages=evidence.get('passages',[])
     substantive=[p for p in passages if isinstance(p.get('text'),str) and p['text'].strip()!=title and len(p['text'].split())>=12 and not p.get('evidence_level')=='SEARCH_METADATA']
+    template = re.compile(r"^(?:©|copyright\b|watch this video\b|the information below includes the information needed to generate citations|review questions\s*$)", re.I)
+    substantive = [p for p in substantive if not template.match(p["text"].lstrip())]
     # Word count only checks readable body availability, never scientific entailment.
     return {'status':'READABLE_BODY' if substantive else 'FULL_TEXT_UNAVAILABLE','usable_passages':substantive,'evidence_level':evidence.get('evidence_level','FULL_TEXT'),'reason':None if substantive else 'Title/navigation/metadata alone is not mechanism evidence'}
 

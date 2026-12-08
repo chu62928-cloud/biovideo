@@ -54,7 +54,7 @@ class ScientificEvidenceRetriever:
      raise
     time.sleep(delay)
 
- def get(self,url,kind='scientific',*,refresh=False,timeout=25):
+ def get(self,url,kind='scientific',*,refresh=False,timeout=25,headers=None):
   cache=self.root/'http_cache'/hashlib.sha256(url.encode()).hexdigest()
   if cache.exists() and not refresh:
    saved=json.loads(cache.read_text());response=requests.Response();response.status_code=saved['status'];response._content=bytes.fromhex(saved['hex']);response.headers.update(saved['headers']);response.url=url;return response
@@ -65,7 +65,7 @@ class ScientificEvidenceRetriever:
   if sum(r['kind']==kind for r in self.rows)>=limit:raise RuntimeError('Persistent retrieval request budget exhausted: '+kind)
   row={'url':url,'kind':kind,'started_utc':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'status':'pending'};self.rows.append(row);write(self.path,self.rows)
   try:
-   response=requests.get(url,timeout=timeout,headers={'User-Agent':'Mozilla/5.0 (compatible; ScientificContractResearch/4.2)'},allow_redirects=False)
+   response=requests.get(url,timeout=timeout,headers={'User-Agent':'Mozilla/5.0 (compatible; ScientificContractResearch/4.2)', **(headers or {})},allow_redirects=False)
    row['http_status']=response.status_code;response.raise_for_status()
    if response.is_redirect:
     destination=urljoin(url,response.headers.get('Location',''))

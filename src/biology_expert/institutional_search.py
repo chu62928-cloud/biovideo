@@ -1,5 +1,6 @@
 """Discover institutional teaching pages and open articles from the lesson queries."""
 from hashlib import sha256
+import os
 import re
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -15,8 +16,8 @@ from .retrieval_quality import source_quality
 def directory_hits(get, provider, query):
     if provider == "NPS":
         url = "https://developer.nps.gov/api/v1/articles?" + urlencode(
-            {"q": query, "limit": 12, "api_key": "DEMO_KEY"})
-        rows = get(url, timeout=12).json()["data"]
+            {"q": query, "limit": 12})
+        rows = get(url, timeout=12, headers={"X-Api-Key": os.environ["NPS_API_KEY"]}).json()["data"]
         return [{"url": row["url"], "title": row["title"], "hint": row.get("listingDescription", "")}
                 for row in rows if urlsplit(row["url"]).hostname == "www.nps.gov"]
     url = "https://wsearch.nlm.nih.gov/ws/query?" + urlencode(
@@ -36,12 +37,17 @@ def discover(root, goal, queries, *, excluded=(), literature=True):
     run = ScientificEvidenceRetriever(root / "discovery" / key, limit=20, visual_limit=0)
     sources, trace = [], []
     for provider in ("NPS", "MedlinePlus"):
+        if provider == "NPS" and os.environ.get("NPS_API_KEY", "").strip() in {"", "DEMO_KEY"}:
+            trace.append({"provider": provider, "status": "NO_CONFIGURED_KEY"})
+            continue
         candidates = {}
         for query in queries[:2]:
             try:
+                if provider == "MedlinePlus":
+                    query = " ".join(query.split()[:3])
                 hits = directory_hits(run.get, provider, query)
             except Exception as exc:
-                trace.append({"provider": provider, "query": query, "error": str(exc)[:300]})
+                trace.append({"provider": provider, "query": query, "error": type(exc).__name__ if provider == "NPS" else str(exc)[:300]})
                 if getattr(getattr(exc, "response", None), "status_code", None) == 429:
                     break
                 continue
