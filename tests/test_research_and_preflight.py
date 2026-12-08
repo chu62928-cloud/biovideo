@@ -110,3 +110,30 @@ def test_no_topic_hardcoding_in_prompts_and_code():
     root = EXPERIMENTS.parent / "src" / "biology_expert"
     for name in ("v6_research.py", "diagram_compiler.py", "diagram_renderer.py"):
         assert not re.search(r"\bChapter +5\b|5\.2 Passive Transport", (root / name).read_text(), re.I)
+
+
+def test_freeform_repair_reuses_capability_until_contract_changes(tmp_path, monkeypatch):
+    from biology_expert.product_v6 import LessonRun
+    from biology_expert.v6_state import load
+
+    run = LessonRun(tmp_path, {"budget": 45})
+    scene = {"scene_id": "scene_01", "duration": 4, "modality_route": "PROGRAMMATIC_DIAGRAM",
+             "observable_contract": {"claim_ids": [], "visible_action": "Show a moving shape"}}
+    facts = {"claims": []}
+    calls = []
+    def ask(purpose, prompt, inputs):
+        calls.append(purpose)
+        return {"archetype": "unsupported"}
+
+    monkeypatch.setattr(run, "ask", ask)
+    before = None
+    for index in range(3):
+        folder = tmp_path / "scenes/scene_01" / str(index)
+        folder.mkdir(parents=True)
+        if index == 2:
+            scene["observable_contract"]["visible_action"] = "Show two structures joining"
+        assert run.generate_diagram_ir(scene, facts, folder, before) is None
+        info = load(folder / "diagram_pipeline.json")
+        assert bool(info.get("inherited_from")) == (index == 1)
+        before = {"attempt": run.relative(folder), "raw": "render.mp4"}
+    assert calls == ["bio_diagram_ir", "bio_diagram_ir_repair"]

@@ -1024,6 +1024,16 @@ observation is required or the schematic cannot demonstrate any original require
             save(metadata, info)
             self.state.event("diagram_ir", "PRESENTATION_ROUTED", info, sid)
             return None
+        # An explicit capability decision belongs to this scene contract.
+        # Geometry and label repairs can continue directly on its rendered source.
+        contract_key = digest(scene_context(scene, facts))
+        if before and before.get("attempt") and before.get("raw"):
+            prior_route = load(self.root / before["attempt"] / "diagram_pipeline.json", {})
+            if prior_route.get("unsupported_contract") == contract_key:
+                info = prior_route | {"attempt": self.relative(folder), "inherited_from": before["attempt"]}
+                save(metadata, info)
+                self.state.event("diagram_ir", "REUSED_CAPABILITY_DECISION", info, sid)
+                return None
         registry = SharedDiagramRegistry(load(registry_path, {}))
         last = None
         if before and before.get("attempt"):
@@ -1347,6 +1357,8 @@ observation is required or the schematic cannot demonstrate any original require
         if valid and failures[-1] != "Model declared unsupported" and not repair_without_video:
             raise ValueError("Diagram IR could not be compiled: " + " | ".join(failures))
         info = {"pipeline": "fallback_freeform", "attempt": self.relative(folder), "reasons": failures}
+        if failures and failures[-1] == "Model declared unsupported":
+            info["unsupported_contract"] = contract_key
         save(metadata, info)
         self.state.event("diagram_ir", "FALLBACK", info, sid)
         return None
@@ -1437,10 +1449,9 @@ observation is required or the schematic cannot demonstrate any original require
                                     for word in ("overlap", "occlusion", "obscured", "labels collide", "obstruct"))
                         )):
                             prompt += (
-                                "\nLayout-only repair: keep all verified particle distributions, trajectories, "
-                                "animation timing and mechanism objects unchanged. Adjust local label coordinates, font "
-                                "sizes, and auxiliary panel placement to clear the obstruction. Remove undeclared "
-                                "auxiliary panels while preserving the mechanism."
+                                "\nResolve the measured layout defects together with all reported motion, "
+                                "morphology and mechanism defects. Preserve verified properties. Adjust "
+                                "label coordinates, font sizes or auxiliary panel placement for clearance."
                             )
                         errors = self.prior_repair_errors(folder) if before else []
                         inputs.update(attempt=self.relative(folder), prior_repair_errors=errors,

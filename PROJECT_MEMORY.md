@@ -357,3 +357,7 @@ runs/delivery-baseline-1207 留存两次全新输出目录下的 18 秒英文单
 眨眼取证第三轮 Europe PMC 的实际错误为读取超时及检索耗时上限，未返回文章。检索器现在遇到全为超时的失败会在同一轮尝试下一来源，同时保留后续轮次重试原来源的机会。已在该轮真实错误记录上回放超时分类，4 项定向测试通过；补取证据及首次成片效果仍须正式运行验证。
 
 眨眼从空目录重测仍停在事实审核，此次未触发来源超时，现有证据未支撑完整闭合及再睁开的运动顺序。新题 food-chain 首轮事实审核同时出现未解决的审核编号和明确的证据缺口，以前直接结束。现在有具体缺口时继续已有的有界检索循环。正式入口恢复运行后事实表和分镜获批，18 秒候选片完成。四镜分别被形态、运动、布局、布局审核退回。此为恢复结果；首次交付仍未获批。
+
+### Freeform diagram repair and compound findings
+
+Food-chain scenes 2 and 3 had both measured motion and label failures. A LAYOUT classification could ask the source generator to preserve timing even when motion failed. Source repair now receives compatible instructions to address both. When the IR model explicitly declines a scene contract, subsequent repairs to its rendered freeform baseline reuse that routing decision. A changed scene or evidence context is reconsidered. Whole-scene approval is still required for cross-scene source references. No per-topic assets or rules were added. A routing regression and related preflight, repair-interface and action tests passed (17 tests). This is routing evidence, not first-run lesson approval.
