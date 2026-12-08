@@ -45,3 +45,14 @@ def test_structure_scope_requires_all_findings_to_have_editable_fields():
     assert structure_scope(findings, proposal) == [
         ("scene_01", "observable_contract.entity_states"), ("scene_01", "states")]
     assert not structure_scope(findings + [{"scene_id": "storyboard", "field": "duration"}], proposal)
+
+
+def test_misplaced_pixel_measurement_can_be_repaired_in_one_patch():
+    from biology_expert.scene_relations import validate_scene_relations
+    from biology_expert.plan_patch import structure_scope
+    scene = {"scene_id": "scene_01", "observable_contract": {"relations": [
+        {"type": "terminal_inside", "source_entity": "particle", "target_entity": "air"}]}}
+    findings = validate_scene_relations([scene], set())
+    fields = dict.fromkeys(field for _, field in structure_scope(findings, {"scenes": [scene]}))
+    assert {"observable_contract.relations", "observable_contract.visible_relations",
+            "observable_contract.entity_states", "observable_contract.visible_action"} == fields.keys()

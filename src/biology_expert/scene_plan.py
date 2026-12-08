@@ -1316,6 +1316,9 @@ coherent, explain the dependency in replan_reason.""",
             previous_hash = proposal_hash
             continue
 
+        # A validated revision closes its structural repair cycle. A subsequent
+        # semantic edit may introduce a new defect with a different baseline.
+        structure_retries = 0
         last_valid_proposal = normalized
         previous_hash = proposal_hash
         semantic_reviews += 1
@@ -1366,7 +1369,7 @@ coherent, explain the dependency in replan_reason.""",
         # Structural retries may consume the nominal plan budget before the first
         # scientific review. Reserve a correction and a second independent check.
         if semantic_reviews == 1:
-            max_calls = max(max_calls, attempt + semantic_reviews + 2)
+            max_calls = max(max_calls, attempt + semantic_reviews + 3)
         if semantic_reviews >= max_semantic_reviews or attempt + semantic_reviews + 2 > max_calls:
             raise ValueError("Independent storyboard audit: " + str(issues))
     raise ValueError("Storyboard planning exhausted its call budget")

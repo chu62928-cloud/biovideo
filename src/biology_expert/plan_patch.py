@@ -44,6 +44,7 @@ def structure_scope(errors, proposal):
         if field.startswith("observable_contract.") and not isinstance(shots[sid].get("observable_contract"), dict):
             return []
         scope.add((sid, field))
+        scope.update((sid, related) for related in error.get("related_fields", ()) if related in allowed)
     return sorted(scope)
 
 

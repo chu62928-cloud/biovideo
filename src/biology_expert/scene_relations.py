@@ -4,6 +4,8 @@ from .causal_order import causal_findings
 import re
 from math import isfinite
 
+from .visible_relations import KINDS as PIXEL_RELATIONS
+
 RELATION_TYPES = {"leader", "contact", "separation", "state"}
 SPECIMEN_GUIDANCE = """For comparisons of different physical samples, give each sample its own stable
 specimen_id on its entity_states rows and use separate entity IDs for its parts. Keep these IDs
@@ -83,6 +85,13 @@ def validate_scene_relations(timeline, known):
             start, end = row.get("start_frac"), row.get("end_frac")
             provenance = row.get("claim_id")
             crossing = row.get("allow_crossing", [])
+            if row.get("kind", row.get("type")) in PIXEL_RELATIONS:
+                issue("relations", row, "Pixel relations belong in visible_relations with id, kind, source, target, "
+                      "targets and start/end in seconds. For a transient moving object crossing a region, "
+                      "express the motion in the entity timeline and visible_action for visual review.",
+                      related_fields=["observable_contract.visible_relations", "observable_contract.entity_states",
+                                      "observable_contract.visible_action"])
+                continue
             if isinstance(kind, str) and kind not in RELATION_TYPES:
                 issue("relations", row, f"supported geometry relations: {sorted(RELATION_TYPES)}; "
                       "describe other mechanisms in visible_action, scene states and captions for independent review")
