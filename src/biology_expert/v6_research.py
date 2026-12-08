@@ -558,7 +558,7 @@ def _directional_coverage(word, claims):
                                            for field in ("statement", "support")) for claim in claims)
 
 
-def _check_request_coverage(review, draft, request, event, index):
+def _check_request_coverage(review, draft, request, event, index, ask=None):
     if review.get("decision") != "PASS":
         return review
     objectives = _coverage_words(" ".join(draft["learning_objectives"]))
@@ -575,6 +575,22 @@ def _check_request_coverage(review, draft, request, event, index):
                          optional if word in _DIRECTIONAL_EXPRESSIONS else evidence | optional)))
     if not missing:
         return review
+    if ask:
+        findings = ask("coverage_review", """Evaluate whether the requested concepts flagged by lexical matching
+are expressed by the cited claims. Use the original request to interpret each term in context.
+For each flagged term give {term,claim_id,quote} where quote is exact supporting passage text.
+Return {supported:[...]}. Omit terms with missing or contradictory scientific evidence.""",
+            {"request": request, "terms": missing, "claims": draft["claims"]})
+        claims = {row["id"]: row for row in draft["claims"]}
+        supported = {row["term"] for row in findings.get("supported", []) if isinstance(row, dict)
+                     and isinstance(row.get("term"), str) and isinstance(row.get("claim_id"), str)
+                     and row["claim_id"] in claims and isinstance(row.get("quote"), str)
+                     and row["quote"].strip() and row["quote"] in claims[row["claim_id"]]["support"]}
+        event("fact_review", "SEMANTIC_COVERAGE", {"round": index, "terms": missing,
+                                                  "supported": sorted(supported & set(missing))})
+        missing = [word for word in missing if word not in supported]
+        if not missing:
+            return review
     reason = "Requested mechanisms absent from claims and verbatim support: " + ", ".join(missing)
     event("fact_review", "COVERAGE_REVISE", {"round": index, "missing_mechanisms": missing, "reason": reason})
     return review | {"decision": "REVISE", "blocking_reason": reason, "research_gap": {
@@ -647,13 +663,16 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
     reviewed = load(root / f"fact_sheet_round_{len(history) - 1}.json", {}) if history else {}
     prior_draft = reviewed.get("facts", {})
     prior_passages = reviewed.get("passages", {})
-    if (reviewed.get("review", {}).get("unresolved_review_ids") and
-            not reviewed.get("indexed_review_retry") and prior_draft and reviewed.get("raw_review")):
+    last_review = reviewed.get("review", {})
+    coverage_retry = (str(last_review.get("blocking_reason", "")).startswith(
+        "Requested mechanisms absent from claims and verbatim support:") and not reviewed.get("coverage_retry"))
+    if ((coverage_retry or reviewed.get("review", {}).get("unresolved_review_ids")) and
+            (coverage_retry or not reviewed.get("indexed_review_retry")) and prior_draft and reviewed.get("raw_review")):
         index = len(history) - 1
         review = _complete_fact_review(reviewed["raw_review"], prior_draft, task, ask, event, index)
-        review = _check_request_coverage(review, prior_draft, task["request"], event, index)
+        review = _check_request_coverage(review, prior_draft, task["request"], event, index, ask)
         reviewed = reviewed | {"review": review, "indexed_review_retry": True,
-                               "prior_review": reviewed["review"]}
+                               "coverage_retry": coverage_retry, "prior_review": reviewed["review"]}
         save(root / f"fact_sheet_round_{index}.json", reviewed)
         history[-1] = history[-1] | {"review": review, "research_gap": _gap(review, task["request"]),
                                      "verified": review["decision"] == "PASS"}
@@ -670,8 +689,9 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
     scope = {"topic_id": "lesson", "user_request": task["request"]}
 
     repair_count = sum(row.get("action") == "partial_fact_repair" for row in history)
-    retrieval_count = len(history) - repair_count
-    for index in range(len(history), 5):
+    scope_revised = any(row["action"] == "revise_to_request" for row in history)
+    retrieval_count = len(history) - repair_count - int(scope_revised)
+    for index in range(len(history), 6):
         groups, directory, siblings = {}, [], []
         preferred = []
         selected_parents, exhausted = [], []
@@ -688,7 +708,12 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             action = "partial_fact_repair"
             event("fact_sheet_in_place_repair", "SELECTED", {"round": index, "research_gap": gap})
         elif retrieval_count >= 3:
-            break
+            if scope_revised or not prior_passages or not prior_draft.get("claims"):
+                break
+            action = "revise_to_request"
+            proposal = {"action": action, "source_route": route}
+            scope_revised = True
+            event("fact_scope_revision", "SELECTED", {"round": index, "research_gap": gap})
         elif index == 0:
             proposal = ask("research_plan", DISCOVERY, {"task": task, "source_route": TEXTBOOK})
             action = "initial_textbook"
@@ -774,9 +799,10 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
 
         new, errors, attempts, filters, queries, discovery = [], [], [], [], [], []
         repair_count += action == "partial_fact_repair"
-        retrieval_count += action != "partial_fact_repair"
+        reuse = action in {"partial_fact_repair", "revise_to_request"}
+        retrieval_count += not reuse
         originally_seen = {src["evidence_id"] for src in all_sources}
-        if action != "partial_fact_repair":
+        if not reuse:
             first = tier_order.index(route)
             for tier in tier_order[first:] + tier_order[:first]:
                 if tier in unreachable:
@@ -824,21 +850,21 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             rejected_urls.update(item["url"] for item in filtered if item.get("url"))
             all_sources = list({src["evidence_id"]: src for src in all_sources + new}.values())
             save(evidence_path, all_sources)
-        if action != "partial_fact_repair":
+        if not reuse:
             event("research_evidence", "FETCHED", {"round": index, "tier": route,
                   "attempts": attempts, "filters": filters, "errors": errors, "discovery": discovery})
 
         ranked_at = perf_counter()
         passages = _select_passages([src for src in all_sources if src["evidence_id"] in accepted_ids],
                                     task["request"], gap)
-        if action == "partial_fact_repair" and prior_passages:
+        if reuse and prior_passages:
             # Keep passage IDs stable across repairs even when the gap changes ranking.
             sources_by_id = {src["evidence_id"]: src for src in all_sources
                              if src["evidence_id"] in accepted_ids}
             passages = {key: (sources_by_id[row["evidence_id"]], row["passage"])
                         for key, row in prior_passages.items() if row["evidence_id"] in sources_by_id}
         event("passage_selection", "READY", {"round": index, "elapsed_ms": round(1000*(perf_counter()-ranked_at), 2),
-              "reuse_prior_ids": bool(action == "partial_fact_repair" and prior_passages),
+              "reuse_prior_ids": bool(reuse and prior_passages),
               "passages": [{"id": key, "source": src["evidence_id"], "location": p["location"],
                             "sha256": digest(p["text"])} for key, (src, p) in passages.items()]})
         identity = digest(sorted({p["text"] for _, p in passages.values()}))
@@ -861,7 +887,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 "suggested_action": "rewrite_query" if route == ENCYCLOPEDIA else "switch_source_tier",
                 "evidence_sufficient_for_repair": False,
             }}
-        elif identity in seen and not permit_partial:
+        elif identity in seen and not reuse:
             review = {"decision": "BLOCKED", "blocking_reason": "No new relevant source or passage; prior evidence not re-reviewed",
                       "research_gap": gap}
         else:
@@ -870,8 +896,8 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             passed_ids = reviewed.get("review", {}).get("passed_ids", [])
             editable = _editable_claim_ids(prior_draft["claims"], reviewed["review"]) if partial else []
             proposal_facts = ask("fact_sheet_in_place_repair" if partial else "fact_sheet",
-                FACT_DRAFT + ("\nRevise only editable_ids using the unchanged evidence. All supported IDs must remain; keep all other claims exactly." if partial else ""),
-                {"task": task, "research_gap": gap, "previous_facts": prior_draft if partial else None,
+                FACT_DRAFT + ("\nRebuild the minimum facts covering the original request from these passages. Remove unrequested explanations and overclaims identified by the review. For a request to compare appearances, cover each requested condition and observable difference. Retain all requested mechanisms when an explanation is requested." if action == "revise_to_request" else "") + ("\nRevise only editable_ids using the unchanged evidence. All supported IDs must remain; keep all other claims exactly." if partial else ""),
+                {"task": task, "research_gap": gap, "previous_facts": prior_draft if reuse else None,
                  **({"editable_ids": editable, "passed_ids": passed_ids, "blocking_reason": reviewed.get("review", {}).get("blocking_reason")
                      or (gap or {}).get("source_mismatch_reason"),
                      "failed_ids": [row["id"] for row in prior_draft["claims"] if row["id"] not in passed_ids]}
@@ -893,7 +919,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             else:
                 raw_review = ask("fact_review", FACT_REVIEW, {"task": task, "facts": draft})
                 review = _complete_fact_review(raw_review, draft, task, ask, event, index)
-                review = _check_request_coverage(review, draft, task["request"], event, index)
+                review = _check_request_coverage(review, draft, task["request"], event, index, ask)
                 record["reviewed"] = True
                 prior_draft = draft
                 prior_passages = {key: {"evidence_id": src["evidence_id"], "passage": passage}

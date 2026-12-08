@@ -5,6 +5,12 @@ import re
 from math import isfinite
 
 RELATION_TYPES = {"leader", "contact", "separation", "state"}
+SPECIMEN_GUIDANCE = """For comparisons of different physical samples, give each sample its own stable
+specimen_id on its entity_states rows and use separate entity IDs for its parts. Keep these IDs
+through camera changes and returns to that sample. At a cut to a fresh sample, identify the
+sample and condition in the visible cue or caption and establish its opening state. Review
+that each panel shows the declared sample, initial condition and outcome. Use the same
+identity when the lesson follows one sample under a changed condition."""
 RELATION_PROMPT = """
 Use stable ASCII machine IDs for the same physical entities throughout the storyboard.
 Machine IDs match [A-Za-z][A-Za-z0-9_-]{0,63}. Put localized text in captions and labels. Add
@@ -53,6 +59,7 @@ def _state(value):
 def validate_scene_relations(timeline, known):
     """Resolve implicit openings and return structured findings for scoped planning repair."""
     last = {}
+    specimens = {}
     errors = []
     for scene in timeline:
         sid = scene["scene_id"]
@@ -100,6 +107,11 @@ def validate_scene_relations(timeline, known):
                 continue
             ids.add(key)
         rows = contract.get("entity_states", {})
+        if isinstance(rows, list) and all(isinstance(row, dict) and _identifier(row.get("entity_id"))
+                                          for row in rows):
+            by_id = {row["entity_id"]: {k: v for k, v in row.items() if k != "entity_id"} for row in rows}
+            if len(by_id) == len(rows):
+                rows = by_id
         jump = contract.get("time_jump", False)
         if type(jump) is not bool:
             issue("time_jump", jump, "a boolean")
@@ -112,8 +124,19 @@ def validate_scene_relations(timeline, known):
         for key, row in rows.items():
             field = f"entity_states.{key}"
             if not _identifier(key) or not isinstance(row, dict):
-                issue("entity_states", row, "valid entity ID and object")
+                issue("entity_states", {key: row}, "key must be a stable ASCII identifier matching [A-Za-z][A-Za-z0-9_-]{0,63}, and value must be a state object")
                 continue
+            specimen = row.get("specimen_id", specimens.get(key))
+            if "specimen_id" in row and not _identifier(specimen):
+                issue(field + ".specimen_id", specimen, "a stable ASCII specimen identifier")
+                continue
+            if key in specimens and specimen != specimens[key]:
+                issue(field + ".specimen_id", specimen,
+                      f"entity {key} belongs to {specimens[key]}; give the new sample a distinct entity ID")
+                continue
+            if specimen is not None:
+                specimens[key] = specimen
+                row = row | {"specimen_id": specimen}
             previous = last.get(key)
             opening = row.get("opening", previous["end"] if previous else None)
             end = row.get("end")
@@ -147,6 +170,8 @@ def validate_scene_relations(timeline, known):
         if "entity_states" in contract or last:
             inherited = {key: {"opening": row["end"], "end": row["end"], "visible": False, "events": []}
                          for key, row in last.items() if key not in normalized}
+            for key in inherited.keys() & specimens.keys():
+                inherited[key]["specimen_id"] = specimens[key]
             scene["observable_contract"] = contract | {"entity_states": normalized | inherited}
         for finding in causal_findings(scene["observable_contract"], claims):
             issue("causal_links", contract.get("causal_links"), finding)
@@ -189,6 +214,11 @@ def apply_relation_repair(proposal, targets, reply):
             state = target["current_state"] | {field: state}
         if not isinstance(state, dict):
             raise ValueError(f"{sid}.{key}.state requires a state object with opening, events and end")
+        original = target["current_state"]
+        if "specimen_id" in original and "specimen_id" not in fields:
+            if state.get("specimen_id", original["specimen_id"]) != original["specimen_id"]:
+                raise ValueError(f"{sid}.{key}: a state repair cannot reassign the specimen")
+            state = state | {"specimen_id": original["specimen_id"]}
         scene_fields = ("initial_state", "visible_action", "end_state", "time_jump")
         for field in scene_fields:
             if field in state:

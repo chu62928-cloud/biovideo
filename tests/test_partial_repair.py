@@ -63,3 +63,51 @@ def test_partial_fact_repair_executes_when_evidence_sufficient_and_mismatch_reas
         assert facts["claims"][:2] == load(root / "fact_sheet_round_0.json")["facts"]["claims"][:2]
         assert "research_replan" not in stages
         assert any(event[:2] == ("fact_sheet_in_place_repair", "SELECTED") for event in events)
+
+
+def test_exhausted_search_can_redraft_to_request_and_must_pass_review(tmp_path):
+    from biology_expert.v6_state import save
+
+    source = {"evidence_id": "s", "url": "https://example.org/s", "title": "Structure",
+              "passages": [{"location": "body", "text": "Both structures have smooth surfaces."}]}
+    gap = {"missing_mechanisms": ["cause of surface smoothness"], "evidence_sufficient_for_repair": False}
+    for verdict in ("PASS", "REVISE"):
+        root = tmp_path / verdict
+        root.mkdir()
+        save(root / "evidence.json", [source])
+        save(root / "research_rounds.json", [{"action": "rewrite_query", "source_route": "EUROPE_PMC",
+             "filters": [{"accepted": True, "evidence_id": "s"}], "research_gap": gap}] * 3)
+        save(root / "fact_sheet_round_2.json", {"facts": {"claims": [{"id": "old"}]},
+             "passages": {"7": {"evidence_id": "s", "passage": source["passages"][0]}}})
+        stages = []
+
+        def ask(stage, prompt, ctx):
+            stages.append(stage)
+            if stage == "fact_sheet":
+                assert list(ctx["passages"]) == ["7"]
+                return {"claims": [{"id": "c1", "statement": "Both surfaces are smooth.", "passage_id": "7"}]}
+            assert stage == "fact_review"
+            return {"decision": verdict, "passed_ids": ["c1"] if verdict == "PASS" else [],
+                    "research_gap": gap}
+
+        import pytest
+        if verdict == "PASS":
+            assert freeze_facts(root, {"request": "Compare the surfaces."}, ask, lambda *args: None)["verified"]
+        else:
+            with pytest.raises(ValueError, match="No independently verified"):
+                freeze_facts(root, {"request": "Compare the surfaces."}, ask, lambda *args: None)
+            assert not (root / "fact_sheet.json").exists()
+        assert stages == ["fact_sheet", "fact_review"]
+
+
+def test_coverage_can_use_semantics_only_with_a_bound_quote():
+    from biology_expert.v6_research import _check_request_coverage
+
+    draft = {"learning_objectives": ["Compare appearance"], "claims": [
+        {"id": "c", "statement": "The coat turns white.", "support": "The coat turns white in winter."}]}
+    for quote, expected in [("coat turns white", "PASS"), ("coat turns green", "REVISE")]:
+        def ask(stage, prompt, context):
+            assert stage == "coverage_review" and context["terms"] == ["appearance"]
+            return {"supported": [{"term": "appearance", "claim_id": "c", "quote": quote}]}
+        assert _check_request_coverage({"decision": "PASS"}, draft, "Compare appearance",
+                                       lambda *args: None, 0, ask)["decision"] == expected
