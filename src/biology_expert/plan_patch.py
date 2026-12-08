@@ -6,6 +6,16 @@ CONTRACT = {"causal_links", "claim_ids", "initial_state", "visible_action", "end
             "entity_states", "transition", "presentation", "required_geometry", "visible_relations", "relative_width", "time_jump"}
 
 
+def include_presentation_dependencies(scope):
+    expanded = set(scope)
+    for sid, field in scope:
+        if field == "observable_contract.presentation":
+            expanded.update((sid, related) for related in (
+                "design", "states", "captions", "observable_contract.initial_state",
+                "observable_contract.visible_action", "observable_contract.end_state"))
+    return sorted(expanded)
+
+
 def repair_scope(review, board):
     """Require every blocker to be covered before switching to a local edit."""
     targets = review.get("repair_targets")
@@ -24,7 +34,7 @@ def repair_scope(review, board):
             return []
         covered.add(issue)
         scope.add((sid, field))
-    return sorted(scope) if covered == set(range(1, len(issues)+1)) else []
+    return include_presentation_dependencies(scope) if covered == set(range(1, len(issues)+1)) else []
 
 
 def structure_scope(errors, proposal):
@@ -45,7 +55,7 @@ def structure_scope(errors, proposal):
             return []
         scope.add((sid, field))
         scope.update((sid, related) for related in error.get("related_fields", ()) if related in allowed)
-    return sorted(scope)
+    return include_presentation_dependencies(scope)
 
 
 def apply_plan_patch(proposal, board, scope, response):

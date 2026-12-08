@@ -1238,7 +1238,7 @@ no dependency is needed."""
             reply = ask("scene_plan_local_repair",
                         "Return {edits:[{scene_id,field,value}]}. Replace only necessary authorized fields. "
                         "For arrays supply the entire corrected field. Verify adjacent opening and end states "
-                        "and caption tense. Preserve unrelated content and all frozen facts.",
+                        "and caption tense. When changing presentation, reconcile every reference to the old composition in design, opening, action, ending, timed states and captions in the same edit. Preserve unrelated content and all frozen facts.",
                         context | {"reviewed_plan": storyboard, "allowed_fields": scoped})
             try:
                 proposal = apply_plan_patch(last_valid_proposal, storyboard, scoped, reply)

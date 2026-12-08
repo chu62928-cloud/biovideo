@@ -56,3 +56,15 @@ def test_misplaced_pixel_measurement_can_be_repaired_in_one_patch():
     fields = dict.fromkeys(field for _, field in structure_scope(findings, {"scenes": [scene]}))
     assert {"observable_contract.relations", "observable_contract.visible_relations",
             "observable_contract.entity_states", "observable_contract.visible_action"} == fields.keys()
+
+
+def test_panel_revision_can_reconcile_the_whole_shot_from_either_review():
+    from biology_expert.plan_patch import structure_scope
+
+    board = {"scenes": [{"scene_id": "scene_01", "observable_contract": {}}]}
+    target = {"scene_id": "scene_01", "field": "observable_contract.presentation"}
+    review = {"blocker_issues": ["conflicting layout"], "repair_targets": [target | {"issue": 1}]}
+    scope = repair_scope(review, board)
+    assert scope == structure_scope([target], board)
+    assert {field for _, field in scope} == {"design", "captions", "states", target["field"],
+        "observable_contract.initial_state", "observable_contract.visible_action", "observable_contract.end_state"}
