@@ -24,8 +24,8 @@ open/closed when those are supported, otherwise keep the supported end state.
 Set time_jump=true only for
 an intentional elapsed-time jump already expressed in the scene. A camera or
 scale change keeps identity and state.
-For a narrated causal sequence, add observable_contract.causal_links, an array of
-{claim_id,cause:[entity_id,state_token],effect:[entity_id,state_token]}. Reference actual
+For a narrated causal sequence, attach caused_by:[entity_id,state_token] to the effect event.
+The compiler materializes the causal_links array from these immediate dependencies. Reference actual
 visible entity_states events. For a separately narrated stimulus, driver and response,
 use two links with a shared middle event. Stage the driver visibly before its outcome.
 Times are instructional beats, never an assertion of a measured biological delay.

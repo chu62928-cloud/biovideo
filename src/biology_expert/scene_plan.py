@@ -4,12 +4,13 @@ from colorsys import hls_to_rgb, rgb_to_hls
 from math import isfinite
 import re
 
-from .causal_order import separate_tied_beats
+from .causal_order import expand_event_causes, separate_tied_beats
 from .plan_patch import CONTRACT, FIELDS, apply_plan_patch, causal_state_scope, repair_scope, structure_scope
 from .scene_evidence import attach_evidence_questions
 from .video_continuity import transition_problem
 from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation
 from .canvas_geometry import luminance
+from .overlay_composer import condition_label_fits
 from .state import digest
 from .relative_width import contract_error as width_error
 from .visible_relations import CAPABILITIES as VISIBLE_CAPABILITIES, contract_error as visible_relation_error
@@ -608,7 +609,9 @@ def _normalize_plan(value, bounds=None, ceiling=10):
                 records.append({"scene_id": f"scene_{index:02}", "field": "observable_contract",
                                 "reason": "canonical_entity_references", "fields": list(updates)})
         if isinstance(normalized.get("observable_contract"), dict):
-            adjusted, shifts = separate_tied_beats(normalized["observable_contract"])
+            contract = expand_event_causes(normalized["observable_contract"])
+            normalized = normalized | {"observable_contract": contract}
+            adjusted, shifts = separate_tied_beats(contract)
             if shifts:
                 normalized = normalized | {"observable_contract": adjusted}
                 records.append({"scene_id": f"scene_{index:02}", "reason": "separate_tied_causal_beats",
@@ -657,8 +660,8 @@ def _check_states(scene, duration, report):
             report(f"{path}.state_id", name, "a nonempty unique ID")
         else:
             seen.add(name)
-        if not _text(label) or len(label.strip()) > 48:
-            report(f"{path}.condition_label", _length(label), "1–48 characters")
+        if not _text(label) or (len(label.strip()) > 48 and not condition_label_fits(label)):
+            report(f"{path}.condition_label", _length(label), "nonempty label fitting the condition overlay")
         if not _text(pose):
             report(f"{path}.visual_state", _length(pose), "a nonempty pose description")
         start_in_range = _number(start) and start >= 0 and (duration is None or start < duration)
@@ -1096,6 +1099,15 @@ structures required to physically span a separate divider). The divider and its 
 outline are boundaries. List only a distinct structure crossing the boundary; use [] if none is required."""
     prompt += "\nUse the smallest eligible scene count that clearly covers all facts. Integrate comparisons or optional context into the current timeline wherever possible. Prefer a continuous sequence that preserves entity states; each shot should advance the requested explanation. Use stable machine IDs throughout. Before returning, check every event against the preceding state and every closing state against the next opening."
     prompt += "\n" + RELATION_PROMPT + "\n" + SPECIMEN_GUIDANCE + "\n" + MODALITY_BUDGET_GUIDANCE
+    prompt += """
+For a new causal sequence author the timed entity events first. On each effect event add
+caused_by:[driver_entity_id,driver_state] pointing to its immediate visible predecessor.
+Its claim_id must support that dependency. The compiler derives causal_links from these events.
+Leave the separate causal_links list empty when using caused_by. Use independently supported
+multiple causes only when needed. An upstream cause connected via an intermediate event needs
+no duplicate direct edge to the final outcome. Write captions, action and end_state from this
+timeline, placing outcomes only after their prerequisites. For a comparison without causation
+no dependency is needed."""
     limits = _wan_limits(task.get("budget_overrides"))
     ceiling = task.get("scene_max_duration", 10)
     require_mixed = task.get("require_mixed", False)

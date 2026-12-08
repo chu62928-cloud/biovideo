@@ -25,3 +25,15 @@ def test_only_declared_ties_move_inside_the_next_event_interval():
     assert changes[0]["after"] == .32 and rows["response"]["events"][0]["at_frac"] == .3
     assert not causal_findings(fixed, {"C1"})
     assert separate_tied_beats(fixed)[1] == []
+
+
+def test_event_causes_compile_into_immediate_dependencies_once():
+    from biology_expert.causal_order import expand_event_causes
+    rows = {"a": {"opening": "on"}, "b": {"events": [
+        {"at_frac": .3, "to_state": "released", "claim_id": "c1", "caused_by": ["a", "on"]}]},
+        "c": {"events": [{"at_frac": .7, "to_state": "changed", "claim_id": "c2",
+                          "caused_by": ["b", "released"]}]}}
+    result = expand_event_causes({"entity_states": rows})
+    assert not causal_findings(result, {"c1", "c2"})
+    assert [(e["cause"][0], e["effect"][0]) for e in result["causal_links"]] == [("a", "b"), ("b", "c")]
+    assert expand_event_causes(result) == result and "caused_by" in rows["c"]["events"][0]

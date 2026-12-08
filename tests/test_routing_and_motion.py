@@ -39,6 +39,8 @@ def test_l0_motion_readable_feedback_and_duplicate_code_guard(tmp_path, monkeypa
 
     def ask(purpose, prompt, inputs):
         prompts.append((purpose, inputs.copy()))
+        if purpose == "annotation_action":
+            return {"tool": "revise_diagram", "reason": "Change the trajectory."}
         return {"code": next(replies)}
 
     def render(code, folder, **_):
@@ -50,14 +52,16 @@ def test_l0_motion_readable_feedback_and_duplicate_code_guard(tmp_path, monkeypa
     monkeypatch.setattr(job, "generate_diagram_ir", lambda *_: None)
     monkeypatch.setattr(job, "ask", ask)
     monkeypatch.setattr(product_v6, "render_diagram", render)
-    initial = job.evaluate(SCENE, FACTS, tmp_path / "initial")
+    monkeypatch.setattr(product_v6, "critic", lambda *args, **kwargs: {"verdict": "PASS", "checks": {}})
+    scene = SCENE | {"observable_contract": {"claim_ids": ["C"], "visible_action": "Move the dot right."}}
+    initial = job.evaluate(scene, FACTS, tmp_path / "initial")
     assert not initial["l0"]["checks"]["motion"]
-    assert all(word in initial["actionable_fix"] for word in ("0.0000100", "0.00065", "across", "timing"))
+    assert all(word in initial["actionable_fix"] for word in ("0.0000100", "0.00065", "stationary references", "Move the dot right."))
     assert "false" not in initial["actionable_fix"]
     assert product_v6.repair_route("MOTION", SCENE) == "manim"
-    job.evaluate(SCENE, FACTS, tmp_path / "repair_1", initial, "manim")
+    job.evaluate(scene, FACTS, tmp_path / "repair_1", initial, "manim")
     assert renders == [STATIC, MOVING]
-    assert "substantive" in prompts[2][1]["repair_feedback"]
+    assert any("substantive" in inputs.get("repair_feedback", "") for _, inputs in prompts if isinstance(inputs.get("repair_feedback"), str))
     assert "DUPLICATE_CODE_BLOCKED" in (tmp_path / "trajectory.jsonl").read_text()
 
 

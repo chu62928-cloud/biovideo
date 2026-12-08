@@ -88,3 +88,31 @@ def separate_tied_beats(contract):
             target[0]["at_frac"] = value
             changes.append({"effect": pair[1], "before": at, "after": value})
     return updated if changes else contract, changes
+
+
+def expand_event_causes(contract):
+    """Materialize dependencies attached to timed effects for downstream consumers."""
+    rows = contract.get("entity_states")
+    if not isinstance(rows, dict):
+        return contract
+    links = []
+    normalized = {}
+    for entity, row in rows.items():
+        if not isinstance(row, dict) or not isinstance(row.get("events"), list):
+            normalized[entity] = row
+            continue
+        events = []
+        for event in row["events"]:
+            if isinstance(event, dict) and "caused_by" in event:
+                links.append({"cause": event["caused_by"], "effect": [entity, event.get("to_state")],
+                              "claim_id": event.get("claim_id")})
+                event = {k: v for k, v in event.items() if k != "caused_by"}
+            events.append(event)
+        normalized[entity] = row | {"events": events}
+    if not links:
+        return contract
+    existing = contract.get("causal_links", [])
+    if not isinstance(existing, list):
+        return contract
+    return contract | {"entity_states": normalized,
+                       "causal_links": existing + [link for link in links if link not in existing]}

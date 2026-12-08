@@ -47,6 +47,13 @@ def font(size, bold=False, text=""):
     raise RuntimeError("No font found for scene text. Set BIOVIDEO_FONT.")
 
 
+def condition_label_fits(text):
+    """Test the condition track with the same typography as the final overlay."""
+    report = measure_layout({"title": "", "duration": 1, "captions": [], "states": [
+        {"state_id": "check", "start": 0, "end": 1, "condition_label": text}]})
+    return not any(cue["zone"] == "condition" for cue in report["unplaced"])
+
+
 def measure_layout(scene):
     states = scene.get("states", [])
     cues = [{"zone": "compact_title" if states else "title", "start": 0,
