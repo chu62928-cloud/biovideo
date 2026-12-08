@@ -16,7 +16,7 @@ PROMPT = """{archetype:spatial_gradient,field_mode:open_medium|selective_membran
 regions:[{id,label,side:left|right|center,tint_color}],barrier:{id,label,style:none|permeable|semi_permeable},
 species:[{id,label,color,shape:circle|square|diamond,permeant:boolean,initial_counts:{region_id:int},final_counts:{region_id:int}}],
 phases:[{id,start_frac,end_frac,process:diffuse|osmosis_net_flow|dynamic_equilibrium,active_species_ids:[id],net_flux_direction:left_to_right|right_to_left|outward|balanced_zero}],
-label_events:[{target_id,text,start_frac}]}. One center region for open diffusion, otherwise two equal regions.
+label_events:[{target_id,text,start_frac}]}. open_medium is radial diffusion in one center region. Use selective_membrane for left/right net migration, with barrier style none for a continuous medium and all species permeant. Use equilibrium_exchange for balanced exchange. Particle shapes: circle, square, diamond.
 Use 12-36 particles per species and distinct colors. Transfer then equilibrate in separate shots."""
 
 
@@ -39,7 +39,9 @@ def validate(ir):
     check(1 <= len(species) <= 2, f"species has {len(species)} entries; expected 1 or 2")
     check(all(set(r)=={"id","label","side","tint_color"} for r in regions) and set(barrier)=={"id","label","style"},
           "Invalid region or barrier fields")
-    check(barrier["style"] in (("none",) if mode=="open_medium" else ("permeable","semi_permeable","none") if mode=="equilibrium_exchange" else ("semi_permeable","permeable")), "Invalid barrier")
+    check(barrier["style"] in (("none",) if mode=="open_medium" else ("permeable","semi_permeable","none") if mode=="equilibrium_exchange" else ("none","semi_permeable","permeable")), "Invalid barrier")
+    if mode=="selective_membrane" and barrier["style"]=="none":
+        check(all(s["permeant"] for s in species), "Free diffusion requires every species to be permeant")
     identities([*regions,*species,barrier],ir["label_events"])
     region_ids={r["id"] for r in regions}
     check(0<len(ir["phases"])<=12,"Invalid phase count")
@@ -125,9 +127,14 @@ def progress(ir,sid,t):
 
 def draw_frame(draw,r,t):
     ir=r["ir"]
+    free = ir["field_mode"] != "open_medium" and ir["barrier"]["style"] == "none"
     for obj in r["objects"]:
         if obj["role"]=="region":
-            draw.rectangle(obj["box"],fill=obj["tint_color"],outline="#ACB7C1",width=2)
+            draw.rectangle(obj["box"],fill=obj["tint_color"],outline=None if free else "#ACB7C1",width=2)
+    if free:
+        draw.rectangle((195,220,1085,495),outline="#ACB7C1",width=2)
+        for y in range(220,496,16):
+            draw.line((640,y,640,y+5),fill="#667380",width=1)
     if ir["barrier"]["style"]!="none":
         for y in range(220,496,24):
             draw.line((640,y,640,y+13),fill="#C6CED6",width=4)

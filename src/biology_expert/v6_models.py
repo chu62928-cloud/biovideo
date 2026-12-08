@@ -279,6 +279,8 @@ class PhaseModels:
         if references:
             identity = digest({"request": identity, "ordered_references": [digest(path) for path in references]})
         cached = self.root / f"vision_{identity}.json"
+        if purpose in {"sprite_review","l1_review"}:
+            cached = self.root / f"vision_review_v2_{identity}.json"
         if cached.exists():
             return load(cached)
         def send(call_id):
@@ -305,18 +307,46 @@ class PhaseModels:
                 error.usage = usage
                 raise error
             return response.choices[0].message.content, usage, {"response_model": response.model}
-        raw = self.ledger.call("qwen", purpose, scene, {"requested_model": model, "enable_thinking": False, "request_sha256": identity, "reference_sha256": [digest(path) for path in references]}, send)
-        try:
-            value = parse_json(raw)
-        except json.JSONDecodeError:
-            if purpose != "visual_morphology_reference" or not isinstance(raw, str):
-                raise
-            match = re.search(r'\{\s*"entities"\s*:', raw)
-            if not match:
-                raise
-            value, _ = json.JSONDecoder().raw_decode(raw[match.start():])
-        if not isinstance(value, dict):
-            raise ValueError("Expected a structured image review")
+        def decode(raw):
+            if not isinstance(raw,str):
+                raise ValueError("Expected a structured image review")
+            try:
+                value = parse_json(raw)
+            except json.JSONDecodeError:
+                if purpose != "visual_morphology_reference" or not isinstance(raw, str):
+                    raise
+                match = re.search(r'\{\s*"entities"\s*:', raw)
+                if not match:
+                    raise
+                value, _ = json.JSONDecoder().raw_decode(raw[match.start():])
+            if not isinstance(value, dict):
+                raise ValueError("Expected a structured image review")
+            return value
+
+        reviewed = purpose in {"sprite_review", "l1_review"}
+        attempts = 2 if reviewed else 1
+        for attempt in range(attempts):
+            if attempt:
+                prompt += "\nReturn ONLY one valid JSON object matching the required schema, with no prose or markdown fences."
+            raw = self.ledger.call("qwen", purpose, scene, {"requested_model": model, "enable_thinking": False,
+                "request_sha256": identity if not attempt else digest([identity,prompt]), "format_retry": bool(attempt),
+                "reference_sha256": [digest(path) for path in references]}, send)
+            try:
+                value = decode(raw)
+                if purpose == "sprite_review":
+                    if type(value.get("approved")) is not bool or not isinstance(value.get("reason"),str):
+                        raise ValueError("Missing sprite review decision or reason")
+                if purpose == "l1_review":
+                    flags = ("morphology_pass","mechanism_pass",
+                             "visual_clarity_pass" if "visual_clarity_pass" in prompt else "no_embedded_text_pass")
+                    if (value.get("verdict") not in ("PASS","UNCERTAIN","REVISE")
+                        or any(type(value.get(k,value.get("return_"+k))) is not bool for k in flags)
+                        or not isinstance(value.get("findings"), list) or "actionable_fix" not in value):
+                        raise ValueError("Missing required visual review fields")
+                break
+            except ValueError:
+                if attempt+1 == attempts:
+                    raise
         if purpose == "cut_continuity":
             from .video_continuity import verdict
             if verdict(value) == "UNMEASURED" or not value.get("frame_tags"):

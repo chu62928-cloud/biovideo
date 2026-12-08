@@ -36,3 +36,10 @@ LessonHarnessRunner 接收任务目录、服务适配器、PhaseModels、原型�
 - 每个候选保留输入描述、对象登记和逐事件实测值。未带原型名的既有登记表按 flow_chain 读取。新增能力由注册表提供给正式审核入口。程序审核通过后仍须对当前视频执行独立视觉审核。
 
 分镜必须为每个程序动画镜头选取注册原型，或写出 unsupported 和缺失能力。注册原型以单面板编译。课程导演可根据目标选择单一主原型，独立分镜审核复核选型。制作工具从外层原型字段派生内部同名字段。V6 付费生成前检查提供方配置，并以沙箱用户验证输出路径。
+
+
+### Sprite management and visual review
+
+The sprite tool resolves a saved node by identifier or display name, ignoring surrounding whitespace and case. It stores the result under the canonical identifier. Forced image generation can start after a failed fetch. The asset manifest records the source, connected-component statistics and review reason. A replacement attempt keeps its own diagnostic file. Structured sprite and L1 reviews allow one additional format-only request within the shared provider quota. Both calls remain in the ledger.
+
+The continuous-cover primitive retains an upper rim with a fixed attachment point. A two-region concentration field can use a logical divider with no physical membrane when all species are permeant. The director and producer read the same mode descriptions from the plugin manifest.

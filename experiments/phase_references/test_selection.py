@@ -1,3 +1,4 @@
+import json
 from biology_expert.textbook_figures import rank_state_figures, scene_phases
 from biology_expert.textbook_figures import scoped_references, reference_guidance, select_scene_figures
 from biology_expert.state import digest
@@ -32,20 +33,21 @@ def test_review_request_contains_each_phase_image_and_assignment(tmp_path, monke
     paths = scoped_references(scene, {"downloaded_figures": figures}, tmp_path)
     sheet = tmp_path / "candidate.jpg"
     sheet.write_bytes(b"candidate")
+    review = dict(verdict="PASS", morphology_pass=True,mechanism_pass=True,no_embedded_text_pass=True,findings=[],actionable_fix="")
     def send(**kwargs):
         blocks = kwargs["messages"][0]["content"]
         assert [base64.b64decode(b["image_url"]["url"].split(",")[1]) for b in blocks[1:]] == [
             b"candidate", b"\x01", b"\x02"]
         assert '"state_id": "inhalation"' in blocks[0]["text"] and '"image": 3' in blocks[0]["text"]
         return SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop",
-                               message=SimpleNamespace(content='{"ok":true}'))], usage=None,
+                               message=SimpleNamespace(content=json.dumps(review)))], usage=None,
                                model="mock", model_dump_json=lambda **kwargs: "{}")
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=send)))
     monkeypatch.setattr("openai.OpenAI", lambda **kwargs: client)
     for name in ("DASHSCOPE_API_KEY", "QWEN_BASE_URL", "QWEN_MODEL"):
         monkeypatch.setenv(name, "mock")
     assert PhaseModels(tmp_path, 5).vision("l1_review", reference_guidance(paths), sheet, "s1",
-                                          references=paths) == {"ok": True}
+                                          references=paths) == review
 
 
 def test_explicitly_paired_plate_is_sent_once(tmp_path):

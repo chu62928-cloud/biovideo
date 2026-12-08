@@ -36,16 +36,14 @@ class LessonServices:
                                ask=lesson.ask,bound_sprites=state["sprites"])
 
     def sprite(self,state,entity,mode,reason):
-        node = next((n for n in state["draft"]["spec"]["nodes"] if n["id"]==entity),None)
+        node = next((n for n in state["draft"].get("spec",{}).get("nodes",[]) if n["id"]==entity),None)
         if not node:
-            raise ValueError("Unknown draft entity")
+            raise ValueError(f"Unknown draft entity {entity!r}; valid entities are {[n['id'] for n in state['draft'].get('spec',{}).get('nodes',[])]}")
         guide = state["contract"].get("entity_style_guide",[])
         color = next((r["color"] for r in guide if r["entity"].casefold()==node["entity_name"].casefold()),"#83C59B")
         old = state["sprites"].get(entity,{}).get("sha256")
-        if mode=="regenerate_t2i" and not old:
-            raise ValueError("Fetch the current sprite before requesting its replacement")
         path = fetch_or_generate_sprite(node["entity_name"],color,self.root,self.lesson,state["scene_id"],
-                                       replace_sha=old if mode=="regenerate_t2i" else None)
+                                       replace_sha=(old or "unapproved") if mode=="regenerate_t2i" else None)
         return {"path":str(path),"entity_name":node["entity_name"],"color":color}
 
     def render(self,code,state,folder,plugin):

@@ -60,11 +60,16 @@ def test_release_frame_measurements(tmp_path,mode):
 
 
 @pytest.mark.parametrize("mode,fault",[
-    ("curtain_cover","no_reopening"),("radial_aperture","zoom"),("paired_pore","freeze"),
+    ("curtain_cover","no_reopening"),("curtain_cover","freeze"),("curtain_cover","reverse"),("radial_aperture","zoom"),("paired_pore","freeze"),
     ("hinged_valve","reverse_leak"),("hinged_valve","closed_reverse_leak"),("equilibrium_exchange","freeze"),("selective_membrane","reverse"),
     ("selective_membrane","solute_leak"),("open_medium","hollow")])
 def test_reject_corrupt_video(tmp_path,mode,fault):
     plugin,scene,code=compile_case(mode,tmp_path)
+    if mode=="curtain_cover" and fault=="reverse":
+        # A symmetric close/reopen sequence is time-reversal invariant.
+        ir=aperture(mode)
+        ir["transitions"]=ir["transitions"][:1]
+        code=plugin.compile(ir,scene,tmp_path,SimpleNamespace(relative=str))
     if fault=="closed_reverse_leak":
         ir=aperture(mode)
         ir["transitions"]=[dict(id="open",start_frac=.7,end_frac=1,to_value=1)]

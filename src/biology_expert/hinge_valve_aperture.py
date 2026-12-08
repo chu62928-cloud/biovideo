@@ -71,6 +71,8 @@ def compile_ir(ir,scene,folder,ctx):
     ref, moving = ir["reference_structure"], ir["moving_structure"]
     objects = [dict(**ref,role="reference",slot=[65,205,390,275],leader=[390,240,520,310]),
                dict(**moving,role="moving",slot=[890,350,1215,420],leader=[890,385,752,365])]
+    if ir["mechanism_mode"] == "curtain_cover":
+        objects[1]["leader"] = [890,385,670,252]
     slots = {"left":[65,425,390,500],"right":[890,185,1215,260],"top":[450,110,830,172]}
     for a in ir.get("auxiliary_structures",[]):
         anchors = {"left":[390,462,406,460],"right":[890,222,877,225],"top":[640,172,640,188]}
@@ -90,10 +92,24 @@ def draw_frame(draw,r,t):
     if mode in ("curtain_cover","radial_aperture"):
         draw.ellipse(box,fill=ref,outline="#F9E7A5",width=5)
         if mode=="curtain_cover":
-            # Closed circular segment, bounded by the moving lid margin.
-            angle = math.degrees(math.acos(1-2*value))
-            if value>.001:
-                draw.chord(r["moving_box"],270-angle,270+angle,fill=moving)
+            # Clip each vertical span to the ellipse and bend the leading margin.
+            left, top, right, bottom = r["moving_box"]
+            rx, ry = (right-left)/2, (bottom-top)/2
+            cx, cy = left+rx, top+ry
+            depth = .09 + .91*value
+            edge = []
+            for x in range(left, right+1):
+                u = (x-cx)/rx
+                radius = ry*math.sqrt(max(0, 1-u*u))
+                boundary = top + 2*ry*depth - 15*u*u
+                if boundary < cy-radius:
+                    continue
+                end = min(cy+radius, boundary)
+                draw.line((x,cy-radius,x,end),fill=moving)
+                if boundary <= cy+radius:
+                    edge.append((x,end))
+            if len(edge)>1:
+                draw.line(edge,fill="#DDD5BD",width=2)
         else:
             radius = 16+80*value
             draw.ellipse((640-radius,360-radius,640+radius,360+radius),fill=moving)
@@ -143,7 +159,9 @@ def audit(video,r):
                    and abs(int(ys.max())+int(ys.min())-height-2*pad_y)<height*.1)
         moving=mask(img,ir["moving_structure"]["color"])
         if mode=="curtain_cover":
-            val=moving.sum()/45600
+            open_area = 0.041 * math.pi * 123 * 118
+            full_area = math.pi * 123 * 118
+            val = (moving.sum()-open_area)/(full_area-open_area)
         elif mode=="radial_aperture":
             val=(moving[mid_y].sum()-32)/160
         elif mode=="paired_pore":

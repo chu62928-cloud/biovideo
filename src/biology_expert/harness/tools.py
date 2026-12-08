@@ -57,6 +57,15 @@ class SceneTools:
 
     def manage_sprite(self,sid,entity_id,mode,reject_reason=""):
         state = self.runner.inspect(sid)
+        nodes = state.get("draft",{}).get("spec",{}).get("nodes",[])
+        token = entity_id.strip().casefold()
+        matches = [n for n in nodes if n["id"].strip().casefold()==token]
+        if not matches:
+            matches = [n for n in nodes if n["entity_name"].strip().casefold()==token]
+        if nodes and len(matches)!=1:
+            raise ValueError(f"Unknown or ambiguous draft entity {entity_id!r}; valid entities are {[n['id'] for n in nodes]}")
+        if matches:
+            entity_id = matches[0]["id"]
         asset = self.runner.services.sprite(state,entity_id,mode,reject_reason)
         path = Path(asset["path"])
         sha = digest(path)
