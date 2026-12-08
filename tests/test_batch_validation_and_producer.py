@@ -62,7 +62,45 @@ def test_batch_correction_then_review(tmp_path):
     fx.runner.ledger.sync(dict(scene_id="a",archetype=name))
     good=plugins[name].example_specs["equilibrium_exchange"]
     fx.actions=[("update_scene_spec",dict(scene_id="a",archetype=name,spec=spec)) for spec in (broken_gradient(),good)]
-    fx.actions+= [(k,dict(scene_id="a")) for k in ("render_and_check_l0","request_l1_review")]
+    fx.actions.append(("render_and_check_l0",dict(scene_id="a")))
+    fx.runner.producer.max_steps=2
     fx.verdicts=["PASS"]
     fx.runner.producer.run(fx.runner,"a")
     assert not fx.actions and fx.runner.ledger.scene("a")["status"]=="APPROVED"
+
+
+def test_tail_review_waits_for_quota(tmp_path):
+    fx=Fixture(tmp_path)
+    fx.candidate()
+    fx.runner.producer.max_steps=0
+    fx.ledger.remaining=lambda provider, scene=None, purpose=None: int(provider!="qwen")
+    fx.runner.producer.run(fx.runner,"a")
+    assert fx.runner.ledger.scene("a")["status"]=="RENDERED_L0_PASS"
+    fx.ledger.remaining=lambda provider, scene=None, purpose=None: 1
+    fx.verdicts=["PASS"]
+    fx.runner.producer.run(fx.runner,"a")
+    assert fx.runner.ledger.scene("a")["status"]=="APPROVED"
+
+
+def test_correction_allowance_is_bounded(tmp_path):
+    fx=Fixture(tmp_path)
+    fx.runner.producer.max_steps=3
+    fx.actions=[]
+    for i in range(2):
+        for j in range(2):
+            fx.actions.append(("update_scene_spec",dict(scene_id="a",archetype="unknown"+str(j),spec={})))
+        fx.actions.append(("update_scene_spec",dict(scene_id="a",archetype="mock_aperture",spec={"version":i})))
+    fx.actions.append(("update_scene_spec",dict(scene_id="a",archetype="unknown",spec={})))
+    fx.actions.append(("render_and_check_l0",dict(scene_id="a")))
+    fx.runner.producer.run(fx.runner,"a")
+    assert len(fx.actions)==1
+    assert fx.runner.ledger.scene("a")["reason"]=="producer step budget exhausted"
+
+
+def test_time_echo_is_advisory(tmp_path):
+    fx=Fixture(tmp_path)
+    fx.runner.ledger.sync(dict(scene_id="a",duration=10,states=[dict(state_id="s",start=2,end=7)]))
+    spec=example("flow_chain")
+    result=fx.tool("a","update_scene_spec",archetype="flow_chain",spec=spec)
+    assert result["ok"] and result["state_windows"]==[dict(state_id="s",start_frac=.2,end_frac=.7)]
+    assert result["event_windows"]==[{"event":"edges[0]","from":"source","to":"target","start_frac":0,"end_frac":1}]

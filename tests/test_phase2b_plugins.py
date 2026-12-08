@@ -116,7 +116,7 @@ def test_three_plugins_in_persistent_loop(tmp_path):
     fx.render=render
     for sid,ir in zip(("a","b","c"),specs):
         fx.actions.extend([("update_scene_spec",dict(scene_id=sid,archetype=ir["archetype"],spec=ir)),
-                           ("render_and_check_l0",dict(scene_id=sid)),("request_l1_review",dict(scene_id=sid))])
+                           ("render_and_check_l0",dict(scene_id=sid))])
     fx.verdicts=["PASS"]*3
     assert fx.runner.run()["release_approved"] and not fx.actions
 

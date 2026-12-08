@@ -29,8 +29,9 @@ PARAMETERS["manage_sprite"]["required"].remove("reject_reason")
 RESULTS = {
     "inspect_scene_state": {"type":"object","required":["contract","draft","sprites","candidate","rejected","budget"]},
     "manage_sprite": schema(ok={"const":True},sprite_sha256=TEXT),
-    "update_scene_spec": schema(ok={"const":True},candidate_fingerprint=TEXT,previously_rejected={"type":"boolean"}),
-    "render_and_check_l0": schema(ok={"type":"boolean"},candidate_id=TEXT,report={"type":"object"}),
+    "update_scene_spec": schema(ok={"const":True},candidate_fingerprint=TEXT,previously_rejected={"type":"boolean"},
+                                state_windows={"type":"array"},event_windows={"type":"array"}),
+    "render_and_check_l0": schema(ok={"type":"boolean"},candidate_id=TEXT,report={"type":"object"},ready_for_l1={"type":"boolean"}),
     "request_l1_review": {"type":"object","required":["ok","verdict"],"properties":{
         "ok":{"const":True},"verdict":{"enum":["PASS","REVISE","SERVICE_INTERRUPTED"]},"report":{"type":"object"}},
         "additionalProperties":False},
@@ -86,7 +87,8 @@ class SceneTools:
 
     def update_scene_spec(self,sid,archetype,spec):
         plugin = self.runner.registry.plugins[archetype]
-        declared = self.runner.inspect(sid,full=True)["contract"].get("archetype")
+        contract = self.runner.inspect(sid)["contract"]
+        declared = contract.get("archetype")
         if declared and declared != archetype:
             raise ValueError("Use the archetype approved in the storyboard")
         if declared:
@@ -96,7 +98,18 @@ class SceneTools:
         draft = {"archetype":archetype,"spec":plugin.validate(spec)}
         self._draft_change(sid,"draft",draft)
         fp = self.runner.fingerprint(sid)
-        return {"ok":True,"candidate_fingerprint":fp,"previously_rejected":self.ledger.is_rejected_fingerprint(sid,fp)}
+        state_windows = [{k:state[k] for k in ("state_id","start_frac","end_frac") if k in state}
+                         for state in contract.get("states",[])]
+        event_windows = []
+        for group in ("transitions","edges","phases","node_events","label_events","flow_cue"):
+            rows = draft["spec"].get(group) or []
+            if isinstance(rows,dict):
+                rows = [rows]
+            for index,row in enumerate(rows):
+                event_windows.append({"event":f"{group}[{index}]"} | {
+                    k:row[k] for k in ("id","from","to","node_id","target_id","start_frac","end_frac") if k in row})
+        return {"ok":True,"candidate_fingerprint":fp,"previously_rejected":self.ledger.is_rejected_fingerprint(sid,fp),
+                "state_windows":state_windows,"event_windows":event_windows}
 
     def render_and_check_l0(self,sid):
         fp = self.runner.fingerprint(sid)
@@ -104,7 +117,9 @@ class SceneTools:
             return {"ok":False,"error":"NO_OP_IDENTICAL_TO_REJECTED_CANDIDATE"}
         current = self.ledger.candidate(sid)
         if current.get("candidate_fingerprint")==fp and self.runner.intact(current):
-            return {"ok":True,"candidate_id":current["candidate_id"],"report":json.loads(current["l0_report_json"])}
+            return {"ok":bool(current["l0_passed"]),"candidate_id":current["candidate_id"],
+                    "ready_for_l1":bool(current["l0_passed"]) and current["l1_verdict"] not in ("PASS","REVISE"),
+                    "report":json.loads(current["l0_report_json"])}
         state = self.runner.inspect(sid,full=True)
         draft = state["draft"]
         if not draft or "archetype" not in draft:
@@ -119,7 +134,7 @@ class SceneTools:
             return {"ok":False,"error":f"LAYOUT_CONFLICT: {error.details}. Shorten the overflowing label text via update_scene_spec and retry."}
         video,report = self.runner.services.render(code,state,folder,plugin)
         cid = self.ledger.bind(sid,fp,Path(video),report)
-        return {"ok":bool(report.get("passed")),"candidate_id":cid,"report":report}
+        return {"ok":bool(report.get("passed")),"candidate_id":cid,"ready_for_l1":bool(report.get("passed")),"report":report}
 
     def request_l1_review(self,sid):
         candidate = self.ledger.candidate(sid)

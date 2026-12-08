@@ -11,7 +11,7 @@ from biology_expert.v6_state import load,save
 class Fixture:
     def __init__(self,root):
         self.root = root
-        self.ledger = SimpleNamespace(remaining=lambda provider: 100)
+        self.ledger = SimpleNamespace(remaining=lambda provider,scene=None,purpose=None: 100)
         self.trace = []
         self.actions = []
         self.verdicts = []
@@ -117,7 +117,7 @@ def test_compound_repair(fx):
     fx.ingest("b",fx.candidate("b"),"PASS")
     fx.actions=[("manage_sprite",{"entity_id":"subject","mode":"regenerate_t2i"}),
                 ("update_scene_spec",{"scene_id":"a","archetype":"mock_aperture","spec":{"version":2}}),
-                ("render_and_check_l0",{"scene_id":"a"}),("request_l1_review",{"scene_id":"a"})]
+                ("render_and_check_l0",{"scene_id":"a"})]
     assert fx.runner.run()["release_status"]=="VIDEO_APPROVED"
     assert not fx.actions
 

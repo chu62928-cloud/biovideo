@@ -16,7 +16,9 @@ class SceneProducerAgent:
         observations = deque(maxlen=4)
         stalled = 0
         previous_stalled_call = None
-        for step in range(self.max_steps):
+        production_steps = 0
+        correction_steps = 0
+        while production_steps < self.max_steps:
             if runner.ledger.scene(sid)["status"] in TERMINAL:
                 return
             before = runner.state_key(sid)
@@ -26,27 +28,27 @@ class SceneProducerAgent:
             context = {"ir_prompt":plugin.get("ir_prompt"),"example_specs":plugin.get("example_specs",{}),"scene":state,"tools":runner.tools.schemas,
                        "visual_conventions":plugin.get("visual_conventions"),"observations":list(observations)}
             try:
-                choice = self.models.ask("scene_producer",
-                    "Use the precomputed scene.contract.states start_frac/end_frac boundaries for transitions, edges, phases, node_events and label_events. Correct all numbered errors together in the next update_scene_spec; check hierarchy, coupled modes and conserved counts against example_specs. After render_and_check_l0 succeeds immediately request_l1_review before editing or rendering again. When scene.draft is empty, first call update_scene_spec with the complete spec matching ir_prompt. Render only after saving, when the fingerprint is new or unrendered. update_scene_spec only saves a draft. render_and_check_l0 builds the video from that draft using the current compiler. request_l1_review obtains a verdict. Do not resubmit an already saved draft. Read all findings. Choose one available tool. Return JSON {tool,arguments}. "
-                    "Compare current_build_fingerprint with the active candidate. A changed build can render the existing valid spec with updated compiler capabilities. Only edit semantics if needed. Combine orthogonal edits before rendering. Escalate incompatible contracts or report missing capabilities.",
-                    context,sid)
                 if state["status"]=="RENDERED_L0_PASS":
+                    if self.models.ledger.remaining("qwen",sid,"l1_review")<=0:
+                        return
                     choice={"tool":"request_l1_review","arguments":{"scene_id":sid}}
+                else:
+                    choice = self.models.ask("scene_producer",
+                        "Use the precomputed scene.contract.states start_frac/end_frac boundaries for transitions, edges, phases, node_events and label_events. Correct all numbered errors together in the next update_scene_spec; check hierarchy, coupled modes and conserved counts against example_specs. After render_and_check_l0 succeeds immediately request_l1_review before editing or rendering again. When scene.draft is empty, first call update_scene_spec with the complete spec matching ir_prompt. Render only after saving, when the fingerprint is new or unrendered. update_scene_spec only saves a draft. render_and_check_l0 builds the video from that draft using the current compiler. request_l1_review obtains a verdict. Do not resubmit an already saved draft. Read all findings. Choose one available tool. Return JSON {tool,arguments}. "
+                        "Compare current_build_fingerprint with the active candidate. A changed build can render the existing valid spec with updated compiler capabilities. Only edit semantics if needed. Combine orthogonal edits before rendering. Escalate incompatible contracts or report missing capabilities.",
+                        context,sid)
                 result = runner.invoke(sid,choice.get("tool"),choice.get("arguments"))
             except BudgetExhausted as error:
                 runner.stop(sid,str(error))
                 return
             name = choice.get("tool")
-            if step+1==self.max_steps and name=="render_and_check_l0" and result.get("ok") and result.get("report",{}).get("passed"):
-                review_args={"scene_id":sid}
-                try:
-                    review=runner.invoke(sid,"request_l1_review",review_args)
-                except BudgetExhausted as error:
-                    runner.stop(sid,str(error))
-                    return
-                result={"ok":True,"candidate_id":result["candidate_id"],"review":review.get("verdict"),
-                        "report":review.get("report",review)}
-            if name == "inspect_scene_state" and "error" not in result:
+            if name=="update_scene_spec" and result.get("ok") is False and correction_steps<4:
+                correction_steps += 1
+            else:
+                production_steps += 1
+            if name == "update_scene_spec" and result.get("ok"):
+                summary = result
+            elif name == "inspect_scene_state" and "error" not in result:
                 summary = {"inspected":True}
             elif len(json.dumps(result)) > 1500:
                 keys = ("ok","error","verdict","candidate_id","actionable_fix","findings","issues","passed")
@@ -60,5 +62,12 @@ class SceneProducerAgent:
                 runner.stop(sid,f"{stalled} steps without state progress")
                 return
             previous_stalled_call = call if stalled else None
+        if runner.ledger.scene(sid)["status"]=="RENDERED_L0_PASS":
+            if self.models.ledger.remaining("qwen",sid,"l1_review")<=0:
+                return
+            try:
+                runner.invoke(sid,"request_l1_review",{"scene_id":sid})
+            except BudgetExhausted:
+                return
         if runner.ledger.scene(sid)["status"] not in TERMINAL:
             runner.stop(sid,"producer step budget exhausted")
