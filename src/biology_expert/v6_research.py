@@ -981,7 +981,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
         history.append(record)
         save(history_path, history)
         event("research_gap", review.get("decision", "BLOCKED"), record)
-        if review.get("unresolved_review_ids"):
+        if review.get("unresolved_review_ids") and not _review_gap(review).get("missing_mechanisms"):
             break
     event("research_replan", "STOPPED", {"max_replans": 2, "research_gap": gap})
     raise ValueError("No independently verified fact sheet after bounded evidence replanning")
