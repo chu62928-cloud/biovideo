@@ -769,6 +769,8 @@ def inspect_annotation_layout(objects, safe_box, time_s, base_issues, faint_fill
     fill_segments = {}
     line_ids = {id(item) for item, _, _ in lines}
     for line, start, end in lines:
+        if line.get("role") != "leader":
+            continue
         matches = []
         for label in labels:
             box = label["box"]
@@ -939,7 +941,10 @@ def render_diagram(code, folder, labels=(), facts=None, scene=None):
                              for key, value in original.audit_targets.items())
         code = code.replace("        self.add(", "        self._audit_objects = {" + bindings +
                             "}\n        self.add(", 1)
-    runtime_script.write_text(STANDARD_IMPORTS + code, encoding="utf-8")
+    if getattr(original, "flow_registry", None):
+        shutil.copyfile(Path(__file__).with_name("flow_scene.py"), runtime_script)
+    else:
+        runtime_script.write_text(STANDARD_IMPORTS + code, encoding="utf-8")
     sandbox_script = runtime_script
     if scene is not None:
         for filename in ("canvas_geometry.py", "canvas_probe.py", "render_relations.py", "paint_overlap.py"):
@@ -1195,7 +1200,7 @@ space. Keep source-side baseline particles after transport.
 When boundary transport is the main action, use 2–3 staggered waves with
 10–14 distinct persistent particles in total (radius or size 0.09–0.12). Spread
 visible displacement from 0.4 s to expected_duration - 0.6 s across the scene,
-within declared phase windows, to sustain the 0.00065 pixel motion floor. Animate
+within declared phase windows so the transport direction is visible. Animate
 each wave with particle.animate.move_to(target_inside_or_outside) along continuous
 paths from source coordinates through the actual boundary into destination
 coordinates. A fade-out on the source side paired with stationary dots on the

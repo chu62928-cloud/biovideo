@@ -12,6 +12,7 @@ from openai import APIError
 from .annotation_repair import apply_positions, apply_source_edits, positions
 from .code2video_adapter import probe
 from .diagram_compiler import compile_diagram_ir_to_manim
+from .flow_chain import FLOW_PROMPT, LayoutConflict, compile_flow
 from .diagram_ir import IR_PROMPT, SharedDiagramRegistry, diagram_presentation
 from .diagram_renderer import (SHAPES, diagram_prompt, normalized_code_sha256, preflight_diagram_contract, render_diagram,
                                unwrap_code_fence, validate_manim)
@@ -1019,6 +1020,10 @@ observation is required or the schematic cannot demonstrate any original require
                 except (KeyError, ValueError, TypeError, AttributeError) as error:
                     context = context | {"previous_spec": spec, "compiler_error": str(error)[:600]}
                     self.state.event("shared_path_repair", "INVALID", {"reason": str(error)[:600]}, sid)
+        if presentation.get("renderer") == "freeform" and presentation.get("simultaneous_panels") == 1 and not scene.get("observable_contract", {}).get("visible_relations"):
+            flow = self.ask("diagram_topology", FLOW_PROMPT + " Return {archetype:'unsupported'} if this is not a flow diagram.", scene_context(scene, facts))
+            if flow.get("archetype") == "flow_chain":
+                return compile_flow(flow,scene,folder,self)
         if presentation.get("renderer") == "freeform" or scene.get("observable_contract", {}).get("visible_relations"):
             info = {"pipeline": "fallback_freeform", "attempt": self.relative(folder),
                     "presentation": presentation, "reasons": ["Frozen presentation requires freeform"]}
@@ -1311,7 +1316,7 @@ observation is required or the schematic cannot demonstrate any original require
                                                "repair_feedback_source": candidate["attempt"]}
                             break
                 proposal = self.ask("bio_diagram_ir_repair" if before or attempt > 1 else "bio_diagram_ir",
-                                    IR_PROMPT, inputs | {"generation": attempt, "validation_errors": failures,
+                                    FLOW_PROMPT + IR_PROMPT, inputs | {"generation": attempt, "validation_errors": failures,
                                                          "previous_candidate": previous_candidate,
                                                          "allowed_repair_fields": local_fields})
                 save(proposal_path, proposal)
@@ -1323,8 +1328,16 @@ observation is required or the schematic cannot demonstrate any original require
                                          {"attempt": self.relative(folder), "fields": local_fields,
                                           "candidate_sha256": digest(proposal)}, sid)
                     proposal = deepcopy(kept) | {key: proposal[key] for key in local_fields if key in proposal}
+                if isinstance(proposal, dict) and proposal.get("archetype") == "flow_chain":
+                    save(metadata, {"pipeline": "flow_chain", "attempt": self.relative(folder)})
+                    return compile_flow(proposal, scene, folder, self)
                 ir = preflight_diagram_contract(proposal, scene, complete_labels=True, facts=facts)
+            except LayoutConflict as error:
+                save(folder / "layout_conflict.json", error.details)
+                raise
             except ValueError as error:
+                if load(metadata, {}).get("pipeline") == "flow_chain":
+                    raise
                 reason = str(error)
                 previous_candidate = proposal
                 local_fields = ["callouts"] if (reason.startswith(("callout target", "callouts:",
@@ -1510,7 +1523,7 @@ observation is required or the schematic cannot demonstrate any original require
         else:
             if mode == "MANIM":
                 compiled = load(raw.parent / "compiled_layout.json", {})
-                current = current | {"measured_diagram": True, "symbol_legend": compiled.get("symbol_legend", [])}
+                current = current | {"measured_diagram": True, "flow_layout": (raw.parent / "object_registry.json").is_file(), "symbol_legend": compiled.get("symbol_legend", [])}
             movie, geometry = self.overlay.compose(current, raw, probe(raw)["duration"], folder)
         save(folder / "layout.json", geometry)
         if movie is None:

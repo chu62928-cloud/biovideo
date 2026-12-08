@@ -1098,6 +1098,12 @@ renderer (compiled or freeform), and spanning_entities (exact visible labels for
 structures required to physically span a separate divider). The divider and its enclosing
 outline are boundaries. List only a distinct structure crossing the boundary; use [] if none is required."""
     prompt += "\nUse the smallest eligible scene count that clearly covers all facts. Integrate comparisons or optional context into the current timeline wherever possible. Prefer a continuous sequence that preserves entity states; each shot should advance the requested explanation. Use stable machine IDs throughout. Before returning, check every event against the preceding state and every closing state against the next opening."
+    prompt += (" For a directed transfer or regulation between rigid subjects, plan for the flow_chain "
+               "compiler. Keep node identities and positions stable. Each relation has one positive-duration "
+               "activation window: begin with an empty gap, grow the oriented edge as the transfer travels, "
+               "then retain it. Reveal role labels at declared state boundaries. Use energy, matter, signal or "
+               "inhibition semantics. Only request additional instruments or geometry when the teaching goal "
+               "requires them. Use English common names and visible morphology in the style guide.")
     prompt += "\n" + RELATION_PROMPT + "\n" + SPECIMEN_GUIDANCE + "\n" + MODALITY_BUDGET_GUIDANCE
     prompt += """
 For a new causal sequence author the timed entity events first. On each effect event add

@@ -39,6 +39,9 @@ class Lesson(Scene):
     with TemporaryDirectory(prefix="interior-anchor-test-", dir=output) as folder:
         root = Path(folder)
         root.chmod(0o755)
+        from biology_expert.diagram_compiler import CompiledDiagram
+        names = ["fill_leader", "void_leader", "tracer_leader", "pocket_leader"]
+        code = CompiledDiagram(code, [], audit_targets={name: ("leader",name) for name in names})
         render_diagram(code, root, labels=["Tubule lumen", "Clear space", "Filtrate", "Open lumen"],
                        scene={"duration": 1, "states": []})
         for phase in ("probe", "render"):
@@ -62,7 +65,7 @@ def test_diagram_prompts_enforce_three_zone_coordinate_isolation_and_stationary_
 def test_diagram_prompts_enforce_multiwave_transport_inner_border_clearance_and_no_kwargs_unpack():
     prompt = " ".join(diagram_prompt(["Ion channel"]).split())
     for phrase in ("2–3 staggered waves", "10–14 distinct persistent particles",
-                   "0.09–0.12", "0.4 s to expected_duration - 0.6 s", "0.00065",
+                   "0.09–0.12", "0.4 s to expected_duration - 0.6 s",
                    ">= 0.28", "internal dividers", "all internal substructure contours",
                    "**kwargs", "*args", "explicit positional or named arguments"):
         assert phrase in prompt

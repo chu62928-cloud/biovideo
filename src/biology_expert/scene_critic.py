@@ -57,7 +57,13 @@ def l0_check(video, base, expected_duration, layout, canvas_audit=None):
         object_motion = (canvas_audit or {}).get("object_motion", {})
         geometric = checks.get("in_canvas_layout") is True and object_motion.get("passed") is True
         pixel = metrics["motion_score"] >= MIN_PIXEL_MOTION
-        checks.update(motion=pixel or geometric, continuity=not metrics["jump_times"])
+        motion = pixel or geometric
+        registry = Path(base).parent / "object_registry.json"
+        if registry.exists():
+            from .flow_audit import audit_flow
+            metrics["registered_motion"] = audit_flow(base,json.loads(registry.read_text()))
+            motion = metrics["registered_motion"]["passed"]
+        checks.update(motion=motion, continuity=not metrics["jump_times"])
         metrics.update(motion_threshold=MIN_PIXEL_MOTION, pixel_motion_pass=pixel, object_motion_pass=geometric)
     except Exception as exception:
         error = str(exception)[:1300]
@@ -70,7 +76,10 @@ def l0_check(video, base, expected_duration, layout, canvas_audit=None):
 def l0_feedback(report, visible_action=None):
     checks = report["checks"]
     notes = []
-    if checks.get("motion") is False and "motion_score" in report["metrics"]:
+    if checks.get("motion") is False and "registered_motion" in report["metrics"]:
+        failed = [row["id"] for row in report["metrics"]["registered_motion"]["events"] if not row["passed"]]
+        notes.append("Restore the declared visible event and timing for: " + ", ".join(failed))
+    elif checks.get("motion") is False and "motion_score" in report["metrics"]:
         score = report["metrics"]["motion_score"]
         notes.append(f"The current motion_score is {score:.7f}; pixel motion requires at least "
                      f"{MIN_PIXEL_MOTION:.5f}, and the canvas probe did not verify sustained geometry motion. "

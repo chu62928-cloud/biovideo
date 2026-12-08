@@ -1,0 +1,183 @@
+"""Topology-only contract and bounded label layout for rigid-subject diagrams."""
+import math
+from dataclasses import dataclass
+
+from .overlay_composer import font
+
+
+FLOW_PROMPT = """When the shot teaches directed transfer or regulation between rigid subjects,
+return {archetype:"flow_chain", nodes:[{id,entity_name,role_label,visual_kind}],
+edges:[{from,to,edge_type,start_frac,end_frac}], node_events:[{node_id,start_frac}]}.
+Convert every explicit state boundary into fractions of scene duration. An empty connector opening must last through the entire specified hold. Activate concurrent role labels together at their state boundary. Use the frozen scene's display order, English names, timing and relations. visual_kind is
+organism or symbol. role_label is empty unless the scene asks for it. A node event reveals
+its role label and keeps it visible. Include one event per nonempty role. edge_type is
+energy, matter, signal or inhibition. Edges remain visible after their activation.
+Supply no coordinates. For other mechanisms use the other diagram archetypes below.
+"""
+
+
+def validate_flow(ir):
+    def fields(row, expected):
+        if not isinstance(row, dict) or set(row) != set(expected.split()):
+            raise ValueError(f"Expected exactly these flow fields: {expected}")
+
+    def fraction(value):
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            raise ValueError("Expected a finite normalized event time")
+        return value
+
+    fields(ir, "archetype nodes edges node_events")
+    if ir["archetype"] != "flow_chain" or not all(isinstance(ir[k], list) for k in ("nodes", "edges", "node_events")):
+        raise ValueError("Invalid flow graph")
+    nodes = {}
+    for node in ir["nodes"]:
+        fields(node, "id entity_name role_label visual_kind")
+        if not all(isinstance(v, str) for v in node.values()) or not node["id"].strip() or not node["entity_name"].strip():
+            raise ValueError("Invalid flow node identity")
+        if node["id"] in nodes or node["visual_kind"] not in {"organism", "symbol"}:
+            raise ValueError("Duplicate node or unsupported visual_kind")
+        nodes[node["id"]] = node
+    used = set()
+    for edge in ir["edges"]:
+        fields(edge, "from to edge_type start_frac end_frac")
+        pair = (edge["from"], edge["to"])
+        if pair[0] == pair[1] or set(pair) - nodes.keys() or edge["edge_type"] not in {"energy","matter","signal","inhibition"}:
+            raise ValueError("Invalid flow relation or unknown endpoint")
+        if fraction(edge["start_frac"]) >= fraction(edge["end_frac"]):
+            raise ValueError("Flow activation needs a positive time window")
+        used.update(pair)
+    if not used or used != nodes.keys():
+        raise ValueError("Every subject must participate in a relation")
+    starts = {}
+    for event in ir["node_events"]:
+        fields(event, "node_id start_frac")
+        key = event["node_id"]
+        if key in starts or key not in nodes or not nodes[key]["role_label"]:
+            raise ValueError("Invalid or duplicate role activation")
+        starts[key] = fraction(event["start_frac"])
+        if starts[key] == 1:
+            raise ValueError("Label activation needs a visible frame")
+    if starts.keys() != {k for k,v in nodes.items() if v["role_label"]}:
+        raise ValueError("Missing role activation")
+    return ir
+
+
+class LayoutConflict(ValueError):
+    def __init__(self, object_ids, time_window, overflow_px):
+        self.details = dict(object_ids=list(object_ids), time_window=time_window, overflow_px=math.ceil(overflow_px))
+        super().__init__(f"Reduce simultaneous content or split the shot: {self.details}")
+
+
+@dataclass(frozen=True)
+class SmartLabel:
+    lines: tuple
+    size: int
+    center: tuple
+    box: tuple
+
+    @classmethod
+    def fit(cls, text, object_id, slots, time_window, occupied, nominal=34, minimum=23):
+        words = text.split()
+        if not words:
+            raise ValueError("Empty label")
+        splits = [(text,)] + [( " ".join(words[:i]), " ".join(words[i:])) for i in range(1,len(words))]
+        conflicts = {object_id}
+        overflow = math.inf
+        for left, top, right, bottom in slots:
+            x, y = (left+right)/2, (top+bottom)/2
+            for size in range(nominal, minimum-1, -1):
+                face = font(size)
+                for lines in sorted(splits, key=lambda s: (len(s), max(face.getlength(t) for t in s))):
+                    w = max(face.getlength(t) for t in lines) + 8
+                    h = len(lines)*(size+5)
+                    box = (x-w/2, y-h/2, x+w/2, y+h/2)
+                    excess = max(w-(right-left), h-(bottom-top), 0)
+                    for key, (a,b,c,d), (start,end) in occupied:
+                        if max(time_window[0],start) < min(time_window[1],end):
+                            overlap = min(min(c,box[2])-max(a,box[0]), min(d,box[3])-max(b,box[1]))
+                            if overlap > 0:
+                                conflicts.add(key)
+                                excess = max(excess, overlap)
+                    overflow = min(overflow, excess)
+                    if excess == 0:
+                        occupied.append((object_id,box,time_window))
+                        return cls(lines, size, (x,y), box)
+        raise LayoutConflict(sorted(conflicts), time_window, overflow)
+
+
+def compile_flow(ir, scene, folder, run):
+    from PIL import Image
+    from .diagram_compiler import CompiledDiagram
+    from .rigid_sprite import fetch_or_generate_sprite
+    from .v6_state import save
+    from .state import digest
+    validate_flow(ir)
+    nodes = ir["nodes"]
+    count = len(nodes)
+    width = 1200/count
+    starts = {e["node_id"]:e["start_frac"] for e in ir["node_events"]}
+    palette = {e["entity"].casefold():e["color"] for e in scene.get("entity_style_guide",[]) if e.get("color")}
+    occupied, objects, events, centers = [], [], [], {}
+    edges = ir["edges"]
+    # Linear chains preserve the declared display order. Long or return edges use a polygon layout.
+    indices = {n["id"]:i for i,n in enumerate(nodes)}
+    polygon = count > 2 and any(abs(indices[e["from"]]-indices[e["to"]]) > 1 for e in edges)
+    for i,node in enumerate(nodes):
+        name, key = node["entity_name"], node["id"]
+        if polygon:
+            angle = -math.pi/2 + 2*math.pi*i/count
+            x,y = 640+430*math.cos(angle), 310+180*math.sin(angle)
+        else:
+            x,y = 40+(i+.5)*width, 300
+        color = palette.get(name.casefold(), ["#83C59B","#E1C6A5","#DF9B76","#76ABD5"][i%4])
+        w,h = min(width*.46,180), 160 if not polygon else 105
+        asset = None
+        if node["visual_kind"] == "organism":
+            geometry = next((row.get("geometry","") for row in scene.get("entity_style_guide",[])
+                             if row["entity"].casefold()==name.casefold()), "")
+            source = fetch_or_generate_sprite(name, color, run.root, run, scene["scene_id"], geometry)
+            asset = "sprite_" + digest(source) + ".svg"
+            from .rigid_sprite import vector_outline
+            vector_outline(source, folder/asset)
+            with Image.open(source) as image:
+                factor = min(w/image.width,h/image.height)
+                w,h = image.width*factor,image.height*factor
+        centers[key] = (x,y,w,h)
+        objects.append(dict(id=key,role="subject",center=[x,y],width=w,height=h,color=color,asset=asset))
+        occupied.append((key,(x-w/2,y-h/2,x+w/2,y+h/2),(0,1)))
+    for node in nodes:
+        key = node["id"]
+        x,y,w,h = centers[key]
+        for role, text, start, dy in [("name",node["entity_name"],0,46),("role",node["role_label"],starts.get(key,0),122)]:
+            if not text:
+                continue
+            label_id = role+":"+key
+            baseline = y+h/2+dy
+            slots = [(max(12,x-width*.47), cy-39,min(1268,x+width*.47),cy+39)
+                     for cy in (baseline, y-h/2-dy) if 46 <= cy <= 674]
+            if not slots:
+                raise LayoutConflict([label_id],(start,1),78)
+            label = SmartLabel.fit(text,label_id,slots,(start,1),occupied)
+            objects.append(dict(id=label_id,role="label",lines=label.lines,size=label.size,
+                                center=label.center,box=label.box,start=start))
+            if role == "role":
+                events.append(dict(kind="label",id=label_id,start=start,box=label.box))
+    for i,edge in enumerate(edges):
+        a,b = (centers[edge[k]] for k in ("from","to"))
+        dx,dy = b[0]-a[0],b[1]-a[1]
+        length = math.hypot(dx,dy)
+        def endpoint(center, sign):
+            f = min(center[2]/2/abs(dx) if dx else math.inf,center[3]/2/abs(dy) if dy else math.inf)+14/length
+            return [center[0]+sign*f*dx,center[1]+sign*f*dy]
+        begin,end = endpoint(a,1),endpoint(b,-1)
+        if (end[0]-begin[0])*dx+(end[1]-begin[1])*dy < 35*length:
+            raise LayoutConflict([edge["from"],edge["to"]],(edge["start_frac"],1),35)
+        events.append(dict(kind=edge["edge_type"],id=f"edge_{i}",begin=begin,end=end,
+                           start=edge["start_frac"],stop=edge["end_frac"]))
+    registry = dict(objects=objects,events=events,duration=scene["duration"])
+    save(folder/"object_registry.json",registry)
+    save(folder/"diagram_ir.json",ir)
+    save(folder/"diagram_pipeline.json",dict(pipeline="flow_chain",attempt=run.relative(folder)))
+    code = CompiledDiagram("from manim import *\nclass Lesson(Scene):\n    def construct(self):\n        self.wait(1)",[])
+    code.flow_registry = registry
+    return code

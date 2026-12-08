@@ -16,8 +16,11 @@ from biology_expert.v6_state import load
 SAFE_BOX = [-7, -4, 7, 4]
 
 
-def inspect(*shapes):
+def inspect(*shapes, leaders=()):
     objects = drawing_objects(SimpleNamespace(mobjects=shapes))
+    for item in objects:
+        if any(item.get("object") is leader for leader in leaders):
+            item["role"] = "leader"
     return inspect_annotation_layout(objects, SAFE_BOX, 1.5, inspect_frame(objects, SAFE_BOX, 1.5))
 
 
@@ -52,21 +55,22 @@ def test_canvas_l0_catches_dangling_and_crosscutting_leader_lines():
     start = label.get_right()
     chamber = RoundedRectangle(width=5, height=3)
     empty = Line(start + [.1, 0, 0], [-3, 0, 0])
-    issues = inspect(chamber, label, empty)
+    assert not inspect(chamber, label, empty)
+    issues = inspect(chamber, label, empty, leaders=[empty])
     assert any(row["type"] == "dangling_leader_line" and row["target_endpoint"] == [-3, 0] for row in issues)
     cross = Line(start + [.1, 0, 0], [2.5, 0, 0])
     bead = Circle(radius=.12, fill_opacity=1).move_to([-.8, 0, 0])
-    kinds = {row["type"] for row in inspect(chamber, label, cross, bead)}
+    kinds = {row["type"] for row in inspect(chamber, label, cross, bead, leaders=[cross])}
     assert "leader_line_crosscut_container" in kinds and "dangling_leader_line" not in kinds
     another_label = Text("Docking", font_size=22).move_to(cross.point_from_proportion(.35))
     assert any(row["type"] == "leader_line_text_or_cross_overlap"
-               for row in inspect(chamber, label, cross, another_label))
+               for row in inspect(chamber, label, cross, another_label, leaders=[cross]))
     upper = Text("Release", font_size=22).move_to([-5, 1, 0])
     lower = Text("Uptake", font_size=22).move_to([-5, -1, 0])
     one = Line(upper.get_right() + [.1, 0, 0], [-2.5, -1, 0])
     two = Line(lower.get_right() + [.1, 0, 0], [-2.5, 1, 0])
     assert any(row["type"] == "leader_line_text_or_cross_overlap" and len(row["objects"]) == 3
-               for row in inspect(chamber, upper, lower, one, two))
+               for row in inspect(chamber, upper, lower, one, two, leaders=[one,two]))
 
 
 def test_canvas_l0_allows_nested_split_chamber_rectangles_inside_main_container():

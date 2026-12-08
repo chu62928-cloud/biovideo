@@ -165,7 +165,7 @@ class CanvasAuditMixin:
         objects = drawing_objects(self)
         active = {}
         bound = {id(obj): (key, kind, label) for key, (kind, label, obj) in
-                 getattr(self, "_audit_objects", {}).items()} if self._audit_phase == "render" else {}
+                 getattr(self, "_audit_objects", {}).items()}
         observed = {}
         visible = {}
         for obj in self.mobjects:
@@ -206,6 +206,7 @@ class CanvasAuditMixin:
             if bound_object:
                 _, kind, key = bound_object
                 item["object_id"] = key
+                item["role"] = kind
                 if kind == "leader":
                     item["leader_id"] = key
             identifiers[item["name"]] = item.get("object_id")

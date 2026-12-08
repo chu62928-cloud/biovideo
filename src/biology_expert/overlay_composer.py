@@ -188,6 +188,9 @@ class OverlayComposer:
         entries = scene.get("symbol_legend", [])
         stage_height = STAGE_HEIGHT - (36 if entries else 0)
         crop = content_crop(raw) if scene.get("measured_diagram") else None
+        if scene.get("flow_layout"):
+            # The compiler owns the horizontal margins. Crop only unused vertical space.
+            crop = [0, 96, WIDTH, STAGE_HEIGHT]
         crop_filter = f"crop={crop[2]}:{crop[3]}:{crop[0]}:{crop[1]}," if crop else ""
         report.update(content_crop=crop, symbol_legend=entries, stage_height=stage_height)
         logo_free_stage = (
