@@ -1189,14 +1189,18 @@ no dependency is needed."""
                     event("scene_plan_causal_repair", "REJECTED", {"reason": str(error)})
                 proposal = ask("scene_plan", prompt, context | {"patch_error": str(error)})
         elif state_targets:
-            state_claims = {key for target in state_targets for finding in target["findings"]
-                            for key in finding.get("claim_ids", [])}
-            repair_context = {"pending_semantic_feedback": semantic_feedback, "targets": state_targets, "claims": [row for row in facts["claims"]
-                              if row["id"] in state_claims], "attempt": attempt}
+            repair_context = {"task": task, "pending_semantic_feedback": semantic_feedback,
+                              "previous_proposal": baseline, "targets": state_targets,
+                              "claims": facts["claims"], "attempt": attempt}
             repair_prompt = (
                 "Return repairs:[{scene_id,entity_id,state:{opening,end,visible,events:[{at_frac,to_state,claim_id}]}}]. "
-                "Copy each current_state, then edit only the identified transitions. An opening may inherit. "
-                "If a recap explicitly resets time, set time_jump=true and describe that reset in initial_state. Align visible_action and end_state with the state record. Add only visible fact-supported events. Include dependent caption or scene text only when needed."
+                "Use the request and the previous and following shots to identify whether this shot shows "
+                "an onset, continuing condition, or explicitly cued replay. Copy each current_state and correct "
+                "the transition. Check its direction against every affected caption, timed state and claim. "
+                "On the same repair row provide dependent states and captions as complete arrays, and "
+                "initial_state, visible_action, end_state, design or causal_links when they need updating. "
+                "Supply shared fields once per scene. Preserve captions and poses unrelated to the correction. "
+                "For an intentional reset, include time_jump=true and a visible cue in initial_state."
             )
             for correction in range(2):
                 reply = ask("scene_plan_relation_repair", repair_prompt, repair_context)

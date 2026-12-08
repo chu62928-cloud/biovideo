@@ -601,8 +601,8 @@ Return {supported:[...]}. Omit terms with missing or contradictory scientific ev
 
 def _bind(draft, passages):
     claims = draft.get("claims", [])
-    if not 1 <= len(claims) <= 5 or len({_claim_id(item["id"]) for item in claims}) != len(claims):
-        raise ValueError("Expected 1–5 distinct claims")
+    if not isinstance(claims, list) or not claims or len({_claim_id(item["id"]) for item in claims}) != len(claims):
+        raise ValueError("Expected nonempty distinct claims")
     result = []
     for claim in claims:
         if not claim["id"].strip() or not claim["statement"].strip():
@@ -660,13 +660,17 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
     tried_proposals = {(_query_key(q), row["source_route"]) for row in history
                        for q in _queries(row.get("plan", {}))}
     seen = {row["passages_sha256"] for row in history if row.get("passages_sha256")}
-    reviewed = load(root / f"fact_sheet_round_{len(history) - 1}.json", {}) if history else {}
+    reviewed = {}
+    for reviewed_index in reversed(range(len(history))):
+        reviewed = load(root / f"fact_sheet_round_{reviewed_index}.json", {})
+        if reviewed.get("facts"):
+            break
     prior_draft = reviewed.get("facts", {})
     prior_passages = reviewed.get("passages", {})
     last_review = reviewed.get("review", {})
     coverage_retry = (str(last_review.get("blocking_reason", "")).startswith(
         "Requested mechanisms absent from claims and verbatim support:") and not reviewed.get("coverage_retry"))
-    if ((coverage_retry or reviewed.get("review", {}).get("unresolved_review_ids")) and
+    if (history and reviewed_index == len(history) - 1 and (coverage_retry or reviewed.get("review", {}).get("unresolved_review_ids")) and
             (coverage_retry or not reviewed.get("indexed_review_retry")) and prior_draft and reviewed.get("raw_review")):
         index = len(history) - 1
         review = _complete_fact_review(reviewed["raw_review"], prior_draft, task, ask, event, index)
@@ -707,7 +711,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             proposal = {"action": "partial_fact_repair", "source_route": route}
             action = "partial_fact_repair"
             event("fact_sheet_in_place_repair", "SELECTED", {"round": index, "research_gap": gap})
-        elif retrieval_count >= 3:
+        elif retrieval_count >= 3 or (can_repair and repair_count >= 2 and not scope_revised):
             if scope_revised or not prior_passages or not prior_draft.get("claims"):
                 break
             action = "revise_to_request"
@@ -908,10 +912,19 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 if partial:
                     old = {row["id"]: row for row in prior_draft["claims"]}
                     newer = {row["id"]: row for row in draft["claims"]}
-                    if not set(passed_ids) <= newer.keys() <= old.keys() or newer == old or any(
-                        old[key] != newer.get(key) for key in old if key not in editable
-                    ):
+                    # A reviewer can request several separately cited facts in place of one
+                    # rejected compound statement. Preserve immutable rows from the baseline.
+                    fixed = {key: row for key, row in old.items() if key not in editable}
+                    if any(newer[key] != fixed[key] for key in fixed.keys() & newer.keys()):
+                        raise ValueError("Partial repair changed a protected claim")
+                    merged = {key: newer.get(key, row) for key, row in old.items()
+                              if key in fixed or key in newer}
+                    merged.update(newer)
+                    if merged == old or not set(passed_ids) <= merged.keys():
                         raise ValueError("Partial repair must change rejected claims and preserve supported claims")
+                    draft = prior_draft | proposal_facts | {"claims": list(merged.values()),
+                        "learning_objectives": draft["learning_objectives"] if "learning_objectives" in proposal_facts
+                        else prior_draft.get("learning_objectives", [])}
             except (ValueError, KeyError, AttributeError, TypeError) as error:
                 review = {"decision": "BLOCKED", "blocking_reason": str(error)}
                 if permit_partial:

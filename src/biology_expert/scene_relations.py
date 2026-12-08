@@ -199,6 +199,7 @@ def apply_relation_repair(proposal, targets, reply):
         raise ValueError("Expected repairs array")
     updated = list(proposal["scenes"])
     seen = set()
+    shared_edits = {}
     for row in reply["repairs"]:
         if not isinstance(row, dict):
             raise ValueError("Expected a repair object")
@@ -231,8 +232,12 @@ def apply_relation_repair(proposal, targets, reply):
         scene = updated[index]
         contract = scene["observable_contract"]
         state_rows = contract["entity_states"] | {key: state}
-        changes = {field: row[field] for field in ("states", "captions") if field in row}
-        text = {field: row[field] for field in ("initial_state", "visible_action", "end_state", "time_jump") if field in row}
+        changes = {field: row[field] for field in ("states", "captions", "design") if field in row}
+        text = {field: row[field] for field in (*scene_fields, "causal_links") if field in row}
+        for field, value in (changes | text).items():
+            if (sid, field) in shared_edits and shared_edits[sid, field] != value:
+                raise ValueError(f"Conflicting edits to {sid}.{field}")
+            shared_edits[sid, field] = value
         updated[index] = scene | changes | {"observable_contract": contract | text | {"entity_states": state_rows}}
     if seen != set(allowed):
         raise ValueError("Missing repair for a requested entity")
