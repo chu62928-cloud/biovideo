@@ -111,3 +111,11 @@ def test_macro_scale_and_drawing_mode_survive_validation_independently():
     draft["scenes"][0]["view_mode"] = "natural"
     with pytest.raises(PlanStructureError, match="GENERATIVE_VISUAL"):
         validate_plan(draft, FACTS, 18)
+
+
+@pytest.mark.parametrize("durations", [(6,), (9, 9)])
+def test_short_goal_can_use_fewer_than_three_scenes(durations):
+    draft = proposal(durations)
+    approved = validate_plan(draft, FACTS, sum(durations))
+    assert len(approved["scenes"]) == len(durations)
+    assert approved["scenes"][-1]["end"] == sum(durations)

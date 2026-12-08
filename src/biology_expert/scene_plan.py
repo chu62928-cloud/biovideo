@@ -20,7 +20,7 @@ from .v6_models import CAPS
 GENERATIVE = "GENERATIVE_VISUAL"
 DIAGRAM = "PROGRAMMATIC_DIAGRAM"
 ROUTES = {GENERATIVE, DIAGRAM}
-SCENE_COUNTS = range(3, 6)
+SCENE_COUNTS = range(1, 6)
 MIN_SCENE_DURATION = {DIAGRAM: 3, GENERATIVE: 4}
 
 DIAGRAM_CLARITY = """Causal bridge: visibly distinguish the relevant cause or condition
@@ -787,7 +787,7 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         raise PlanStructureError(errors)
     scenes = value.get("scenes")
     if not isinstance(scenes, list) or len(scenes) not in SCENE_COUNTS:
-        report_board("scenes", _count(scenes), "three to five independent scenes")
+        report_board("scenes", _count(scenes), "one to five scenes covering the requested lesson")
     styles = value.get("entity_style_guide")
     style_error_start = len(errors)
     _check_style_guide(styles, report_board)
@@ -1116,9 +1116,10 @@ no dependency is needed."""
     duration_range = _duration_range(task)
     minimum, maximum = duration_range or (task["duration"], task["duration"])
     allowed_counts = [count for count in SCENE_COUNTS
-                      if diagram_min * count + extra <= maximum and minimum <= ceiling * count]
+                      if (not require_mixed or count >= 2)
+                      and diagram_min * count + extra <= maximum and minimum <= ceiling * count]
     if not allowed_counts:
-        raise ValueError("Duration cannot be split into three to five eligible scenes")
+        raise ValueError("Duration cannot be split within the eligible scene duration bounds")
     caps = {count: 0 if task["backend"] == "manim" else compute_max_generative_scenes(limits, count)
             for count in allowed_counts}
     if require_mixed and not any(caps.values()):
