@@ -23,7 +23,8 @@ reverse process, downstream extension or supplementary phenomenon in a source pa
 or figure caption is optional unless requested. Omit it from claims and learning_objectives
 and never make it a required shot. If indispensable as context, label it as optional
 background under allowed_simplifications without requiring its depiction."""
-FACT_DRAFT = """Return JSON {claims:[{id,statement,passage_id}],learning_objectives:[string],
+FACT_DRAFT = """Use the supplied lesson_scope to bound the lesson. Keep given conditions as opening facts. End at the requested endpoint; crop source statements at that point even when a later mechanism appears in the very same sentence.
+Return JSON {claims:[{id,statement,passage_id}],learning_objectives:[string],
 forbidden_outcomes:[],allowed_simplifications:[]}. Draft only the compact claims necessary for the requested lesson, up to five, from
 the supplied passages, covering the requested mechanism and relevant conditions.
 For each claim ask whether removing it would prevent a student from understanding the requested visible change. Omit incidental structures or functions even when the passage covers them.
@@ -638,6 +639,19 @@ def prioritize_textbook_gap(proposal, candidates, gap):
                        "search_queries": queries}
 
 
+def _requested_scope(plan, request):
+    """Keep only request spans so retrieval cannot invent a new teaching objective."""
+    scope = plan.get("lesson_scope")
+    if not isinstance(scope, dict):
+        return {}
+    result = {}
+    for name in ("given_conditions", "requested_events", "endpoint"):
+        spans = scope.get(name)
+        if isinstance(spans, list):
+            result[name] = [s for s in spans if isinstance(s, str) and s.strip() and s in request]
+    return result if any(result.values()) else {}
+
+
 def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=False):
     frozen = root / "fact_sheet.json"
     facts = load(frozen)
@@ -691,6 +705,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
     if route not in tier_order:
         route = tier_order[0]
     scope = {"topic_id": "lesson", "user_request": task["request"]}
+    lesson_scope = _requested_scope(history[0].get("plan", {}), task["request"]) if history else {}
 
     repair_count = sum(row.get("action") == "partial_fact_repair" for row in history)
     scope_revised = any(row["action"] == "revise_to_request" for row in history)
@@ -719,7 +734,8 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             scope_revised = True
             event("fact_scope_revision", "SELECTED", {"round": index, "research_gap": gap})
         elif index == 0:
-            proposal = ask("research_plan", DISCOVERY, {"task": task, "source_route": TEXTBOOK})
+            proposal = ask("research_plan", DISCOVERY + "\nAlso return lesson_scope:{given_conditions:[string],requested_events:[string],endpoint:[string]}. Each string must be an exact verbatim substring of task.request. Identify what is already true at the opening, what must visibly happen, and where the requested explanation ends. Use [] where unspecified.", {"task": task, "source_route": TEXTBOOK})
+            lesson_scope = _requested_scope(proposal, task["request"])
             action = "initial_textbook"
         else:
             available = [tier for tier in tier_order if tier not in unreachable]
@@ -901,7 +917,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
             editable = _editable_claim_ids(prior_draft["claims"], reviewed["review"]) if partial else []
             proposal_facts = ask("fact_sheet_in_place_repair" if partial else "fact_sheet",
                 FACT_DRAFT + ("\nRebuild the minimum facts covering the original request from these passages. Remove unrequested explanations and overclaims identified by the review. For a request to compare appearances, cover each requested condition and observable difference. Retain all requested mechanisms when an explanation is requested." if action == "revise_to_request" else "") + ("\nRevise only editable_ids using the unchanged evidence. All supported IDs must remain; keep all other claims exactly." if partial else ""),
-                {"task": task, "research_gap": gap, "previous_facts": prior_draft if reuse else None,
+                {"task": task, "lesson_scope": lesson_scope, "research_gap": gap, "previous_facts": prior_draft if reuse else None,
                  **({"editable_ids": editable, "passed_ids": passed_ids, "blocking_reason": reviewed.get("review", {}).get("blocking_reason")
                      or (gap or {}).get("source_mismatch_reason"),
                      "failed_ids": [row["id"] for row in prior_draft["claims"] if row["id"] not in passed_ids]}
@@ -930,7 +946,9 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 if permit_partial:
                     review["research_gap"] = gap | {"source_mismatch_reason": str(error)}
             else:
-                raw_review = ask("fact_review", FACT_REVIEW, {"task": task, "facts": draft})
+                if lesson_scope:
+                    draft["lesson_scope"] = lesson_scope
+                raw_review = ask("fact_review", FACT_REVIEW + "\nCheck the request spans in lesson_scope. Reject a compound claim whose additional clause would require animating an unrequested later mechanism. Treat given conditions as already established.", {"task": task, "facts": draft})
                 review = _complete_fact_review(raw_review, draft, task, ask, event, index)
                 review = _check_request_coverage(review, draft, task["request"], event, index, ask)
                 record["reviewed"] = True
