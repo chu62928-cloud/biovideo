@@ -42,7 +42,7 @@ Use Manim first for a schematic or precise sequence. GENERATIVE_VISUAL fits natu
 and realistic continuous deformation that cannot be depicted faithfully by compiled or freeform Manim.
 State the visible property that requires generation in route_reason. Use one dominant movement.
 Use freeform Manim for anatomical cutaways with exact connected paths, named labels, directed arrows or
-measured relationships. Leave visual_scale unspecified for organ-level explanatory diagrams."""
+measured relationships. Declare macro_organism for organ-level explanatory diagrams. Specify view_mode=schematic for explanatory drawings and natural for natural appearance or motion."""
 
 PRESERVE_GENERATIVE = """Preserve GENERATIVE_VISUAL when simplifying natural macro
 action. Use one dominant physical change in a dedicated shot. Never downgrade
@@ -52,7 +52,7 @@ SCALE_SEPARATION = """Keep microscopic mechanism and natural whole-organism or o
 posture change in different shots. Use a dedicated GENERATIVE_VISUAL shot with one dominant action
 for natural views of whole organisms or whole organs. PROGRAMMATIC_DIAGRAM may depict complete microscopic cross-sections
 and internal organ schematics when the required visible relationships are represented accurately.
-Use micro_cellular for microscopic sections and macro_organism for natural external views."""
+Use micro_cellular for microscopic sections and macro_organism for organ-level or whole-organism subjects in either view."""
 
 SLOT_ALLOCATION = """Allocate one or two generated macro shots when required and zero
 for purely microscopic tasks. If needed, merge neighboring microscopic scenes
@@ -833,6 +833,9 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         scale = scene.get("visual_scale")
         if scale is not None and scale not in (MICRO, MACRO):
             report("visual_scale", scale, f"{MICRO} or {MACRO}")
+        view = scene.get("view_mode", "schematic" if route == DIAGRAM else "natural")
+        if view not in ("schematic", "natural"):
+            report("view_mode", view, "schematic or natural")
         duration = scene.get("duration")
         floor = MIN_SCENE_DURATION[route] if valid_route else min(MIN_SCENE_DURATION.values())
         if type(duration) is not int or not floor <= duration <= ceiling:
@@ -908,7 +911,7 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
                         and len(errors) == previous_errors else scale if route == DIAGRAM else None)
         if route == GENERATIVE and visual_scale == MICRO and sid not in reviewed_fallbacks:
             report("modality_route", route, "PROGRAMMATIC_DIAGRAM for microscopic mechanisms")
-        if route == DIAGRAM and visual_scale == MACRO:
+        if route == DIAGRAM and view == "natural":
             report("modality_route", route, "GENERATIVE_VISUAL for natural whole-organism or whole-organ views")
         continuity = scene.get("continuity_from_scene_id")
         if continuity is not None and style_valid and len(errors) == previous_errors:
@@ -924,6 +927,7 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         timeline.append({
             **{key: scene[key] for key in ("title", "design", "modality_route", "duration", "observable_contract")},
             **({"diagram_labels": labels} if "diagram_labels" in scene else {}),
+            "view_mode": view,
             **({"visual_scale": visual_scale} if visual_scale else {}),
             "states": scene["states"], "captions": timed, "route_reason": scene.get("route_reason", ""),
             "entity_style_guide": scoped_guide, "continuity_from_scene_id": continuity,
@@ -992,7 +996,7 @@ def _grade_plan_audit(response):
 
 def plan(task, facts, ask, event=None, *, morphology_reference=(), event_references=()):
     prompt = """Build a storyboard using only frozen claims. Return JSON {entity_style_guide:[{entity,geometry,color,layer_order?}],scenes:[{
-title, design, duration, modality_route, visual_scale?, route_reason, diagram_labels:[string],
+title, design, duration, modality_route, visual_scale?, view_mode?, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
 When a teaching claim requires an increase or decrease in horizontal size across two states of one subject in a comparable view, declare observable_contract.relative_width with subject, reference (another identifiable structure of stable size), direction (increase or decrease), start and end in scene seconds. Use only for two visibly resolvable widths. Set fixed_framing=true when the reference must retain its on-screen size and viewpoint. Set monotonic=true when a one-way change throughout the interval matters. Split multi-phase responses into distinct shots when needed.
@@ -1047,7 +1051,7 @@ shots that depict those actions.
 Use a dedicated generated shot for natural macro action. Show its causal
 mechanism separately using the same modality taxonomy.
 Declare visual_scale micro_cellular for microscopic diagrams and macro_organism for
-natural external generated views. Give visible nested style entities
+macroscopic subjects including anatomical schematics. Give visible nested style entities
 a unique positive layer_order from outermost to innermost and name them in the scene contract.
 Omit layer_order for sibling structures, signals, paths, stimuli and other non-nested objects.
 For opposing responses to different conditions, show each condition before its response.
@@ -1077,7 +1081,7 @@ axis values. An explanatory caption supplements a visible mechanism. For a genui
 change of conditions within the scene, declare non-overlapping states and bind any
 state-specific captions to their state_id (omit it for all-scene captions).
 """ + "\n" + DIAGRAM_LABEL_POLICY + ROUTING_TAXONOMY + "\n" + DIAGRAM_CLARITY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + "\n" + SLOT_ALLOCATION + "\n" + CAUSAL_SEQUENCE + "\n" + MICROSCOPIC_STRUCTURE
-    prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide. The biological scale is determined by the visible subject, independent of stylization. Omit visual_scale for organ-level internal schematics; a cross-section does not make an organ cellular.
+    prompt += """\nUse any visual_morphology_reference as anatomical grounding for the style guide. The biological scale is determined by the visible subject, independent of stylization. Use macro_organism and view_mode=schematic for organ-level internal schematics; a cross-section does not make an organ cellular.
 For a continuing subject, include observable_contract.subject_ids in BOTH shots listing its
 exact physical entity names from entity_style_guide. Localized prose alone cannot bind the subject.
 Prefer the immediately preceding compatible generated shot. Set continuity_from_scene_id

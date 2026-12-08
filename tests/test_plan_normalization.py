@@ -100,3 +100,14 @@ def test_geometry_description_preserves_detail_without_a_length_gate():
     draft["entity_style_guide"][0]["geometry"] = "   "
     with pytest.raises(PlanStructureError, match="nonempty drawing description"):
         validate_plan(draft, FACTS, 18)
+
+
+def test_macro_scale_and_drawing_mode_survive_validation_independently():
+    draft = proposal()
+    draft["scenes"][0].update(visual_scale="macro_organism", view_mode="schematic")
+    scene = validate_plan(draft, FACTS, 18)["scenes"][0]
+    assert (scene["visual_scale"], scene["view_mode"], scene["modality_route"]) == (
+        "macro_organism", "schematic", DIAGRAM)
+    draft["scenes"][0]["view_mode"] = "natural"
+    with pytest.raises(PlanStructureError, match="GENERATIVE_VISUAL"):
+        validate_plan(draft, FACTS, 18)

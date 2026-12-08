@@ -357,7 +357,7 @@ timing, claim, scale of the subject and the sampled relative-width test.""",
                     replacement = scene | {"modality_route": DIAGRAM, "route_reason": choice["reason"],
                         "design": choice["design"], "diagram_labels": labels,
                         "renderer_fallback": {"source": GENERATIVE, "failed_attempts": list(evidence)}}
-                    replacement.pop("visual_scale", None)
+                    replacement["view_mode"] = "schematic"
                     candidate["scenes"][index] = replacement
                     candidate.pop("review", None)
                     response = self.ask("scene_plan_review", """Return JSON {decision:PASS|REVISE,blocker_issues:[string],minor_notes:[string]}. Independently assess this post-render substitution using the measured failures. An organ may be shown schematically for a mechanism objective. Check whether the schematic fully preserves the original teaching objective, observable contract,
