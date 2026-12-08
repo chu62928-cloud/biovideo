@@ -55,7 +55,13 @@ class Lesson(Scene):
                 self.add(edge.copy().set_opacity(.3))
             count = 3 if kind == "matter" else 1
             reveal = (FadeIn(edge,run_time=seconds) if kind=="inhibition" else GrowArrow(edge,run_time=seconds/count,rate_func=linear))
-            track(event["start"],reveal)
+            if event.get("initial_state") == "visible":
+                self.add(edge)
+                if kind == "inhibition":
+                    pulse = edge.animate(rate_func=lambda t: np.sin(np.pi*t),run_time=seconds).set_opacity(.45)
+                    track(event["start"],pulse)
+            else:
+                track(event["start"],reveal)
             if kind != "inhibition":
                 for i in range(count):
                     marker = (Circle(radius=.12,stroke_width=4,color="#EF58EF") if kind=="signal"

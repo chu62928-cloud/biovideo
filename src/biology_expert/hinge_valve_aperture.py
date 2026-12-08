@@ -2,6 +2,7 @@
 import math
 import numpy as np
 
+from .ir_fields import fields, choice
 from .parametric_scene import Samples, check, compile_scene, fraction, identities, mask, windows
 
 NAME = "hinge_valve_aperture"
@@ -11,7 +12,7 @@ reference_structure:{id,label,color}, moving_structure:{id,label,color}, auxilia
 initial_value:0..1, transitions:[{id,start_frac,end_frac,to_value,active_auxiliary_ids:[]}],
 flow_cue:null or {start_frac,end_frac,direction:forward|reverse_blocked},label_events:[{target_id,text,start_frac}]}.
 Use distinct high contrast colors. For curtain_cover 1 means covered; for other modes 1 means open.
-Place flow cues on an open (forward) or closed (reverse_blocked) hold. Optional static_contrast:true."""
+Use curtain_cover for covering/uncovering, radial_aperture for concentric resizing. Preserve reference and moving structure roles across neighboring shots. Place flow cues on an open (forward) or closed (reverse_blocked) hold. Optional static_contrast:true."""
 
 
 def validate(ir):
@@ -19,21 +20,30 @@ def validate(ir):
     check(set(ir)<=allowed and ir["archetype"]==NAME and ir["mechanism_mode"] in MODES, "Invalid aperture mode or field")
     ref, moving = ir["reference_structure"], ir["moving_structure"]
     aux = ir.get("auxiliary_structures",[])
-    for row in (ref,moving):
-        check(set(row)=={"id","label","color"}, "Invalid structure fields")
-    check(len(aux)<=3 and len({a["side"] for a in aux})==len(aux), "One auxiliary per side")
-    for row in aux:
-        check(set(row)=={"id","label","color","role","side"} and row["side"] in ("left","right","top") and
-              row["role"] in ("actuator","nerve","stimulus","context"), "Invalid auxiliary")
+    for path,row in (("reference_structure",ref),("moving_structure",moving)):
+        fields(row,path,"id label color")
+
+    sides=set()
+    for i,row in enumerate(aux):
+        path=f"auxiliary_structures[{i}]"
+        fields(row,path,"id label color role side")
+        choice(row,path,"role",("actuator","nerve","stimulus","context"))
+        choice(row,path,"side",("left","right","top"))
+        check(row["side"] not in sides, f"{path}.side={row['side']!r} already occupied; available {sorted({'left','right','top'}-sides)}")
+        sides.add(row["side"])
     identities([ref,moving,*aux],ir.get("label_events",[]))
     value = ir["initial_value"]
     check(fraction(value), "Invalid starting value")
     transitions = ir["transitions"]
     windows(transitions)
     changed = False
-    for row in transitions:
-        check(set(row)<={"id","start_frac","end_frac","to_value","active_auxiliary_ids"} and fraction(row["to_value"])
-              and set(row.get("active_auxiliary_ids",[])) <= {a["id"] for a in aux}, "Invalid transition")
+    for i,row in enumerate(transitions):
+        path=f"transitions[{i}]"
+        fields(row,path,"id start_frac end_frac to_value","active_auxiliary_ids")
+        check(fraction(row["to_value"]),f"{path}.to_value={row['to_value']!r}; expected [0,1]")
+        ids={a["id"] for a in aux}
+        active=row.get("active_auxiliary_ids",[])
+        check(isinstance(active,list) and all(k in ids for k in active),f"{path}.active_auxiliary_ids={active!r}; expected IDs from {sorted(ids)}")
         changed |= row["to_value"] != value
         value = row["to_value"]
     check(changed or ir.get("static_contrast") is True, "Missing observable change")

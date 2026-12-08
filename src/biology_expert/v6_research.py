@@ -273,7 +273,7 @@ def _retrieve(retriever, scope, route, proposal, excluded, tried_queries, ask, g
     queries = [scope["user_request"], *queries[:4]]
     if route == TEXTBOOK:
         if gap:
-            queries = textbook_gap_queries(proposal, gap) or queries[:1]
+            queries = list(dict.fromkeys([*queries[1:], *textbook_gap_queries(proposal, gap)])) or queries[:1]
         pool, errors = retriever.textbook_candidates(queries, excluded=excluded)
         prioritized = {row["canonical_url"]: row for row in preferred}
         pool = [*prioritized.values(), *(row for row in pool if row["canonical_url"] not in prioritized)]

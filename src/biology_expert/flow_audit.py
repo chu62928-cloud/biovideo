@@ -56,7 +56,8 @@ def audit_flow(video, registry):
                     direction = direction and cap_mask.sum()>=8
                 else:
                     direction = all(v is not None and abs(v-f)<.15 for v,f in zip(positions,(.2,.5,.8)))
-                passed = present and not early and direction
+                opening_ok = edge_ink(0)>=6 if event.get("initial_state")=="visible" else not early
+                passed = present and opening_ok and direction
                 record = dict(marker_positions=positions,edge_visible=bool(present),early=bool(early))
             rows.append(dict(id=event["id"],kind=kind,passed=bool(passed),**record))
     finally:

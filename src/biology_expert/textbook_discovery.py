@@ -86,6 +86,18 @@ def _chapter_rows(html, book, title):
     return list(rows.values())
 
 
+def bind_index_terms(chapters, html):
+    by_slug = {row["canonical_url"].rsplit("/",1)[-1]:row for row in chapters}
+    for entry in BeautifulSoup(html,"html.parser").select(".os-index-item"):
+        term = entry.select_one(".os-term")
+        if term is None:
+            continue
+        for link in entry.select("a[data-page-slug]"):
+            chapter = by_slug.get(link["data-page-slug"])
+            if chapter is not None:
+                chapter.setdefault("index_terms",[]).append(term.get_text(" ",strip=True))
+
+
 def _read_catalog_cache(path):
     try:
         data = load(path, {}) or {}
@@ -116,8 +128,9 @@ def retry_openstax(send, *, sleep_fn=None, on_failure=None):
 
 
 class OpenStaxCatalog:
-    def __init__(self, root, get, *, books=None, sleep_fn=None):
+    def __init__(self, root, get, *, books=None, sleep_fn=None, include_index=False):
         self.root, self.get = Path(root), get
+        self.include_index = include_index
         self.books = BOOKS if books is None else books
         default_path = Path(__file__).resolve().parents[2] / ".cache" / "biovideo_openstax_toc.json"
         self.cache_path = Path(os.environ.get("BIOVIDEO_TOC_CACHE") or default_path).expanduser()
@@ -135,6 +148,7 @@ class OpenStaxCatalog:
             audit.append(result)
             if (not refresh and isinstance(entry, dict)
                     and isinstance(entry.get("expires_at"), (int, float))
+                    and (not self.include_index or entry.get("has_index"))
                     and entry["expires_at"] > time.time() and entry.get("chapters")):
                 rows.extend(entry["chapters"])
                 result.update(cache_hit=True, status="ok")
@@ -153,7 +167,12 @@ class OpenStaxCatalog:
                 result["status"] = "error"
                 errors.append({"url": url, "reason": f"{type(error).__name__}: {error}"})
                 continue
-            updates[slug] = {"expires_at": time.time() + 7 * 86400, "chapters": chapters}
+            if self.include_index:
+                try:
+                    bind_index_terms(chapters,self.get(url.rsplit("/",1)[0]+"/index").text)
+                except SOURCE_ERRORS as error:
+                    errors.append({"url":url.rsplit("/",1)[0]+"/index","reason":str(error)})
+            updates[slug] = {"has_index":any(row.get("index_terms") for row in chapters),"expires_at": time.time() + 7 * 86400, "chapters": chapters}
             rows.extend(chapters)
             result["status"] = "ok"
         if updates:
@@ -189,7 +208,8 @@ def rank_chapters(rows, queries, *, excluded=(), limit=TEXTBOOK_CANDIDATE_LIMIT)
         title = tokens(row["chapter_title"]) | tokens(row["canonical_url"].rsplit("/", 1)[-1])
         parent = tokens(row.get("parent_chapter_title", ""))
         unit = tokens(" ".join(row.get("toc_ancestors", [])[1:-1]))
-        documents.append((title, parent - title, unit - parent - title))
+        index = set().union(*(tokens(term) for term in row.get("index_terms", [])))
+        documents.append((title, parent - title, unit - parent - title, index))
     count = Counter(word for fields in documents for word in set.union(*fields))
     targets = [tokens(query) for query in queries]
     weights = {word: log((len(rows) + 1) / (freq + 1)) + 1 for word, freq in count.items()}
@@ -201,7 +221,7 @@ def rank_chapters(rows, queries, *, excluded=(), limit=TEXTBOOK_CANDIDATE_LIMIT)
         if row["canonical_url"] in excluded:
             continue
         score = max((sum(weight * sum(weights[word] for word in sorted(words & query))
-                         for weight, words in zip((1, .62, .20), fields)) for query in targets), default=0)
+                         for weight, words in zip((3.5, .45, .15, 1.8), fields)) * (1 + len(fields[0] & query)/max(1,len(fields[0]))) for query in targets), default=0)
         ranked.append((score, row))
     ranked.sort(key=lambda item: (-item[0], item[1]["canonical_url"]))
     return [row for _, row in ranked[:limit]]

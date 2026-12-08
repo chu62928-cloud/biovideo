@@ -26,7 +26,7 @@ def test_label_conflict_keeps_time_and_ids():
     assert info.value.details["overflow_px"] > 0
 
 
-@pytest.mark.parametrize("mode,passed",[("forward",True),("backwards",False),("off_path",False),("background_flash",False)])
+@pytest.mark.parametrize("mode,passed",[("inherited",True),("forward",True),("backwards",False),("off_path",False),("background_flash",False)])
 def test_decoded_flow_events(tmp_path,mode,passed):
     path = tmp_path/"sample.mp4"
     writer=cv2.VideoWriter(str(path),cv2.VideoWriter_fourcc(*"mp4v"),30,(1280,720))
@@ -37,11 +37,13 @@ def test_decoded_flow_events(tmp_path,mode,passed):
             frame[:]=255 if i%2 else 0
         cv2.arrowedLine(frame,(400,300),(650,300),(77,211,255),4)
         if mode!="background_flash":
-            position=1-i/30 if mode=="backwards" else i/30
+            position=1-i/30 if mode=="backwards" else ((i/30-.2)/.8 if mode=="inherited" else i/30)
             cv2.circle(frame,(400+round(position*250),340 if mode=="off_path" else 300),8,(239,88,239),-1)
         writer.write(frame)
     writer.release()
     event=dict(kind="energy",id="edge",start=0,stop=1,begin=[400,300],end=[650,300])
+    if mode=="inherited":
+        event.update(start=.2,initial_state="visible")
     assert audit_flow(path,dict(duration=1,events=[event]))["passed"] is passed
 
 

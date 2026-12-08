@@ -52,7 +52,8 @@ class SceneTools:
         return result
 
     def inspect_scene_state(self,sid):
-        return self.runner.inspect(sid)
+        state = self.runner.inspect(sid)
+        return state | {"approved_archetype":state["contract"].get("archetype"), "has_saved_draft":bool(state["draft"])}
 
     def manage_sprite(self,sid,entity_id,mode,reject_reason=""):
         state = self.runner.inspect(sid)
@@ -96,6 +97,9 @@ class SceneTools:
             return {"ok":True,"candidate_id":current["candidate_id"],"report":json.loads(current["l0_report_json"])}
         state = self.runner.inspect(sid)
         draft = state["draft"]
+        if not draft or "archetype" not in draft:
+            declared = state["contract"].get("archetype")
+            return {"ok":False,"error":f"NO_DRAFT_SAVED: call update_scene_spec first for archetype {declared!r}."}
         plugin = self.runner.registry.plugins[draft["archetype"]]
         folder = self.ledger.root/"harness_candidates"/digest([sid,fp])
         folder.mkdir(parents=True,exist_ok=True)

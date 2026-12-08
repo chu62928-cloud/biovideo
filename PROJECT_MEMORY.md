@@ -401,3 +401,9 @@ Phase 2B offline checkpoint, implementation 3b10f10 (baseline fb5290f). All 431 
 分镜接缝验收。阶段 A 读取 step4-mvkJlU 的五份冻结事实，仅调用文本规划与独立审核。seam-locked-9MGN3s 的食物链 2 镜、瞳孔 3 镜、扩散 3 镜、渗透 2 镜通过；眨眼修正宏观尺度与自然视频审核规则后在 seam-audit-JeJlet 通过 2 镜。合计 12/12 对应预期注册原型，结果来自两批运行。
 
 阶段 B 使用私有配置和已通过实际 UID 探针的新目录 runs/seam-e2e-j1Vep6。食物链和眨眼的事实及分镜通过，各 3 镜正确进入 Harness。两题均在候选建立前因工具参数和内部描述重复要求原型字段而停止，状态 RESUMABLE，分别消耗 22 次调用 / 73,376 Token 和 26 次 / 92,847 Token。扩散取证未获独立事实批准，21 次 / 49,645 Token，release_status 为 RENDER_FAILED，实际阶段是 research。三题均无通过 L0/L1 的候选或成片哈希。已让工具从经分镜校验的外层参数补齐内部原型字段，定向离线测试通过。修复后的空目录成片率待复测。
+
+## Producer and evidence retrieval verification (2026-12-08)
+
+Fresh batch `producer-recall-m5mr49fy` used independent English requests. All three froze evidence and storyboards. Diffusion retrieved both OpenStax Passive Transport chapters. No full video released. After normal checkpoint resumption diffusion shot 2 passed L0 and L1. Shot 1 failed region-side validation. Food chain had no rendered candidate (sprite rejection and unknown draft entity). Blink had two capability gaps: its frozen board asked for a continuous anchored occluder that the two attempted modes could not draw. Its last shot was returned for revision and the subsequent candidate failed L0. Candidate hashes and contact sheet paths are in candidate_index.json in the server batch. No manual approvals.
+
+Producer now sees the declared schema and saved-draft state, receives field-level feedback, and stops on repeated unsuccessful calls. Visible inherited flow edges are supported. Textbook discovery preserves the agent query and uses publisher index terms. Long empty literature searches retry with a shorter query. An unavailable encyclopedia route is recorded for subsequent tool selection. The full suite before acceptance passed 449 tests; six focused tests passed after the subsequent region-side diagnostic and retrieval status corrections.

@@ -6,7 +6,7 @@ from .institutional_search import discover
 from .passage_search import curated_sources
 from .retrieval_quality import validate_queries
 from .state import digest
-from .textbook_discovery import SOURCE_ERRORS
+from .textbook_discovery import SOURCE_ERRORS, STOP_WORDS
 from .v6_research import (ENCYCLOPEDIA, LITERATURE, TEXTBOOK, _bind, _requested_scope,
                           _retrieve, _select_passages, _source_index, _support_texts)
 from .v6_state import load, save
@@ -16,7 +16,7 @@ TOOLS = {"search_textbook": TEXTBOOK, "search_encyclopedia": ENCYCLOPEDIA,
 CHOOSE = """Select one tool to answer the original teaching request and current evidence gaps.
 Return JSON {tool,query,evidence_id?,lesson_scope?:{given_conditions:[],requested_events:[],endpoint:[]}}.
 Use search_textbook for teaching mechanisms, search_encyclopedia for an introductory account,
-search_literature for physiology/reviews, search_within_evidence for a focused search across
+search_literature with 3-5 core English terms for physiology/reviews, search_within_evidence for a focused search across
 all paragraphs of one downloaded source (supply its evidence_id). Use concise English concept
 terms. Use observations to change an unsuccessful query or tool. For textbook queries include
 anatomical names where relevant. Do not repeat previously attempted arguments. Quote the
@@ -125,15 +125,27 @@ class ResearchTools:
         return candidates
 
     def search_encyclopedia(self, query):
-        return self._search(ENCYCLOPEDIA, query)
+        rows = self._search(ENCYCLOPEDIA, query)
+        if not rows and any(any(term in error.lower() for term in ("private network", "timeout","connection","unreachable","timed out")) for error in self.step.get("errors",[])):
+            self.step["status"] = "UNREACHABLE_SOURCE"
+        return rows
 
     def search_literature(self, query):
         terms = " ".join(re.findall(r"[\w-]+", query))
         validate_queries({"search_queries": [terms]}, {})
-        filtered = (f"({terms}) AND (PUB_TYPE:review OR ABSTRACT:physiology OR ABSTRACT:mechanism "
+        def search(terms):
+            filtered = (f"({terms}) AND (PUB_TYPE:review OR ABSTRACT:physiology OR ABSTRACT:mechanism "
                     "OR ABSTRACT:physiological) NOT (PUB_TYPE:\"case reports\" OR TITLE:trauma "
                     "OR TITLE:reconstruction OR TITLE:\"case report\")")
-        return self._search(LITERATURE, filtered)
+            return self._search(LITERATURE, filtered)
+        rows = search(terms)
+        content = list(dict.fromkeys(w for w in terms.lower().split() if w not in STOP_WORDS and len(w)>2))
+        if not rows and len(content)>5 and not self.step.get("errors"):
+            ordered = sorted(content,key=lambda w:(w in {"review","study","research","mechanism"},-len(w)))
+            short = " ".join(w for w in content if w in ordered[:4])
+            self.step["short_query"] = short
+            rows = search(short)
+        return rows
 
     def search_within_evidence(self, evidence_id, query):
         if not isinstance(evidence_id, str) or evidence_id not in self.sources:
@@ -158,7 +170,8 @@ def freeze_facts(root, task, ask, event, retriever=None, *, max_actions=8):
                                     if row.get("passages_sha256")})
     sources = {s["evidence_id"]: s for s in load(root / "evidence.json", [])}
     for index in range(len(state["steps"]), max_actions):
-        context = {"request": request, "tools": list(TOOLS), "observations": state["steps"],
+        blocked = {s["args"]["tool"] for s in state["steps"] if s.get("status")=="UNREACHABLE_SOURCE"}
+        context = {"request": request, "tools": sorted(TOOLS.keys()-blocked), "observations": state["steps"],
                    "gap": state["gap"], "downloaded": {k: s["title"] for k,s in sources.items()}}
         call = ask("research_action", CHOOSE, context)
         tool = call.get("tool")
@@ -173,7 +186,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, max_actions=8):
         passages = {}
         gap = state["gap"]
         try:
-            if duplicate or not isinstance(tool, str) or tool not in TOOLS or not query or len(query) > 240:
+            if duplicate or not isinstance(tool, str) or tool not in context["tools"] or not query or len(query) > 240:
                 raise ValueError("Provide a new tool/query combination")
             tools = ResearchTools(retriever, root, request, sources, ask, event, index, gap, step)
             dispatch = getattr(tools, tool)
@@ -196,7 +209,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, max_actions=8):
             step["error"] = str(exc)[:300]
         fingerprint = digest(sorted({p["text"] for _,p in passages.values()}))
         if not passages or fingerprint in state["reviewed"]:
-            step["status"] = "CHANGE_TOOL_OR_QUERY"
+            step.setdefault("status", "CHANGE_TOOL_OR_QUERY")
         else:
             proposal = ask("fact_sheet", DRAFT, {"request": request, "lesson_scope": state["lesson_scope"],
                 "gap": gap, "passages": {k: p | {"source": s["url"]} for k,(s,p) in passages.items()}})

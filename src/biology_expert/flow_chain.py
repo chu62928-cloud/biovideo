@@ -11,37 +11,36 @@ edges:[{from,to,edge_type,start_frac,end_frac}], node_events:[{node_id,start_fra
 For each edge require start_frac < end_frac even for concurrent activations. Use the duration of the reveal state for the activation interval. Convert every explicit state boundary into fractions of scene duration. An empty connector opening must last through the entire specified hold. Activate concurrent role labels together at their state boundary. Use the frozen scene's display order, English names, timing and relations. visual_kind is
 organism or symbol. role_label is empty unless the scene asks for it. A node event reveals
 its role label and keeps it visible. Include one event per nonempty role. edge_type is
-energy, matter, signal or inhibition. initial_state is hidden (default) or dim for a visible placeholder. Edges remain visible after their activation.
+energy, matter, signal or inhibition. initial_state is hidden (default) or dim for a placeholder or visible for an inherited complete edge. Edges remain visible after their activation.
 Supply no coordinates. For other mechanisms use the other diagram archetypes below.
 """
 
 
 def validate_flow(ir):
-    def fields(row, expected):
-        if not isinstance(row, dict) or set(row) != set(expected.split()):
-            raise ValueError(f"Expected exactly these flow fields: {expected}")
+    from .ir_fields import fields, choice
 
     def fraction(value):
         if type(value) not in (int, float) or not 0 <= value <= 1:
             raise ValueError("Expected a finite normalized event time")
         return value
 
-    fields(ir, "archetype nodes edges node_events")
+    fields(ir, "flow_chain", "archetype nodes edges node_events")
     if ir["archetype"] != "flow_chain" or not all(isinstance(ir[k], list) for k in ("nodes", "edges", "node_events")):
         raise ValueError("Invalid flow graph")
     nodes = {}
-    for node in ir["nodes"]:
-        fields(node, "id entity_name role_label visual_kind")
+    for i,node in enumerate(ir["nodes"]):
+        fields(node,f"nodes[{i}]", "id entity_name role_label visual_kind")
         if not all(isinstance(v, str) for v in node.values()) or not node["id"].strip() or not node["entity_name"].strip():
             raise ValueError("Invalid flow node identity")
         if node["id"] in nodes or node["visual_kind"] not in {"organism", "symbol"}:
             raise ValueError("Duplicate node or unsupported visual_kind")
         nodes[node["id"]] = node
     used = set()
-    for edge in ir["edges"]:
-        fields(edge, "from to edge_type start_frac end_frac" + (" initial_state" if "initial_state" in edge else ""))
-        if edge.get("initial_state","hidden") not in ("hidden","dim"):
-            raise ValueError("Unknown edge initial state")
+    for i,edge in enumerate(ir["edges"]):
+        fields(edge,f"edges[{i}]", "from to edge_type start_frac end_frac" + (" initial_state" if "initial_state" in edge else ""))
+        if edge.get("initial_state","hidden") not in ("hidden","dim","visible"):
+            raise ValueError(f"edges[{ir['edges'].index(edge)}].initial_state={edge['initial_state']!r}; expected hidden, dim or visible")
+        choice(edge,f"edges[{i}]","edge_type",("energy","matter","signal","inhibition"))
         pair = (edge["from"], edge["to"])
         if pair[0] == pair[1] or set(pair) - nodes.keys() or edge["edge_type"] not in {"energy","matter","signal","inhibition"}:
             raise ValueError("Invalid flow relation or unknown endpoint")
@@ -51,8 +50,8 @@ def validate_flow(ir):
     if not used or used != nodes.keys():
         raise ValueError("Every subject must participate in a relation")
     starts = {}
-    for event in ir["node_events"]:
-        fields(event, "node_id start_frac")
+    for i,event in enumerate(ir["node_events"]):
+        fields(event,f"node_events[{i}]", "node_id start_frac")
         key = event["node_id"]
         if key in starts or key not in nodes or not nodes[key]["role_label"]:
             raise ValueError("Invalid or duplicate role activation")

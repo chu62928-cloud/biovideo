@@ -7,6 +7,7 @@ import random
 import cv2
 import numpy as np
 
+from .ir_fields import fields, choice
 from .parametric_scene import Samples, check, compile_scene, identities, mask, particle, windows
 
 NAME = "spatial_gradient"
@@ -24,9 +25,18 @@ def validate(ir):
           ir["archetype"]==NAME and ir["field_mode"] in MODES, "Invalid field mode or fields")
     regions,species,barrier=ir["regions"],ir["species"],ir["barrier"]
     mode=ir["field_mode"]
+    for i,row in enumerate(regions):
+        fields(row,f"regions[{i}]","id label side tint_color")
+        choice(row,f"regions[{i}]","side",("left","right","center"))
+    fields(barrier,"barrier","id label style")
+    for i,row in enumerate(species):
+        fields(row,f"species[{i}]","id label color shape permeant initial_counts final_counts")
+        choice(row,f"species[{i}]","shape",("square","circle","diamond"))
+        check(type(row["permeant"]) is bool,f"species[{i}].permeant={row['permeant']!r}; expected boolean")
     sides=[r["side"] for r in regions]
     expected=["center"] if mode=="open_medium" else ["left","right"]
-    check(sorted(sides)==expected and 1<=len(species)<=2, "Invalid regions or species")
+    check(sorted(sides) == expected, f"regions[*].side={sides!r} for field_mode={mode!r}; expected {expected!r}")
+    check(1 <= len(species) <= 2, f"species has {len(species)} entries; expected 1 or 2")
     check(all(set(r)=={"id","label","side","tint_color"} for r in regions) and set(barrier)=={"id","label","style"},
           "Invalid region or barrier fields")
     check(barrier["style"] in (("none",) if mode=="open_medium" else ("permeable","semi_permeable","none") if mode=="equilibrium_exchange" else ("semi_permeable","permeable")), "Invalid barrier")

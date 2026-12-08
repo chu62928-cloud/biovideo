@@ -14,7 +14,7 @@ class ScientificEvidenceRetriever:
   self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True);self.path=self.root/'network.json';self.rows=json.loads(self.path.read_text()) if self.path.exists() else [];self.limit=limit;self.visual_limit=visual_limit
  def textbook_catalog(self):
   if not hasattr(self, "_textbook_catalog"):
-   catalog = OpenStaxCatalog(self.root, lambda url: self.get(url, refresh=True))
+   catalog = OpenStaxCatalog(self.root, lambda url: self.get(url, refresh=True), include_index=True)
    self._textbook_catalog = catalog.discover()
   chapters, errors = self._textbook_catalog
   return chapters, list(errors)
@@ -56,11 +56,22 @@ class ScientificEvidenceRetriever:
 
  def get(self,url,kind='scientific',*,refresh=False,timeout=25,headers=None):
   cache=self.root/'http_cache'/hashlib.sha256(url.encode()).hexdigest()
-  if cache.exists() and not refresh:
-   saved=json.loads(cache.read_text());response=requests.Response();response.status_code=saved['status'];response._content=bytes.fromhex(saved['hex']);response.headers.update(saved['headers']);response.url=url;return response
   host=urlparse(url).hostname
   if urlparse(url).scheme!='https' or not host:raise ValueError('HTTPS public sources only')
-  if any(ipaddress.ip_address(x[4][0]).is_private for x in socket.getaddrinfo(host,443)):raise ValueError('Private network source rejected')
+  try:
+   literal = ipaddress.ip_address(host)
+  except ValueError:
+   literal = None
+  if literal or host.rstrip('.').endswith(('.internal','.local','.localhost')) or host.rstrip('.')=='localhost':
+   raise ValueError('Private network source rejected')
+  if cache.exists() and not refresh:
+   saved=json.loads(cache.read_text());response=requests.Response();response.status_code=saved['status'];response._content=bytes.fromhex(saved['hex']);response.headers.update(saved['headers']);response.url=url;return response
+  proxies = requests.utils.get_environ_proxies(url)
+  proxy = requests.utils.select_proxy(url,proxies)
+  trusted_proxy_route = (host in {'en.wikipedia.org','openstax.org','www.openstax.org','www.ebi.ac.uk'}
+                         and urlparse(proxy or '').scheme in {'http','https','socks5h'})
+  if not trusted_proxy_route and any(not ipaddress.ip_address(x[4][0]).is_global for x in socket.getaddrinfo(host,443)):
+   raise ValueError('Private network source rejected')
   limit=self.visual_limit if kind=='visual' else self.limit
   if sum(r['kind']==kind for r in self.rows)>=limit:raise RuntimeError('Persistent retrieval request budget exhausted: '+kind)
   row={'url':url,'kind':kind,'started_utc':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'status':'pending'};self.rows.append(row);write(self.path,self.rows)
