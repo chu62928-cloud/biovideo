@@ -15,7 +15,10 @@ def causal_findings(contract, claims):
         for role in ("cause", "effect"):
             ref = link.get(role)
             if not isinstance(ref, list) or len(ref) != 2 or not all(isinstance(x, str) for x in ref):
-                break
+                findings.append(f"link {index + 1}: supply {role} as [entity_id, state] in "
+                                "{cause:[entity_id,state], effect:[entity_id,state], claim_id:id}. "
+                                "The timeline supplies the times.")
+                continue
             entity, state = ref
             row = rows.get(entity, {}) if isinstance(rows, dict) else {}
             if not isinstance(row, dict) or row.get("visible", True) is not True:
