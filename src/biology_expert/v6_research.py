@@ -321,6 +321,15 @@ def _infrastructure_failures(errors):
     )
 
 
+def _timed_out_search(errors):
+    """An exhausted transport budget carries no evidence about the subject."""
+    return bool(errors) and all(
+        any(marker in (str(row.get("error", "")) + " " + str(row.get("reason", ""))).casefold()
+            for marker in ("timeout", "timed out", "time budget exhausted"))
+        for row in errors
+    )
+
+
 def _claim_id(value):
     return value.strip().casefold()
 
@@ -840,6 +849,9 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Fal
                 attempted_urls.update(urls)
                 tried_queries.update(map(_query_key, searches))
                 tried_proposals.update((_query_key(query), tier) for query in _queries(proposal))
+                if not new and _timed_out_search(failures):
+                    event("research_evidence", "TIER_TIMEOUT", {"round": index, "tier": tier, "errors": failures})
+                    continue
                 if not new and _infrastructure_failures(failures):
                     unreachable.add(tier)
                     event("research_evidence", "UNREACHABLE_TIER", {

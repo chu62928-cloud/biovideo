@@ -111,3 +111,12 @@ def test_coverage_can_use_semantics_only_with_a_bound_quote():
             return {"supported": [{"term": "appearance", "claim_id": "c", "quote": quote}]}
         assert _check_request_coverage({"decision": "PASS"}, draft, "Compare appearance",
                                        lambda *args: None, 0, ask)["decision"] == expected
+
+
+def test_transient_search_timeout_is_distinct_from_empty_results():
+    from biology_expert.v6_research import _timed_out_search
+
+    timeouts = [{"error": "ReadTimeout"}, {"error": "TimeoutError", "reason": "time budget exhausted"}]
+    assert _timed_out_search(timeouts)
+    assert not _timed_out_search([])
+    assert not _timed_out_search(timeouts + [{"reason": "no relevant passages"}])
