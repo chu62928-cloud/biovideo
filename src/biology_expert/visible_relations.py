@@ -6,6 +6,17 @@ import numpy as np
 from scipy import ndimage as ndi
 
 
+KINDS = ("terminal_inside", "boundary_follows")
+CAPABILITIES = (
+    "visible_relations measures " + " or ".join(KINDS) + " on flat diagram frames. "
+    "Supply distinct source and target palette entity names, target component count (targets), "
+    "and start/end in seconds. boundary_follows also needs side. "
+    "Assess changes of shape, movement and other functional observations "
+    "through the visible action, entity timeline and independent visual review. "
+    "A functional dependency does not imply geometric contact or separation."
+)
+
+
 def contract_error(rows, guide, duration):
     if not isinstance(rows, list) or len(rows) > 12:
         return "expected up to twelve visible relations"
@@ -16,13 +27,13 @@ def contract_error(rows, guide, duration):
         if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip() or row["id"] in seen:
             return "expected a unique visible relation id"
         seen.add(row["id"])
+        if row.get("kind") not in KINDS:
+            return f"unsupported visible relation {row.get('kind')!r}. {CAPABILITIES}"
         pair = [row.get(k) for k in ("source", "target")]
         if any(not isinstance(k, str) or k not in names or list(names.values()).count(names[k]) != 1 for k in pair) or pair[0] == pair[1]:
             return "expected distinct scoped source and target with unique palette colors"
         if type(row.get("targets")) is not int or not 1 <= row["targets"] <= 8:
             return "expected number of visible, separated target components (1 to 8)"
-        if row.get("kind") not in ("terminal_inside", "boundary_follows"):
-            return "unsupported visible relation"
         if row["kind"] == "boundary_follows" and row.get("side") not in ("bottom", "top", "left", "right"):
             return "expected a target boundary side"
         times = [row.get(k) for k in ("start", "end")]

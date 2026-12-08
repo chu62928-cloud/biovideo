@@ -33,7 +33,7 @@ def test_normalize_plan_backfills_opening_state_clears_gen_labels_and_design():
     checked = validate_plan(draft, FACTS, 18, scene_max_duration=6)
     assert draft == original
     pose = checked["scenes"][0]["states"][0]["visual_state"]
-    assert len(pose) <= 220 and opening.startswith(pose) and opening[len(pose)] == " "
+    assert pose == opening.strip()
     assert checked["scenes"][0]["observable_contract"]["initial_state"] == opening
     assert checked["scenes"][1]["diagram_labels"] == []
     assert "turns right" in checked["scenes"][1]["design"]
@@ -51,17 +51,17 @@ def test_normalize_plan_backfills_opening_state_clears_gen_labels_and_design():
 def test_validate_plan_collects_all_structural_errors_with_bounds():
     draft = proposal((6, 2, 5, 5))
     draft["scenes"][0]["states"][0]["start"] = 1
-    draft["scenes"][2]["states"][0]["visual_state"] = "x" * 221
+    draft["scenes"][2]["states"][0]["visual_state"] = 123
     with pytest.raises(PlanStructureError) as caught:
         validate_plan(draft, FACTS, 18, scene_max_duration=6)
     errors = caught.value.errors
     assert [(row["scene_id"], row["field"], row["got"]) for row in errors] == [
         ("scene_01", "states[0].start", 1), ("scene_02", "duration", 2),
-        ("scene_03", "states[0].visual_state", "221 chars"),
+        ("scene_03", "states[0].visual_state", 123),
     ]
     assert "start=0" in errors[0]["expected"]
     assert "[4, 6]" in errors[1]["expected"] and "GENERATIVE_VISUAL" in errors[1]["expected"]
-    assert "1–220 characters" in errors[2]["expected"]
+    assert "a nonempty pose description" in errors[2]["expected"]
 
 
 def test_validate_plan_duration_floor_by_modality():

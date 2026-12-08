@@ -12,7 +12,7 @@ from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation
 from .canvas_geometry import luminance
 from .state import digest
 from .relative_width import contract_error as width_error
-from .visible_relations import contract_error as visible_relation_error
+from .visible_relations import CAPABILITIES as VISIBLE_CAPABILITIES, contract_error as visible_relation_error
 from .scene_relations import RELATION_PROMPT, apply_relation_repair, relation_targets, validate_scene_relations
 from .v6_models import CAPS
 
@@ -21,7 +21,6 @@ DIAGRAM = "PROGRAMMATIC_DIAGRAM"
 ROUTES = {GENERATIVE, DIAGRAM}
 SCENE_COUNTS = range(3, 6)
 MIN_SCENE_DURATION = {DIAGRAM: 3, GENERATIVE: 4}
-MAX_POSE_LENGTH = 220
 
 DIAGRAM_CLARITY = """Causal bridge: visibly distinguish the relevant cause or condition
 before the functional flow and state response; use continuous, directional evidence for
@@ -361,16 +360,6 @@ def _number(value):
     return type(value) in (int, float) and (type(value) is int or isfinite(value))
 
 
-def _opening_excerpt(opening):
-    opening = opening.strip()
-    if len(opening) <= MAX_POSE_LENGTH:
-        return opening
-    excerpt = opening[:MAX_POSE_LENGTH]
-    if not opening[MAX_POSE_LENGTH].isspace():
-        excerpt = re.sub(r"\S+$", "", excerpt)
-    return excerpt.rstrip()
-
-
 def _normalize_scene(scene, scene_id):
     if not isinstance(scene, dict):
         return scene, []
@@ -387,11 +376,8 @@ def _normalize_scene(scene, scene_id):
         if isinstance(states, list) and states and isinstance(states[0], dict) and _text(opening):
             pose = states[0].get("visual_state")
             if pose is None or (isinstance(pose, str) and not pose.strip()):
-                excerpt = _opening_excerpt(opening)
-                if excerpt:
-                    scene["states"] = [states[0] | {"visual_state": excerpt}, *states[1:]]
-                    record("states[0].visual_state", "backfilled_and_truncated" if excerpt != opening.strip()
-                           else "backfilled_from_initial_state")
+                scene["states"] = [states[0] | {"visual_state": opening.strip()}, *states[1:]]
+                record("states[0].visual_state", "backfilled_from_initial_state")
         design = scene.get("design")
         if design is None or (isinstance(design, str) and (len(design.strip()) < 15 or design.strip() in ROUTES)):
             if _text(opening) and _text(action):
@@ -645,15 +631,15 @@ def _normalize_plan(value, bounds=None, ceiling=10):
     return value | {"scenes": scenes, "entity_style_guide": guide}, changes + palette_changes
 
 
-def _check_states(scene, duration, report, *, opening_backfilled=False):
+def _check_states(scene, duration, report):
     states = scene.get("states")
     if not isinstance(states, list) or not 1 <= len(states) <= 4:
         report("states", _count(states), "1–4 condition states")
     contract = scene.get("observable_contract")
     if isinstance(contract, dict):
         opening = contract.get("initial_state")
-        if not _text(opening) or (len(opening.strip()) > MAX_POSE_LENGTH and not opening_backfilled):
-            report("observable_contract.initial_state", _length(opening), "1–220 characters")
+        if not _text(opening):
+            report("observable_contract.initial_state", _length(opening), "a nonempty pose description")
     if not isinstance(states, list):
         return {}
     seen, ranges = set(), {}
@@ -673,8 +659,8 @@ def _check_states(scene, duration, report, *, opening_backfilled=False):
             seen.add(name)
         if not _text(label) or len(label.strip()) > 48:
             report(f"{path}.condition_label", _length(label), "1–48 characters")
-        if not _text(pose) or len(pose.strip()) > MAX_POSE_LENGTH:
-            report(f"{path}.visual_state", _length(pose), "1–220 characters")
+        if not _text(pose):
+            report(f"{path}.visual_state", _length(pose), "a nonempty pose description")
         start_in_range = _number(start) and start >= 0 and (duration is None or start < duration)
         if not start_in_range or (previous is not None and start != previous):
             expected = f"condition state start={previous}" if previous is not None else (
@@ -699,9 +685,8 @@ def validate_states(scene, duration, scene_id=None):
     errors = []
     report = _reporter(errors, scene_id)
     if not isinstance(scene.get("observable_contract"), dict):
-        report("observable_contract.initial_state", None, "1–220 characters")
-    _check_states(scene, duration, report,
-                  opening_backfilled=any(row["field"] == "states[0].visual_state" for row in changes))
+        report("observable_contract.initial_state", None, "a nonempty pose description")
+    _check_states(scene, duration, report)
     if errors:
         raise PlanStructureError(errors)
     return scene["states"]
@@ -827,7 +812,6 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
                          f"at least {min_possible} and at most {max_possible} seconds with these scenes, "
                          f"which must intersect the requested [{minimum}, {maximum}] seconds")
     known = {claim["id"] for claim in facts["claims"]}
-    backfilled = {item["scene_id"] for item in normalizations if item["field"] == "states[0].visual_state"}
     covered, routes, timeline = set(), set(), []
     durations = []
     start = 0
@@ -878,7 +862,7 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
                 report(field, scene.get(field), "nonempty text")
 
         span = duration if _number(duration) and duration > 0 else None
-        ranges = _check_states(scene, span, report, opening_backfilled=sid in backfilled)
+        ranges = _check_states(scene, span, report)
         timed = _check_captions(scene.get("captions"), ranges, scene.get("states"), span, report)
         labels = scene.get("diagram_labels", [])
         if not isinstance(labels, list) or len(labels) > 5:
@@ -1053,7 +1037,7 @@ Each scene needs at least one state, partitioning all time from zero to full len
 with exact boundaries, no holes or overlap. Write the opening pose once as
 observable_contract.initial_state and omit visual_state from the first state; the
 system copies it to that state. If supplied, both fields must describe the same
-static opening pose in meaning. Limit every pose description to 220 characters.
+static opening pose in meaning. Describe only the landmarks and states needed to render and review the pose.
 Describe only what is already visible at the start of each state. Write captions
 with text and state_id only, omitting start and end. The system uses the referenced
 state interval, splitting shared windows sequentially. Omit state_id only for a
@@ -1136,7 +1120,8 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         max_calls, max_structure_retries, max_semantic_reviews = 18, 8, 5
     while attempt + semantic_reviews + 2 <= max_calls:
         attempt += 1
-        context = {"task": task, "facts": facts, "timing": timing, "feedback": feedback}
+        context = {"task": task, "facts": facts, "timing": timing, "feedback": feedback,
+                   "visible_measurement_capabilities": VISIBLE_CAPABILITIES}
         if event_references:
             context["verified_source_events"] = [{k: r[k] for k in ("claim_id", "event", "seconds", "source")}
                                                  for r in event_references]
@@ -1306,7 +1291,7 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
         audit_context = {"task": audit_task, "fact_sheet": facts, "current_proposal": storyboard, **quota}
         if morphology_reference:
             audit_context["visual_morphology_reference"] = morphology_reference
-        raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\nThe continuity_from_scene_id field is a generated-video input frame pointer. An adjacent diagram inherits subject states via entity_states. Evaluate diagram cuts using the prior ending and next opening only. A null generated-video pointer on diagrams is required. When blockers can be fixed locally, include repair_targets:[{issue:1-based blocker index,scene_id,field}] covering each blocker. Choose field exclusively from " + ", ".join(sorted(FIELDS | {"observable_contract." + k for k in CONTRACT})) + ". Only cite frozen claims. Include each dependent field that needs correction. For global replanning omit targets.\nReject unsupported allowed_projection exceptions. Use renderer_evidence when present. Relative width is measured directly on rendered pixels for either backend; it does not require compiler-bound contours.  If a diagram depends on visible branch entry or a shared interface that fits the visible_relations schema, require its declaration; do not accept a visual claim with no measurable relation. A required contact or separation measurement needs compiler-bound contours; flag a conflicting freeform or generated route. Distinguish required scientific relationships from an arbitrary drafting choice. The subject must be recognizable from its identifying landmarks without reading the labels. Flag a route mismatch that prevents the stated teaching goal; request a feasible representation or split complementary goals across shots while retaining every fact. For separately narrated cause and effect, compare causal_links with the claims, captions and actual entity-state times. Flag missing drivers or omitted links for causal steps that need to be visibly distinguished. Evaluate whether recognizable geometry or measurable precision is the teaching objective; require a feasible renderer and explicit route reason." + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
+        raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\n" + VISIBLE_CAPABILITIES + "\nThe continuity_from_scene_id field is a generated-video input frame pointer. An adjacent diagram inherits subject states via entity_states. Evaluate diagram cuts using the prior ending and next opening only. A null generated-video pointer on diagrams is required. When blockers can be fixed locally, include repair_targets:[{issue:1-based blocker index,scene_id,field}] covering each blocker. Choose field exclusively from " + ", ".join(sorted(FIELDS | {"observable_contract." + k for k in CONTRACT})) + ". Only cite frozen claims. Include each dependent field that needs correction. For global replanning omit targets.\nReject unsupported allowed_projection exceptions. Use renderer_evidence when present. Relative width is measured directly on rendered pixels for either backend; it does not require compiler-bound contours.  If a diagram depends on visible branch entry or a shared interface that fits the visible_relations schema, require its declaration; do not accept a visual claim with no measurable relation. A required contact or separation measurement needs compiler-bound contours; flag a conflicting freeform or generated route. Distinguish required scientific relationships from an arbitrary drafting choice. The subject must be recognizable from its identifying landmarks without reading the labels. Flag a route mismatch that prevents the stated teaching goal; request a feasible representation or split complementary goals across shots while retaining every fact. For separately narrated cause and effect, compare causal_links with the claims, captions and actual entity-state times. Flag missing drivers or omitted links for causal steps that need to be visibly distinguished. Evaluate whether recognizable geometry or measurable precision is the teaching objective; require a feasible renderer and explicit route reason." + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
         audit = _grade_plan_audit(raw_audit)
         conflicts = renderer_measurement_conflicts(storyboard)
         if conflicts:
