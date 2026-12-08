@@ -107,3 +107,17 @@ def test_conventions_reach_independent_review(tmp_path,monkeypatch):
     for name,plugin in ArchetypeRegistry().capability_manifest().items():
         services.review({"contract":{"archetype":name}},{"video_path":str(tmp_path/"v.mp4"),"l0_report_json":'{"metrics":{}}'})
         assert captured["visual_conventions"]==plugin["visual_conventions"] and plugin["visual_conventions"]
+
+
+def test_dense_transfer_counted_in_decoded_frames(tmp_path):
+    ir=field("selective_membrane")
+    solute=ir["species"][0]
+    solute.update(initial_counts={"left":28,"right":4},final_counts={"left":18,"right":14})
+    ir["species"]=[solute]
+    scene=dict(scene_id="dense",duration=2,title="Transfer",captions=[])
+    code=spatial_gradient.compile_ir(ir,scene,tmp_path,SimpleNamespace(relative=str))
+    report=spatial_gradient.audit(code.render(tmp_path),code.registry)
+    assert report["passed"],report
+    solute["color"]=ir["regions"][0]["tint_color"]
+    with pytest.raises(ValueError,match="difference"):
+        spatial_gradient.validate(ir)

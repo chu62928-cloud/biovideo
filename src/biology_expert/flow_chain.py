@@ -10,7 +10,7 @@ return {archetype:"flow_chain", nodes:[{id,entity_name,role_label,visual_kind}],
 edges:[{from,to,edge_type,start_frac,end_frac,initial_state?}], node_events:[{node_id,start_frac}]}.
 initial_state is an optional per-edge field ("hidden"|"dim"|"visible"), NEVER a top-level key. For each edge require start_frac < end_frac even for concurrent activations. Use the duration of the reveal state for the activation interval. Convert every explicit state boundary into fractions of scene duration. An empty connector opening must last through the entire specified hold. Activate concurrent role labels together at their state boundary. Use the frozen scene's display order, English names, timing and relations. visual_kind is
 organism or symbol. role_label is empty unless the scene asks for it. A node event reveals
-its role label and keeps it visible. Include one event per nonempty role. edge_type is
+its role label and keeps it visible. Include exactly one node_event per nonempty role_label. Set role_label="" if that role is not revealed within this shot; a start_frac of 1.0 has no visible frame. Each included node must participate in a supported relation. edge_type is
 energy, matter, signal or inhibition. initial_state is hidden (default) or dim for a placeholder or visible for an inherited complete edge. Edges remain visible after their activation.
 Supply no coordinates. For other mechanisms use the other diagram archetypes below.
 """

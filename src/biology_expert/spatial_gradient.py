@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import random
+import re
 
 import cv2
 import numpy as np
@@ -92,6 +93,13 @@ def validate(ir):
                 c.add(active and before!=after and all(r.get("net_flux_direction")==direction for _,r in active)
                       and abs(2*after-start)<abs(2*before-start),
                       f"{path}: left count went {before}->{after}; net_flux_direction={[r.get('net_flux_direction') for _,r in active]}")
+    for path, row in species:
+        for region_path, region in regions:
+            colors = [row.get("color"), region.get("tint_color")]
+            if all(isinstance(color,str) and re.fullmatch("#[0-9a-fA-F]{6}",color) for color in colors):
+                rgb, background = (bytes.fromhex(color[1:]) for color in colors)
+                contrast = max(abs(a-b) for a,b in zip(rgb,background))
+                c.add(contrast>=75, f"{path}.color and {region_path}.tint_color need channel difference >=75; got {contrast}")
     c.labels(ir,ids)
     c.raise_if_any(NAME)
     return ir
@@ -110,6 +118,12 @@ def compile_ir(ir,scene,folder,ctx):
     barrier=ir["barrier"]
     objects.append(barrier|dict(role="barrier",slot=[450,526,830,610]))
     mode=ir["field_mode"]
+    # Reserve both endpoints of every crossing before allocating stationary slots.
+    grid=[(32+32*column,244+32*row) for column in range(13) for row in range(8)]
+    used={-1:set(),1:set()}
+    crossings=iter(grid)
+    core=sorted(((x,y) for x in range(-5,6) for y in range(-3,4)),
+                key=lambda xy:(xy[0]**2+xy[1]**2,xy))
     for k,s in enumerate(ir["species"]):
         objects.append(s|dict(role="species",slot=([60,526,430,610] if k==0 else [850,526,1220,610])))
         counts=s["initial_counts"]
@@ -122,20 +136,27 @@ def compile_ir(ir,scene,folder,ctx):
             if mode=="equilibrium_exchange" and s["permeant"] and i in (0,left):
                 dest=-side
             if mode=="open_medium":
-                angle=i*2.39996
-                radius=math.sqrt(i/max(1,n-1))
-                start=[640+53*radius*math.cos(angle),356+47*radius*math.sin(angle)]
-                end=[640+360*radius*math.cos(angle),356+115*radius*math.sin(angle)]
+                # Interleave species near the origin and expand the field horizontally.
+                rank=sum(min(i,sum(other["initial_counts"].values())) for other in ir["species"])
+                rank+=sum(i<sum(other["initial_counts"].values()) for other in ir["species"][:k])
+                x,y=core[rank]
+                start=[640+28*x,356+28*y]
+                end=[640+80*x,356+38*y]
+            elif side!=dest:
+                distance,y=next(crossings)
+                used[side].add((distance,y))
+                used[dest].add((distance,y))
+                start=[640+side*distance,y]
+                end=[640+dest*distance,y]
             else:
-                # Keep two disjoint exchange lanes per species near the membrane.
-                index=i if side<0 else i-left
-                x=640+side*(95+(index%6)*49)
-                y=top+30+(index//6)*34+k*16
-                if side!=dest:
-                    y=top+55+(index%8)*19+k*9 if mode!="equilibrium_exchange" else (340 if side<0 else 415)+k*18
-                start=[x,y]
-                end=[640+dest*abs(x-640),y]
-            tracks.append(dict(species=s["id"],start=start,end=end,phase=rng.uniform(0,2*math.pi)))
+                start=end=None
+            tracks.append(dict(species=s["id"],start=start,end=end,side=side,phase=rng.uniform(0,2*math.pi)))
+    available={side:iter([slot for slot in grid if slot not in occupied]) for side,occupied in used.items()}
+    for track in tracks:
+        if track["start"] is None:
+            side=track["side"]
+            distance,y=next(available[side])
+            track["start"]=track["end"]=[640+side*distance,y]
     geometry=dict(objects=objects,ir=ir,field_mode=mode,tracks=tracks,barrier_x=640,
                   phases=ir["phases"],expected_counts={s["id"]:{"start":s["initial_counts"],"end":s["final_counts"]} for s in ir["species"]},
                   paired_crossings=sum(t["start"][0]<640<t["end"][0] for t in tracks) if mode=="equilibrium_exchange" else 0)
@@ -201,7 +222,7 @@ def audit(video,r):
             n=sum(s["initial_counts"].values())
             passed=all(len(q)>0 for q in points)
             counts=[int(sum(q[:,0]<640)) for q in points]
-            metrics={"left_counts":counts}
+            metrics={"left_counts":counts,"total_counts":[len(q) for q in points],"expected_total":n}
             if passed and ir["field_mode"]=="open_medium":
                 spread=[float(np.std(q[:,0])) for q in points]
                 core=[bool(np.any(((q[:,0]-640)/54)**2+((q[:,1]-356)/48)**2<1)) for q in points]

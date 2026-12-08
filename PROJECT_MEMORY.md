@@ -431,3 +431,10 @@ Fresh batch batch-validation-6e4vlc8o. Each topic produced two scenes. Food chai
 
 
 Producer follow-up: the first four failed draft saves per wake-up have a separate allowance. Further failures count toward the normal budget. Successful saves echo storyboard and event windows. L0-passed candidates are submitted directly to L1 when the per-scene Qwen review quota permits, including at the last step. Offline regression covered 467 cases. Five rendering tests required a serial rerun after parallel execution failures. No new live batch in this follow-up.
+
+
+## Particle rendering and visual-convention verification
+
+Batch surgical-validation-co2j1oda. Shared grid slots and color validation passed all three archived diffusion first-shot L0 replays; 32 particles were recovered at each endpoint, with temporary merges during transport. The director and critic now give the registered cover abstraction explicit priority. Previous flow validation errors were two missing role activations, two starts at 1.0 and an unconnected subject. Sandboxed test subprocesses already use isolated working directories; concurrent launches share a UID process limit and are now serialized during parallel tests. Four pytest shards passed 468 tests without retries.
+
+Three fresh lessons, two scenes each, all scenes reached L0 PASS. Food chain scene 2 alone passed L1. Food and blink returned RESUMABLE with revised candidates pending review. Diffusion scene 1 review returned malformed output, with the scene quota exhausted on official resume. Scene 2 was returned for insufficient visible random movement. No released movie; the 12-topic benchmark remains gated. Known tokens food 137607, blink 144341, diffusion 136828. No Harness changes.
