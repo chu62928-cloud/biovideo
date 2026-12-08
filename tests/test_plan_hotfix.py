@@ -12,7 +12,7 @@ TASK = {"request": "Explain the mechanism.", "duration": 18, "backend": "auto"}
 
 def proposal():
     scene = {
-        "title": "Movement", "design": "A moving subject", "modality_route": DIAGRAM, "duration": 6,
+        "title": "Movement", "design": "A moving subject", "archetype": "unsupported", "unsupported_reason": "Fixture requires custom geometry", "modality_route": DIAGRAM, "duration": 6,
         "observable_contract": {"claim_ids": ["fact"], "initial_state": "An object rests on the left.",
                                 "visible_action": "It moves right.", "end_state": "It rests on the right.",
                                 "forbidden_errors": ["Wrong direction"]},
@@ -87,6 +87,7 @@ def test_plan_decouples_structural_and_semantic_retries():
 
 def test_plan_revision_preserves_generative_macro_modality():
     data = proposal()
+    data["scenes"][0]["archetype"] = None
     data["scenes"][0]["modality_route"] = GENERATIVE
     audit_count = 0
 

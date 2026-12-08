@@ -116,7 +116,8 @@ neutral structure or substance names that remain valid throughout every stage.
 Reject result-state adjectives that only apply after a transition and directional action phrases
 that duplicate the condition bar or captions. Keep such wording in timed overlays."""
 
-PLAN_AUDIT = """Review only the current_proposal against the request and frozen facts.
+PLAN_AUDIT = """Honor registered parameterized geometry over legacy freeform shape heuristics. A measurable schematic of organ motion using a matching registered mechanism is sufficient when the request does not require natural footage. Macro scale alone does not require a natural-video shot. Check every programmatic scene against the registered capability manifest. Return REVISE if a supported mechanism is declared unsupported or freeform, or if the chosen plugin cannot express the required visible changes.
+Review only the current_proposal against the request and frozen facts.
 Return JSON {decision:PASS|REVISE, blocker_issues:[string], minor_notes:[string], repair_targets:[{issue:1,scene_id:"scene_01",field:"captions"}]}. For a localized defect list its target fields; use [] for global redesign or PASS.
 Identify each real blocker by scene ID or missing required shot. Return PASS when
 blocker_issues is empty, even with minor_notes. Do not require optional material.
@@ -147,7 +148,7 @@ layout guidance. Assess meaningful causal order, not exact timing phrasing.
 PLAN_AUDIT += "\n" + DIAGRAM_LABEL_POLICY + "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
 This is a mandatory rejection criterion. If any PROGRAMMATIC_DIAGRAM depicts
 natural macro posture change or mixes it with a microscopic mechanism, return
-REVISE and direct a split. Also return REVISE if a required macro change has no dedicated
+REVISE and direct a split. Also return REVISE if natural appearance is itself required and has no dedicated
 generated shot, or if a microscopic mechanism is assigned to GENERATIVE_VISUAL without an
 evidence-backed renderer fallback supplied by the runtime. For an evidenced fallback check
 whether the exact frozen action is independently verifiable from the generated footage.
@@ -836,6 +837,8 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             report_board("duration_capacity", len(scenes),
                          f"at least {min_possible} and at most {max_possible} seconds with these scenes, "
                          f"which must intersect the requested [{minimum}, {maximum}] seconds")
+    from .harness.archetypes import ArchetypeRegistry
+    registered = set(ArchetypeRegistry().plugins)
     known = {claim["id"] for claim in facts["claims"]}
     covered, routes, timeline = set(), set(), []
     durations = []
@@ -848,6 +851,14 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             report("scene", scene, "an object")
             continue
         route = scene.get("modality_route")
+        archetype = scene.get("archetype")
+        if route == DIAGRAM:
+            if not isinstance(archetype,str) or archetype not in registered | {"unsupported"}:
+                report("archetype", archetype, f"one of {sorted(registered)} or unsupported with unsupported_reason")
+            elif archetype == "unsupported" and not _text(scene.get("unsupported_reason")):
+                report("unsupported_reason", scene.get("unsupported_reason"), "required missing rendering capability")
+        elif route == GENERATIVE and archetype is not None:
+            report("archetype", archetype, "null or omitted on natural video")
         valid_route = isinstance(route, str) and route in ROUTES
         if not valid_route:
             report("modality_route", route, f"one of {sorted(ROUTES)}")
@@ -927,6 +938,13 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             ):
                 report("allowed_projection", permitted, "distinct scoped foreground and background entities, reason and valid scene seconds")
         if route == DIAGRAM and isinstance(contract, dict):
+            if isinstance(archetype,str) and archetype in registered:
+                authored = contract.get("presentation", {})
+                canonical = {"simultaneous_panels":1, "renderer":"compiled", "spanning_entities":[]}
+                if not isinstance(authored,dict) or any(authored.get(k,v)!=v for k,v in canonical.items()):
+                    report("observable_contract.presentation", authored, "one compiled panel with no spanning entities")
+                contract = contract | {"presentation":canonical}
+                scene = scene | {"observable_contract":contract}
             presentation, problem = diagram_presentation(scene, scoped_guide)
             if problem:
                 report("observable_contract.presentation", contract.get("presentation"), problem)
@@ -950,6 +968,7 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         if len(errors) != previous_errors:
             continue
         timeline.append({
+            **({"unsupported_reason":scene["unsupported_reason"]} if archetype=="unsupported" else {}),
             **({"archetype":scene["archetype"]} if isinstance(scene.get("archetype"),str) else {}),
             **{key: scene[key] for key in ("title", "design", "modality_route", "duration", "observable_contract")},
             **({"diagram_labels": labels} if "diagram_labels" in scene else {}),
@@ -1021,10 +1040,16 @@ def _grade_plan_audit(response):
 
 
 def plan(task, facts, ask, event=None, *, morphology_reference=(), event_references=()):
+    from .harness.archetypes import ArchetypeRegistry
+    manifest = ArchetypeRegistry().capability_manifest()
     prompt = """Build a storyboard using only frozen claims. Follow facts.lesson_scope when supplied: depict given conditions as established at the opening and finish at the requested endpoint. Return JSON {entity_style_guide:[{entity,geometry,color,layer_order?}],scenes:[{
-title, design, duration, modality_route, visual_scale?, view_mode?, route_reason, diagram_labels:[string],
+title, design, duration, modality_route, archetype, unsupported_reason?, visual_scale?, view_mode?, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
+For PROGRAMMATIC_DIAGRAM select a registered archetype for every scene; only if a necessary capability is absent, use unsupported with a precise unsupported_reason. For GENERATIVE_VISUAL omit archetype or set null.
+Available capabilities: """ + str(manifest) + """
+Select the simplest registered mechanism that directly shows the requested observable change. When one mechanism can carry the whole lesson, keep that archetype and the same subjects through all scenes, including setup and recap. Treat upstream triggers and downstream effects as timed auxiliary cues or captions; do not invent separate signal-path, molecular machinery or natural footage scenes for context. A schematic observation of the target in a fixed view can use an anatomical parameterized plugin. Choose natural video for a required natural observation. When the previous shot already reached its endpoint, the next shot inherits that endpoint in its initial_state, first visible_state, entities and caption. Represent an ongoing process at that endpoint with a new observation of its motion; avoid replaying the preceding approach. Use each plugin's actual input vocabulary to constrain visible commitments.
+Prefer a single compiled panel. Start with the initial state and animate the mechanism, using timed labels for context. Avoid decorative panels or separate gauges. Use short English entity names and put teaching roles in role or labels. For registered shots set presentation={simultaneous_panels:1,renderer:"compiled",spanning_entities:[]}.
 When a teaching claim requires an increase or decrease in horizontal size across two states of one subject in a comparable view, declare observable_contract.relative_width with subject, reference (another identifiable structure of stable size), direction (increase or decrease), start and end in scene seconds. Use only for two visibly resolvable widths. Set fixed_framing=true when the reference must retain its on-screen size and viewpoint. Set monotonic=true when a one-way change throughout the interval matters. Split multi-phase responses into distinct shots when needed.
 For a flat diagram whose educational goal requires a connected branching path entering each depicted
 region, or an interface that must follow a visible region boundary, declare observable_contract.visible_relations.
@@ -1133,8 +1158,7 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
                "The flow compiler supports rigid nodes, four directed edge types, hidden or dim initial edges and role labels. "
                "Build within these primitives. Limit the lesson to the request. Explicit omissions in allowed_simplifications "
                "exclude those mechanisms and their entities from all shots.")
-    from .harness.archetypes import ArchetypeRegistry
-    prompt += "\nFor supported diagram shots set scene.archetype to the registered name. Current capabilities: " + str(ArchetypeRegistry().capability_manifest())
+
     prompt += "\n" + RELATION_PROMPT + "\n" + SPECIMEN_GUIDANCE + "\n" + MODALITY_BUDGET_GUIDANCE
     prompt += """
 For a new causal sequence author the timed entity events first. On each effect event add
@@ -1165,6 +1189,16 @@ no dependency is needed."""
               "max_scene_duration": ceiling, "total_duration": task["duration"]}
     if duration_range is not None:
         timing["duration_range"] = duration_range
+    primary = None
+    if task.get("engine") == "v6" and not require_mixed:
+        selected = ask("lesson_archetype", "Choose ONE registered archetype if it can show the requested observable goal throughout the lesson. Consider timed auxiliary cues and explanatory captions for supporting facts. Return {archetype:name_or_null,reason:string}. Choose null for natural observation or essential mixed mechanisms.", {"request":task["request"],"capabilities":manifest})
+        primary = selected.get("archetype")
+        if primary is not None and primary not in manifest:
+            raise ValueError("Unknown primary lesson archetype")
+        if primary:
+            task = task | {"backend":"manim"}
+            timing = timing | {"max_generative_scenes":dict.fromkeys(allowed_counts,0)}
+            prompt += f"\nThe director selected {primary} to show the requested mechanism throughout this lesson. Use this archetype and PROGRAMMATIC_DIAGRAM in each scene. Convey supporting facts in captions or auxiliary cues. Omit optional layer_order unless needed."
     feedback, last_valid_proposal, last_invalid_proposal, previous_hash = None, None, None, None
     scoped = []
     semantic_feedback = None
@@ -1315,6 +1349,10 @@ coherent, explain the dependency in replan_reason.""",
             storyboard = _validate_normalized_plan(normalized, normalizations, facts, task["duration"],
                                                   task["backend"], ceiling, require_mixed=require_mixed, budget_config=limits,
                                                   duration_range=duration_range)
+            if primary:
+                mismatch = [s for s in storyboard["scenes"] if s.get("archetype") != primary]
+                if mismatch:
+                    raise PlanStructureError([{"scene_id":s["scene_id"],"field":"archetype","got":s.get("archetype"),"expected":primary} for s in mismatch])
         except PlanStructureError as error:
             if causal_state_scope(error.errors):
                 max_structure_retries = max(max_structure_retries, 5)
@@ -1374,7 +1412,9 @@ coherent, explain the dependency in replan_reason.""",
         maximum = storyboard["max_generative_scenes"]
         quota = {"current_generative_scenes": current, "max_generative_scenes": maximum,
                  "remaining_generative_slots": max(0, maximum - current)}
-        audit_context = {"task": audit_task, "fact_sheet": facts, "current_proposal": storyboard, **quota}
+        audit_context = {"capability_manifest":manifest, "task": audit_task, "fact_sheet": facts, "current_proposal": storyboard, **quota}
+        if primary:
+            audit_context["primary_archetype"] = primary
         if morphology_reference:
             audit_context["visual_morphology_reference"] = morphology_reference
         raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\nCheck each shot against the request spans in fact_sheet.lesson_scope. Check that any depicted onset was requested and the final outcome stays within the endpoint.\n" + SPECIMEN_GUIDANCE + "\n" + VISIBLE_CAPABILITIES + "\nThe continuity_from_scene_id field is a generated-video input frame pointer. An adjacent diagram inherits subject states via entity_states. Evaluate diagram cuts using the prior ending and next opening only. A null generated-video pointer on diagrams is required. When blockers can be fixed locally, include repair_targets:[{issue:1-based blocker index,scene_id,field}] covering each blocker. Choose field exclusively from " + ", ".join(sorted(FIELDS | {"observable_contract." + k for k in CONTRACT})) + ". Only cite frozen claims. Include each dependent field that needs correction. For global replanning omit targets.\nReject unsupported allowed_projection exceptions. Use renderer_evidence when present. Relative width is measured directly on rendered pixels for either backend; it does not require compiler-bound contours.  If a diagram depends on visible branch entry or a shared interface that fits the visible_relations schema, require its declaration; do not accept a visual claim with no measurable relation. A required contact or separation measurement needs compiler-bound contours; flag a conflicting freeform or generated route. Distinguish required scientific relationships from an arbitrary drafting choice. The subject must be recognizable from its identifying landmarks without reading the labels. Flag a route mismatch that prevents the stated teaching goal; request a feasible representation or split complementary goals across shots while retaining every fact. For separately narrated cause and effect, compare causal_links with the claims, captions and actual entity-state times. Flag missing drivers or omitted links for causal steps that need to be visibly distinguished. Evaluate whether recognizable geometry or measurable precision is the teaching objective; require a feasible renderer and explicit route reason." + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)

@@ -13,7 +13,7 @@ def proposal(durations=(3, 5, 5, 5)):
         "entity_style_guide": [{"entity": "Structure", "geometry": "Oval", "color": "#FFFFFF"}],
         "scenes": [{
             "title": "Turning", "design": "The visible structure rotates in place.",
-            "modality_route": GENERATIVE if index == 1 else DIAGRAM, "duration": seconds,
+            "archetype": None if index == 1 else "unsupported", "unsupported_reason": "Fixture requires custom geometry", "modality_route": GENERATIVE if index == 1 else DIAGRAM, "duration": seconds,
             "observable_contract": {"claim_ids": ["c"], "initial_state": "The structure faces left",
                                     "visible_action": "The structure turns right", "end_state": "Faces right",
                                     "forbidden_errors": ["Motion in the wrong direction"]},

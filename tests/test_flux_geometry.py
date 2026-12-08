@@ -12,7 +12,7 @@ def test_plan_prompts_enforce_compartment_localization_solute_contrast_and_geome
     guide = [{"entity": "Contractile vesicle", "geometry": "Ellipse, 4 by 2, centered", "color": "#65C7E1"}]
     scene = {
         "title": "Contractile vesicle", "design": "Show fluid crossing the outlined interface.", "duration": 6,
-        "modality_route": DIAGRAM, "observable_contract": {
+        "archetype": "unsupported", "unsupported_reason": "Fixture requires custom geometry", "modality_route": DIAGRAM, "observable_contract": {
             "claim_ids": ["C1"], "initial_state": opening, "visible_action": "Fluid flows into the reservoir.",
             "end_state": "The reservoir contains more fluid.", "forbidden_errors": ["Empty source compartment"],
         },

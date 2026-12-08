@@ -22,7 +22,7 @@ def scene(route=GENERATIVE, claim="C1"):
     return {"scene_id": "scene_01", "duration": 6, "title": "A short lesson",
             "captions": [{"text": "First", "start": 0, "end": 3},
                          {"text": "Second", "start": 3, "end": 6}],
-            "design": "Geometry changes", "modality_route": route,
+            "design": "Geometry changes", "archetype": ("unsupported" if (route) == "PROGRAMMATIC_DIAGRAM" else None), "unsupported_reason": "Fixture requires custom geometry", "modality_route": route,
             "states": [{"state_id": "s1", "start": 0, "end": 6,
                         "condition_label": "Initial appearance", "visual_state": "before"}],
             "observable_contract": {"claim_ids": [claim], "initial_state": "before",

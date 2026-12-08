@@ -16,7 +16,7 @@ def test_budget_aware_generative_scene_cap_rejects_overallocation_and_allows_saf
                  "end_state": "Bent bundle", "forbidden_errors": ["Detached bundle"]},
              "states": [{"state_id": "s", "start": 0, "end": 5, "visual_state": pose,
                          "condition_label": "Initial"}], "captions": [{"text": "The bundle deflects."}]}
-    diagram = scene | {"modality_route": DIAGRAM}
+    diagram = scene | {"modality_route": DIAGRAM, "archetype": "unsupported", "unsupported_reason": "Hair bundle deformation"}
     proposal = {"entity_style_guide": [{"entity": title, "geometry": "Staggered parallel rods", "color": "#ABBBDD"}],
                 "scenes": [scene] * 4 + [diagram]}
     with pytest.raises(PlanStructureError, match=r"got 4.*expected <= 2.*wan_i2v_limit=4"):

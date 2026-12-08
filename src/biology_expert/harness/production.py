@@ -160,9 +160,19 @@ class LessonServices:
 def dispatch(lesson,board,facts):
     registry = ArchetypeRegistry()
     root = lesson.root
-    if not (root/"harness_state.sqlite").exists() and not all(
-            s.get("archetype") in registry.plugins for s in board["scenes"]):
+    diagrams = [s for s in board["scenes"] if s.get("modality_route")=="PROGRAMMATIC_DIAGRAM"]
+    if not diagrams:
         return None
+    gaps = [{"scene_id":s["scene_id"],"reason":s.get("unsupported_reason") or "Missing registered archetype"}
+            for s in diagrams if s.get("archetype") not in registry.plugins]
+    if len(diagrams)!=len(board["scenes"]):
+        gaps.append({"reason":"Combined natural-video and plugin assembly requires a mixed-route adapter"})
+    if gaps:
+        result = dict(task_state="RESUMABLE",release_status="CAPABILITY_GAP",release_approved=False,gaps=gaps)
+        save(root/"result.json",result)
+        return result
+    from ..preflight import preflight_env_check
+    preflight_env_check(root, lesson.task)
     services = LessonServices(lesson,facts)
     modules = [Path(__file__).with_name("archetypes.py"), *[Path(__file__).parents[1]/name for name in
                ("flow_chain.py","flow_scene.py","rigid_sprite.py","overlay_composer.py","parametric_scene.py","hinge_valve_aperture.py","spatial_gradient.py","flow_audit.py","scene_critic.py")]]

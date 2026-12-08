@@ -51,7 +51,7 @@ def test_planner_routes_micro_organic_deformation_to_programmatic_and_strips_mac
     for title, route, scale in [("Synaptic vesicle ion gradient with upper limb icon",scene_plan.DIAGRAM,None),
                                 ("Synaptic vesicle budding",scene_plan.DIAGRAM,micro),
                                 ("Upper limb posture",scene_plan.GENERATIVE,macro)]:
-        scenes.append({"title":title, "design":title, "duration":6,"modality_route":route,"visual_scale":scale,
+        scenes.append({"title":title, "design":title, "duration":6,"archetype": ("unsupported" if (route) == "PROGRAMMATIC_DIAGRAM" else None), "unsupported_reason": "Fixture requires custom geometry", "modality_route":route,"visual_scale":scale,
                        "observable_contract":{"claim_ids":["c1"],"initial_state":"At rest",
                        "visible_action":"Transitions","end_state":"Stable shape","forbidden_errors":["No reset"]},
                        "states":[{"state_id":"s1","start":0,"end":6,"condition_label":"Visible","visual_state":"At rest"}],

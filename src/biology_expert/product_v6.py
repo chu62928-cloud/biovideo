@@ -204,6 +204,8 @@ class LessonRun:
                     save(cache, finding)
                 else:
                     raise ValueError("Missing per-scene visual assessment")
+            except PermissionError:
+                raise
             except (ValueError, RuntimeError, OSError, APIError, requests.RequestException) as error:
                 self.state.event("planning_renderer_evidence", "UNMEASURED", {"reason": str(error)[:300]})
                 return context
@@ -393,6 +395,8 @@ observation is required or the schematic cannot demonstrate any original require
                 self.state.commit(sid, after | {"approved_cut_revision": binding})
                 board = proposal
                 self.state.event("diagram_switch", "ACCEPTED", binding, sid)
+            except PermissionError:
+                raise
             except (ValueError, RuntimeError, OSError, APIError, requests.RequestException) as error:
                 self.state.event("diagram_switch", "FAILED", {"reason": str(error)[:600]}, sid)
         return board
@@ -445,6 +449,8 @@ observation is required or the schematic cannot demonstrate any original require
                 original = load(self.root / visual["attempt"] / "evaluation.json")
                 try:
                     image = sample_sheet(self.root / original["video"], scene, folder / "route_frames.jpg")
+                except PermissionError:
+                    raise
                 except (ValueError, RuntimeError, OSError, TimeoutExpired) as error:
                     self.state.event("renderer_switch", "UNMEASURED", {"reason": str(error)[:400]}, sid)
                     continue
@@ -537,6 +543,8 @@ observation is required or the schematic cannot demonstrate any original require
                 self.state.commit(sid, after | {"approved_cut_revision": binding})
                 board = proposal
                 self.state.event("renderer_switch", "ACCEPTED", binding, sid)
+            except PermissionError:
+                raise
             except (ValueError, RuntimeError, OSError, APIError, requests.RequestException) as error:
                 self.state.event("renderer_switch", "FAILED", {"reason": str(error)[:600]}, sid)
         return board
@@ -816,6 +824,8 @@ observation is required or the schematic cannot demonstrate any original require
             context = scene_context(scene, facts) | {"repair_feedback": working.get("actionable_fix")}
             try:
                 supplement = research_scene_gap(folder, self.task, context, self.ask)
+            except PermissionError:
+                raise
             except (ValueError, RuntimeError, KeyError, OSError, APIError, requests.RequestException) as error:
                 supplement = {"passed": False, "review": {"reason": str(error)[:500]}}
             self.state.event("repair_route", "EVIDENCE_GAP", supplement["review"], sid)
@@ -1513,6 +1523,8 @@ observation is required or the schematic cannot demonstrate any original require
                 return self.save_candidate(scene, folder, {"passed": False, "checks": before["checks"],
                     "defect_category": before["defect_category"], "repair_validation": "NO_VISUAL_CHANGE",
                     "actionable_fix": str(error), "relation_observations": before.get("relation_observations", [])})
+            except PermissionError:
+                raise
             except (SyntaxError, ValueError, RuntimeError, OSError, KeyError, TimeoutExpired, APIError, requests.RequestException) as error:
                 category = "MORPHOLOGY" if scene["modality_route"] == GENERATIVE else "CODE"
                 return self.save_candidate(scene, folder, {
@@ -1707,6 +1719,8 @@ observation is required or the schematic cannot demonstrate any original require
                 "checks": l0["checks"] | result["checks"], "defect_category": result["defect_category"],
                 "actionable_fix": result.get("actionable_fix"),
             })
+        except PermissionError:
+            raise
         except (BudgetExhausted, ValueError, RuntimeError, OSError, APIError) as error:
             if program_fixes:
                 record.update(program_fixes=program_fixes, actionable_fix=" ".join(program_fixes))
@@ -1812,6 +1826,8 @@ observation is required or the schematic cannot demonstrate any original require
                 save(target / "approved_spec.json", spec)
                 self.register_entity_anchors(scene, spec, key, approval)
             self.state.event("continuity_keyframe", "PASS" if approval["passed"] else "FALLBACK", approval, sid)
+        except PermissionError:
+            raise
         except (ValueError, RuntimeError, OSError, APIError, requests.RequestException, TimeoutExpired) as error:
             self.state.event("continuity_keyframe", "FALLBACK", {"reason": str(error)[:400]}, sid)
             return None, None
@@ -1862,6 +1878,8 @@ observation is required or the schematic cannot demonstrate any original require
                 spec = self.compiler.compile(image_dir, scene, facts, feedback, phase="initial")
                 try:
                     key = self.wan.keyframe(scene, spec, image_dir)
+                except PermissionError:
+                    raise
                 except (WanError, requests.RequestException, OSError) as error:
                     rejected = load(image_dir / "rejected.json", {}) | {
                         "reason": str(error)[:500], **wan_error_details(error)}
@@ -1913,6 +1931,8 @@ observation is required or the schematic cannot demonstrate any original require
                     raise ValueError("Wan candidate failed duration, motion or continuity: " + str(metrics))
                 self.state.event("wan_i2v", "RENDERED", {"attempt": n, "metrics": metrics}, sid)
                 return "WAN_I2V", candidate
+            except PermissionError:
+                raise
             except (ValueError, WanError, RuntimeError, OSError, requests.RequestException) as error:
                 feedback = str(error)[:800]
                 rejected = load(attempt / "rejected.json", {}) | {

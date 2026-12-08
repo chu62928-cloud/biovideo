@@ -15,7 +15,7 @@ STYLE = [{"entity": "shape", "geometry": "circle", "color": "#FFFFFF"}]
 FACTS = {"claims": [{"id": "C1", "statement": "An entity moves during the process."}]}
 SCENE = {"scene_id": "scene_01", "duration": 6, "title": "State transition",
          "design": "Show the direction of transfer.",
-         "modality_route": "PROGRAMMATIC_DIAGRAM", "route_reason": "Clear explicit stages",
+         "archetype": "unsupported", "unsupported_reason": "Fixture requires custom geometry", "modality_route": "PROGRAMMATIC_DIAGRAM", "route_reason": "Clear explicit stages",
          "observable_contract": {"claim_ids": ["C1"], "initial_state": "Initial entity position",
              "visible_action": "The entity moves from left to right", "end_state": "Entity is on the right",
              "forbidden_errors": ["Incorrect direction"]},

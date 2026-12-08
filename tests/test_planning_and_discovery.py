@@ -13,7 +13,7 @@ FACTS = {"claims": [{"id": "C", "statement": "Filament sliding shortens fibers a
 def proposal(marker, durations=(6, 6, 6, 6)):
     return {"entity_style_guide": [{"entity": "Fiber", "geometry": "Parallel lines", "color": "#E2E8F0"}],
             "scenes": [{"title": marker, "design": "One visible change", "duration": seconds,
-                        "modality_route": GENERATIVE if index == len(durations)-1 else DIAGRAM,
+                        "archetype": None if index == len(durations)-1 else "unsupported", "unsupported_reason": "Fixture requires custom geometry", "modality_route": GENERATIVE if index == len(durations)-1 else DIAGRAM,
                         "observable_contract": {"claim_ids": ["C"], "initial_state": "At rest",
                                                 "visible_action": "Shortens", "end_state": "Shortened",
                                                 "forbidden_errors": ["Reverse motion"]},
@@ -35,7 +35,7 @@ def test_scene_plan_review_is_stateless_across_revisions():
             if index == 2:
                 assert "Draft A" not in json.dumps(context)
             return proposal(markers[index])
-        assert set(context) == {"task", "fact_sheet", "current_proposal", "current_generative_scenes",
+        assert set(context) == {"capability_manifest", "task", "fact_sheet", "current_proposal", "current_generative_scenes",
                                 "max_generative_scenes", "remaining_generative_slots"}
         assert context["remaining_generative_slots"] == (
             context["max_generative_scenes"] - context["current_generative_scenes"])
@@ -60,7 +60,7 @@ def test_scene_plan_flexible_slots_and_no_deferred_shot_evasion():
             assert context["timing"]["allowed_scene_counts"] == [4, 5]
             draft = proposal("Motion", (4, 5, 5, 5, 5) if reviews else (6, 6, 6, 6))
             if not reviews:
-                draft["scenes"][-1].update(design="reserved for a separate shot", modality_route=DIAGRAM)
+                draft["scenes"][-1].update(design="reserved for a separate shot", modality_route=DIAGRAM, archetype="unsupported")
             return draft
         reviews.append(context["current_proposal"])
         if reviews[-1]["scenes"][-1]["modality_route"] == DIAGRAM:

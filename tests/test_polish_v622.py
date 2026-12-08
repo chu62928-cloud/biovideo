@@ -36,7 +36,7 @@ def test_continuity_allows_earlier_non_adjacent_generative_scene():
     guide = [{"entity": "Capsule", "geometry": "Round outer contour with an inner rim", "color": "#BBDDEE"}]
     facts = {"claims": [{"id": "C1"}]}
     def scene(route):
-        return {"modality_route": route, "title": "Capsule", "design": "An intact capsule changes shape.",
+        return {"archetype": "unsupported" if route == diagram else None, "unsupported_reason": "Capsule bending", "modality_route": route, "title": "Capsule", "design": "An intact capsule changes shape.",
                 "duration": 5, "observable_contract": {"claim_ids": ["C1"], "initial_state": "Rounded capsule",
                 "visible_action": "Capsule bends", "end_state": "Bent capsule", "forbidden_errors": ["Gap disappears"]},
                 "states": [{"state_id": "s", "start": 0, "end": 5, "visual_state": "Rounded capsule",

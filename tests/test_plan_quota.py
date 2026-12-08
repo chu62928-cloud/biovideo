@@ -11,7 +11,7 @@ FACTS = {"claims": [{"id": "C1"}]}
 
 def proposal():
     def shot(title, route, action, **extra):
-        return dict(title=title, modality_route=route, duration=5, design=f"Show {action} in a stable view.",
+        return dict(title=title, archetype=("unsupported" if (route) == "PROGRAMMATIC_DIAGRAM" else None), unsupported_reason="Fixture requires custom geometry", modality_route=route, duration=5, design=f"Show {action} in a stable view.",
                     observable_contract={"claim_ids": ["C1"], "initial_state": title,
                                          "visible_action": action, "end_state": "Docked outline",
                                          "forbidden_errors": ["Invisible contact"]},

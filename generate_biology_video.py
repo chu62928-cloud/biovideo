@@ -98,6 +98,9 @@ def main():
     from types import SimpleNamespace
 
     root.mkdir(exist_ok=True, parents=True)
+    if engine == "v6" and not args.freeze_only:
+        from biology_expert.preflight import preflight_env_check
+        preflight_env_check(root, task)
     with (root / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if task_path.exists() and (not args.resume or (existing if budget_update else task) != load(task_path)):

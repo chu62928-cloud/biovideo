@@ -65,6 +65,10 @@ def diagram_presentation(scene, guide=None):
     relations = spec.get("spanning_entities", [])
     if not isinstance(relations, list) or any(not isinstance(label, str) or not label.strip() for label in relations):
         return {}, "spanning_entities must list entity labels"
+    if scene.get("archetype") not in (None,"unsupported"):
+        from .harness.archetypes import ArchetypeRegistry
+        if scene["archetype"] in ArchetypeRegistry().plugins:
+            return {"simultaneous_panels":count,"renderer":renderer,"spanning_entities":relations}, None
     required = spec.get("required_geometry", [])
     if not isinstance(required, list) or any(not isinstance(k, str) or k not in (*CUSTOM_GEOMETRY, "particle_trajectories") for k in required):
         return {}, "required_geometry must list supported geometry requirements"

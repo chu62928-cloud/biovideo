@@ -13,7 +13,7 @@ FACTS = {"claims": [{"id": "C", "statement": "Membranes enclose particles in the
 
 
 def scene(route=DIAGRAM, title="Process"):
-    return {"title": title, "design": "An observable change", "duration": 6, "modality_route": route,
+    return {"title": title, "design": "An observable change", "duration": 6, "archetype": ("unsupported" if (route) == "PROGRAMMATIC_DIAGRAM" else None), "unsupported_reason": "Fixture requires custom geometry", "modality_route": route,
             "route_reason": "Required spatial appearance",
             "states": [
                 {"state_id": "a", "start": 0, "end": 3, "condition_label": "Before", "visual_state": "A separate object"},

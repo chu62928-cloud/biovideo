@@ -1008,7 +1008,10 @@ def inspect_frame(objects, safe_box, time_s):
                                "Use standard transforms and reuse visible geometry.") from error
         (folder / (phase + ".log")).write_bytes(output.stdout + output.stderr)
         if output.returncode:
-            raise RuntimeError(render_error(output.stderr.decode(errors="replace")))
+            detail = output.stderr.decode(errors="replace")
+            if "PermissionError: [Errno 13]" in detail:
+                raise PermissionError(render_error(detail))
+            raise RuntimeError(render_error(detail))
         if scene is not None and not (folder / (phase + "_canvas_l0.json")).is_file():
             raise RuntimeError("Manim geometry audit output missing; do not release")
         path = next((folder / phase).rglob(name + ".mp4"), None)

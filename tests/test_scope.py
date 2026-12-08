@@ -22,7 +22,7 @@ def test_plan_accepts_request_duration_range_and_normalizes_overlong_scene_with_
             if stage == "scene_plan":
                 return {"entity_style_guide": [{"entity": "Motor", "color": "#AABBCC", "geometry": "Two lobes"}],
                         "scenes": [{"title": "Stepping", "design": "A two-headed motor advances along a track.",
-                                    "duration": duration, "modality_route": DIAGRAM,
+                                    "duration": duration, "archetype": "unsupported", "unsupported_reason": "Fixture requires custom geometry", "modality_route": DIAGRAM,
                                     "observable_contract": {"claim_ids": ["c1"], "initial_state": "Track-bound motor",
                                         "visible_action": "A head advances", "end_state": "Both heads attach",
                                         "forbidden_errors": ["Floating motor"]},

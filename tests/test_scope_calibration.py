@@ -11,7 +11,7 @@ FACTS = {"claims": [{"id": "c"}]}
 
 def proposal():
     return {"entity_style_guide": [{"entity": "Fiber", "geometry": "Line", "color": "#FFFFFF"}],
-            "scenes": [dict(title="Contraction", design="Fiber shortens", modality_route=DIAGRAM,
+            "scenes": [dict(title="Contraction", design="Fiber shortens", archetype="unsupported", unsupported_reason="Fixture requires custom geometry", modality_route=DIAGRAM,
                             duration=6, states=[dict(state_id="s", start=0, end=6, condition_label="Stimulus")],
                             captions=[dict(text="Shortens", state_id="s")],
                             observable_contract=dict(claim_ids=["c"], initial_state="Long fiber",
@@ -62,7 +62,7 @@ def test_scene_plan_review_blocker_vs_minor_grading():
             feedback.append(context["feedback"])
             assert "Optional transition" not in str(context)
             return proposal()
-        assert set(context) == {"task", "fact_sheet", "current_proposal", "current_generative_scenes",
+        assert set(context) == {"capability_manifest", "task", "fact_sheet", "current_proposal", "current_generative_scenes",
                                 "max_generative_scenes", "remaining_generative_slots"}
         assert context["remaining_generative_slots"] == (
             context["max_generative_scenes"] - context["current_generative_scenes"])

@@ -26,7 +26,7 @@ def proposal():
                    if index == 0 else "Storage inclusion rests inside its compartment.")
         scenes.append({
             "title": f"Uptake phase {index + 1}", "design": "Show sustained movement of tracer.",
-            "modality_route": planning.DIAGRAM, "visual_scale": planning.MICRO, "duration": 6,
+            "archetype": "unsupported", "unsupported_reason": "Fixture requires custom geometry", "modality_route": planning.DIAGRAM, "visual_scale": planning.MICRO, "duration": 6,
             "observable_contract": {"claim_ids": ["C1"], "initial_state": opening,
                                     "visible_action": "The tracer crosses the interface.",
                                     "end_state": "Storage inclusion holds more tracer.",

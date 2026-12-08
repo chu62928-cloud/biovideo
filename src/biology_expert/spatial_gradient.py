@@ -124,6 +124,11 @@ def draw_frame(draw,r,t):
     for p in ir["phases"]:
         if p["start_frac"]<=t<=p["end_frac"]:
             direction=p["net_flux_direction"]
+            active = [s for s in ir["species"] if s["id"] in p["active_species_ids"]]
+            if ir["field_mode"]=="selective_membrane" and all(
+                    all(s["initial_counts"].get(k,0)==s["final_counts"].get(k,0) for k in
+                        s["initial_counts"].keys() | s["final_counts"].keys()) for s in active):
+                continue
             signs={"outward":(-1,1),"balanced_zero":(-1,1),"left_to_right":(1,),"right_to_left":(-1,)}[direction]
             for sign in signs:
                 x=640+sign*60

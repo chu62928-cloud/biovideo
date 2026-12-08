@@ -65,7 +65,7 @@ def test_plan_prompts_enforce_internal_organelle_completeness_and_cross_scene_lo
         pose = "Ciliate outline surrounds the flexible boundary, interior matrix and contractile vesicle."
         authored["scenes"].append({
             "title": stage, "design": "Show the ciliate outline on axes centered at zero, size 4 by 2. " + pose,
-            "duration": 6, "modality_route": DIAGRAM, "visual_scale": MICRO,
+            "duration": 6, "archetype": "unsupported", "unsupported_reason": "Fixture requires custom geometry", "modality_route": DIAGRAM, "visual_scale": MICRO,
             "observable_contract": {"claim_ids": ["C"], "initial_state": pose,
                                     "visible_action": "Fluid crosses the boundary continuously.",
                                     "end_state": "The compartment changes size.",

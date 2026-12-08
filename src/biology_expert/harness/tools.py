@@ -75,6 +75,13 @@ class SceneTools:
 
     def update_scene_spec(self,sid,archetype,spec):
         plugin = self.runner.registry.plugins[archetype]
+        declared = self.runner.inspect(sid)["contract"].get("archetype")
+        if declared and declared != archetype:
+            raise ValueError("Use the archetype approved in the storyboard")
+        if declared:
+            if spec.get("archetype", archetype) != archetype:
+                raise ValueError("Conflicting archetypes in tool arguments and spec")
+            spec = spec | {"archetype": archetype}
         draft = {"archetype":archetype,"spec":plugin.validate(spec)}
         self._draft_change(sid,"draft",draft)
         fp = self.runner.fingerprint(sid)

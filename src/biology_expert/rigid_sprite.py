@@ -1,4 +1,5 @@
 """Resolve reusable silhouettes outside the renderer and retain source provenance."""
+import re
 import io
 import os
 import fcntl
@@ -77,11 +78,13 @@ def _resolve(name,style,folder,run,scene_id,replace_sha):
     if replace_sha:
         folder = folder / "replacement"
         folder.mkdir(exist_ok=True)
-    queries = [name]
+    search_name = " ".join(re.sub(r"\s*\([^()]+\)\s*$", "", name.replace("_"," ")).split())
+    queries = [search_name]
+    save(folder/"lookup.json", {"entity_name": name, "search_name": search_name})
     for index in ([2] if replace_sha else range(3)):
         asset = None
         if index == 1:
-            query = run.ask("sprite_taxonomy", "Return JSON {taxon: a scientific name for a representative of the requested subject}.", {"entity":name})
+            query = run.ask("sprite_taxonomy", "Return JSON {taxon: a scientific name for a representative of the requested subject}.", {"entity":search_name})
             queries.append(str(query.get("taxon", "")).strip())
         if index < 2 and queries[index]:
             try:

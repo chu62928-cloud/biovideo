@@ -328,5 +328,6 @@ class PhaseModels:
 def _require(names):
     missing = [name for name in names if not os.getenv(name)]
     if missing:
-        raise ValueError("Missing provider settings: " + ", ".join(missing))
+        from .preflight import InfrastructureError
+        raise InfrastructureError("Missing provider settings: " + ", ".join(missing))
 

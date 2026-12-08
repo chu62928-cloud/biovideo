@@ -15,7 +15,7 @@ FACTS = {"claims": [{"id": "C1", "statement": "The depicted boundary bends in a 
 
 def scene(title, route, scale=None):
     return {"title": title, "design": "Trace the subject boundary throughout a continuous movement.",
-            "scene_id": "scene_01", "modality_route": route, "visual_scale": scale, "duration": 6,
+            "scene_id": "scene_01", "archetype": ("unsupported" if (route) == "PROGRAMMATIC_DIAGRAM" else None), "unsupported_reason": "Fixture requires custom geometry", "modality_route": route, "visual_scale": scale, "duration": 6,
             "observable_contract": {"claim_ids": ["C1"], "initial_state": "Boundary at rest",
                                     "visible_action": "The outline bends", "end_state": "Boundary bent",
                                     "forbidden_errors": ["An unsupported gap"]},
@@ -41,6 +41,7 @@ def test_v63_routing_assigns_micro_to_programmatic_and_macro_to_generative():
     assert [row["modality_route"] for row in board["scenes"]] == [diagram, diagram, generated]
     assert board["scenes"][0]["entity_style_guide"] == draft["entity_style_guide"]
     invalid = deepcopy(draft)
+    invalid["scenes"][0]["archetype"] = None
     invalid["scenes"][0]["modality_route"] = generated
     with pytest.raises(scene_plan.PlanStructureError, match="PROGRAMMATIC_DIAGRAM for microscopic"):
         scene_plan.validate_plan(invalid, FACTS, 18)

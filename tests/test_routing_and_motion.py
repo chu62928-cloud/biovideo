@@ -19,7 +19,7 @@ MOVING = STATIC.replace("self.add(Dot())", "dot = Dot(radius=.035, color=WHITE).
                         "        self.add(Line(DOWN, UP), dot)\n"
                         "        self.play(dot.animate.shift(RIGHT * 2), run_time=4)").replace(
                             "self.wait(5)", "self.wait(1)")
-SCENE = {"scene_id": "scene_01", "modality_route": DIAGRAM, "duration": 5}
+SCENE = {"scene_id": "scene_01", "archetype": "unsupported", "unsupported_reason": "Fixture requires custom geometry", "modality_route": DIAGRAM, "duration": 5}
 FACTS = {"claims": [{"id": "C", "statement": "Filament sliding shortens fibers and bends the limb."}]}
 
 
@@ -109,7 +109,7 @@ def test_micro_macro_decoupling_in_plan_review():
     import copy
 
     def scene(title, route):
-        return {"title": title, "design": title, "modality_route": route, "duration": 6,
+        return {"title": title, "design": title, "archetype": ("unsupported" if (route) == "PROGRAMMATIC_DIAGRAM" else None), "unsupported_reason": "Fixture requires custom geometry", "modality_route": route, "duration": 6,
                 "observable_contract": {"claim_ids": ["C"], "initial_state": "At rest",
                                         "visible_action": title, "end_state": "Shortened",
                                         "forbidden_errors": ["Reverse motion"]},
