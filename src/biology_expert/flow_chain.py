@@ -7,8 +7,8 @@ from .overlay_composer import font, WIDTH, TITLE_HEIGHT, STAGE_HEIGHT
 
 FLOW_PROMPT = """When the shot teaches directed transfer or regulation between rigid subjects,
 return {archetype:"flow_chain", nodes:[{id,entity_name,role_label,visual_kind}],
-edges:[{from,to,edge_type,start_frac,end_frac}], node_events:[{node_id,start_frac}]}.
-For each edge require start_frac < end_frac even for concurrent activations. Use the duration of the reveal state for the activation interval. Convert every explicit state boundary into fractions of scene duration. An empty connector opening must last through the entire specified hold. Activate concurrent role labels together at their state boundary. Use the frozen scene's display order, English names, timing and relations. visual_kind is
+edges:[{from,to,edge_type,start_frac,end_frac,initial_state?}], node_events:[{node_id,start_frac}]}.
+initial_state is an optional per-edge field ("hidden"|"dim"|"visible"), NEVER a top-level key. For each edge require start_frac < end_frac even for concurrent activations. Use the duration of the reveal state for the activation interval. Convert every explicit state boundary into fractions of scene duration. An empty connector opening must last through the entire specified hold. Activate concurrent role labels together at their state boundary. Use the frozen scene's display order, English names, timing and relations. visual_kind is
 organism or symbol. role_label is empty unless the scene asks for it. A node event reveals
 its role label and keeps it visible. Include one event per nonempty role. edge_type is
 energy, matter, signal or inhibition. initial_state is hidden (default) or dim for a placeholder or visible for an inherited complete edge. Edges remain visible after their activation.
@@ -17,49 +17,48 @@ Supply no coordinates. For other mechanisms use the other diagram archetypes bel
 
 
 def validate_flow(ir):
-    from .ir_fields import fields, choice
-
-    def fraction(value):
-        if type(value) not in (int, float) or not 0 <= value <= 1:
-            raise ValueError("Expected a finite normalized event time")
-        return value
-
-    fields(ir, "flow_chain", "archetype nodes edges node_events")
-    if ir["archetype"] != "flow_chain" or not all(isinstance(ir[k], list) for k in ("nodes", "edges", "node_events")):
-        raise ValueError("Invalid flow graph")
+    from .ir_fields import ValidationCollector, is_fraction
+    c = ValidationCollector()
+    ir = dict(node_events=[]) | ir if isinstance(ir,dict) else {}
+    c.check_fields(ir,"flow_chain","archetype nodes edges node_events")
+    if "initial_state" in ir:
+        c.error("initial_state belongs inside each edges[i] item, not at the top level of flow_chain")
+    c.check_choice(ir,"flow_chain","archetype",["flow_chain"])
     nodes = {}
-    for i,node in enumerate(ir["nodes"]):
-        fields(node,f"nodes[{i}]", "id entity_name role_label visual_kind")
-        if not all(isinstance(v, str) for v in node.values()) or not node["id"].strip() or not node["entity_name"].strip():
-            raise ValueError("Invalid flow node identity")
-        if node["id"] in nodes or node["visual_kind"] not in {"organism", "symbol"}:
-            raise ValueError("Duplicate node or unsupported visual_kind")
-        nodes[node["id"]] = node
-    used = set()
-    for i,edge in enumerate(ir["edges"]):
-        fields(edge,f"edges[{i}]", "from to edge_type start_frac end_frac" + (" initial_state" if "initial_state" in edge else ""))
-        if edge.get("initial_state","hidden") not in ("hidden","dim","visible"):
-            raise ValueError(f"edges[{ir['edges'].index(edge)}].initial_state={edge['initial_state']!r}; expected hidden, dim or visible")
-        choice(edge,f"edges[{i}]","edge_type",("energy","matter","signal","inhibition"))
-        pair = (edge["from"], edge["to"])
-        if pair[0] == pair[1] or set(pair) - nodes.keys() or edge["edge_type"] not in {"energy","matter","signal","inhibition"}:
-            raise ValueError("Invalid flow relation or unknown endpoint")
-        if fraction(edge["start_frac"]) >= fraction(edge["end_frac"]):
-            raise ValueError("Flow activation needs a positive time window")
-        used.update(pair)
-    if not used or used != nodes.keys():
-        raise ValueError("Every subject must participate in a relation")
-    starts = {}
-    for i,event in enumerate(ir["node_events"]):
-        fields(event,f"node_events[{i}]", "node_id start_frac")
-        key = event["node_id"]
-        if key in starts or key not in nodes or not nodes[key]["role_label"]:
-            raise ValueError("Invalid or duplicate role activation")
-        starts[key] = fraction(event["start_frac"])
-        if starts[key] == 1:
-            raise ValueError("Label activation needs a visible frame")
-    if starts.keys() != {k for k,v in nodes.items() if v["role_label"]}:
-        raise ValueError("Missing role activation")
+    for path,node in c.rows(ir,"nodes"):
+        c.check_fields(node,path,"id entity_name role_label visual_kind")
+        for key in ("id","entity_name","role_label"):
+            value=node.get(key)
+            c.add(isinstance(value,str) and (key=="role_label" or value.strip()),f"{path}.{key}: expected text")
+        c.check_choice(node,path,"visual_kind",("organism","symbol"))
+        key=node.get("id")
+        if isinstance(key,str):
+            c.add(key not in nodes,f"{path}.id={key!r} already registered")
+            nodes[key]=node
+    used=set()
+    for path,edge in c.rows(ir,"edges"):
+        c.check_fields(edge,path,"from to edge_type start_frac end_frac","initial_state")
+        if "initial_state" in edge:
+            c.check_choice(edge,path,"initial_state",("hidden","dim","visible"))
+        c.check_choice(edge,path,"edge_type",("energy","matter","signal","inhibition"))
+        for key in ("from","to"):
+            if c.check_choice(edge,path,key,list(nodes)):
+                used.add(edge[key])
+        c.add(edge.get("from")!=edge.get("to"),f"{path}: endpoints must differ")
+        c.window(edge,path)
+    c.add(used and used==nodes.keys(),f"Every subject must participate in a relation; unconnected={sorted(nodes.keys()-used)}")
+    roles={k for k,v in nodes.items() if v.get("role_label")}
+    starts=set()
+    for path,event in c.rows(ir,"node_events"):
+        c.check_fields(event,path,"node_id start_frac")
+        if c.check_choice(event,path,"node_id",sorted(roles)):
+            key=event["node_id"]
+            c.add(key not in starts,f"{path}: duplicate role activation for {key}")
+            starts.add(key)
+        start=event.get("start_frac")
+        c.add(is_fraction(start) and start<1,f"{path}.start_frac={start!r}; expected [0,1)")
+    c.add(starts==roles,f"Missing role activation for {sorted(roles-starts)}")
+    c.raise_if_any("flow_chain")
     return ir
 
 

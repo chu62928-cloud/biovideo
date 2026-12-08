@@ -11,3 +11,77 @@ def choice(row,path,key,values):
     value=row.get(key)
     if value not in values:
         raise ValueError(f"{path}.{key}={value!r}; allowed values are {list(values)!r}")
+
+
+class ValidationCollector:
+    def __init__(self):
+        self.errors = []
+
+    def error(self, message):
+        self.errors.append(message)
+
+    def add(self, condition, message):
+        if not condition:
+            self.error(message)
+        return bool(condition)
+
+    def check_fields(self, row, path, required, optional=""):
+        if not self.add(isinstance(row, dict), f"{path}: expected an object"):
+            return False
+        keys = set(required.split())
+        missing = sorted(keys - row.keys())
+        extra = sorted(row.keys() - keys - set(optional.split()))
+        return self.add(not missing and not extra, f"{path}: missing={missing}, extra={extra}")
+
+    def check_choice(self, row, path, key, values):
+        value = row.get(key)
+        return self.add(value in values, f"{path}.{key}={value!r}; allowed values are {list(values)!r}")
+
+    def rows(self, ir, key):
+        rows = ir.get(key)
+        if not self.add(isinstance(rows,list), f"{key}: expected a list"):
+            return
+        for i,row in enumerate(rows):
+            path = f"{key}[{i}]"
+            if self.add(isinstance(row,dict), f"{path}: expected an object"):
+                yield path,row
+
+    def window(self, row, path, previous=0):
+        a,b = row.get("start_frac"),row.get("end_frac")
+        if self.add(is_fraction(a) and is_fraction(b) and a<b, f"{path}: invalid time window {a!r}..{b!r}"):
+            self.add(a>=previous, f"{path}: window overlaps previous end {previous}")
+            return max(previous,b)
+        return previous
+
+    def structure(self,row,path,ids):
+        import re
+        key = row.get("id")
+        if self.add(isinstance(key,str) and 0<len(key)<=80, f"{path}.id: expected identifier"):
+            self.add(key not in ids,f"{path}.id={key!r} is duplicated")
+            ids.add(key)
+        label = row.get("label")
+        self.add(isinstance(label,str) and 0<len(label)<=120,f"{path}.label: expected 1-120 characters")
+        for key in ("color","tint_color"):
+            if key in row:
+                self.add(isinstance(row[key],str) and re.fullmatch("#[0-9a-fA-F]{6}",row[key]),f"{path}.{key}: expected hex RGB")
+
+    def labels(self,ir,ids):
+        for path,row in self.rows(ir,"label_events"):
+            self.check_fields(row,path,"target_id text start_frac")
+            self.check_choice(row,path,"target_id",sorted(ids))
+            text=row.get("text")
+            self.add(isinstance(text,str) and 0<len(text)<=120,f"{path}.text: expected 1-120 characters")
+            start=row.get("start_frac")
+            self.add(is_fraction(start) and start<1,f"{path}.start_frac={start!r}; expected [0,1)")
+        if isinstance(ir.get("label_events"),list):
+            self.add(len(ir["label_events"])<=len(ids),"Too many labels")
+
+    def raise_if_any(self, archetype_name):
+        if self.errors:
+            lines=[f"{archetype_name} validation failed with {len(self.errors)} errors (fix all together in one update_scene_spec call):"]
+            lines.extend(f"{i}. {message}" for i,message in enumerate(self.errors,1))
+            raise ValueError("\n".join(lines))
+
+
+def is_fraction(value):
+    return type(value) in (int,float) and 0 <= value <= 1

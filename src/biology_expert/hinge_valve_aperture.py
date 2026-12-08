@@ -2,7 +2,7 @@
 import math
 import numpy as np
 
-from .ir_fields import fields, choice
+from .ir_fields import ValidationCollector
 from .parametric_scene import Samples, check, compile_scene, fraction, identities, mask, windows
 
 NAME = "hinge_valve_aperture"
@@ -16,45 +16,58 @@ Use curtain_cover for covering/uncovering, radial_aperture for concentric resizi
 
 
 def validate(ir):
-    allowed = set("archetype mechanism_mode reference_structure moving_structure auxiliary_structures initial_value transitions flow_cue label_events static_contrast".split())
-    check(set(ir)<=allowed and ir["archetype"]==NAME and ir["mechanism_mode"] in MODES, "Invalid aperture mode or field")
-    ref, moving = ir["reference_structure"], ir["moving_structure"]
-    aux = ir.get("auxiliary_structures",[])
-    for path,row in (("reference_structure",ref),("moving_structure",moving)):
-        fields(row,path,"id label color")
-
-    sides=set()
-    for i,row in enumerate(aux):
-        path=f"auxiliary_structures[{i}]"
-        fields(row,path,"id label color role side")
-        choice(row,path,"role",("actuator","nerve","stimulus","context"))
-        choice(row,path,"side",("left","right","top"))
-        check(row["side"] not in sides, f"{path}.side={row['side']!r} already occupied; available {sorted({'left','right','top'}-sides)}")
-        sides.add(row["side"])
-    identities([ref,moving,*aux],ir.get("label_events",[]))
-    value = ir["initial_value"]
-    check(fraction(value), "Invalid starting value")
-    transitions = ir["transitions"]
-    windows(transitions)
-    changed = False
-    for i,row in enumerate(transitions):
-        path=f"transitions[{i}]"
-        fields(row,path,"id start_frac end_frac to_value","active_auxiliary_ids")
-        check(fraction(row["to_value"]),f"{path}.to_value={row['to_value']!r}; expected [0,1]")
-        ids={a["id"] for a in aux}
+    c = ValidationCollector()
+    ir = dict(auxiliary_structures=[], label_events=[], flow_cue=None) | ir if isinstance(ir,dict) else {}
+    c.check_fields(ir,NAME,"archetype mechanism_mode reference_structure moving_structure initial_value transitions",
+                   "static_contrast auxiliary_structures label_events flow_cue")
+    c.check_choice(ir,NAME,"archetype",[NAME])
+    c.check_choice(ir,NAME,"mechanism_mode",MODES)
+    ids,aux_ids,sides=set(),set(),set()
+    for path in ("reference_structure","moving_structure"):
+        row=ir.get(path)
+        c.check_fields(row,path,"id label color")
+        if isinstance(row,dict):
+            c.structure(row,path,ids)
+    for path,row in c.rows(ir,"auxiliary_structures"):
+        c.check_fields(row,path,"id label color role side")
+        c.structure(row,path,ids)
+        if isinstance(row.get("id"),str):
+            aux_ids.add(row["id"])
+        c.check_choice(row,path,"role",("actuator","nerve","stimulus","context"))
+        if c.check_choice(row,path,"side",("left","right","top")):
+            side=row["side"]
+            c.add(side not in sides,f"{path}.side={side!r} already occupied; available {sorted({'left','right','top'}-sides)}")
+            sides.add(side)
+    c.labels(ir,ids)
+    initial=ir.get("initial_value")
+    valid_curve=c.add(fraction(initial),f"initial_value={initial!r}; expected [0,1]")
+    previous=0
+    changed=False
+    transitions=list(c.rows(ir,"transitions"))
+    c.add(len(transitions)<=64,"transitions: maximum 64 windows")
+    for path,row in transitions:
+        c.check_fields(row,path,"id start_frac end_frac to_value","active_auxiliary_ids")
+        previous=c.window(row,path,previous)
+        value=row.get("to_value")
+        valid_curve &= c.add(fraction(value),f"{path}.to_value={value!r}; expected [0,1]")
+        valid_curve &= fraction(row.get("start_frac")) and fraction(row.get("end_frac")) and row["start_frac"]<row["end_frac"]
+        changed |= value!=initial
         active=row.get("active_auxiliary_ids",[])
-        check(isinstance(active,list) and all(k in ids for k in active),f"{path}.active_auxiliary_ids={active!r}; expected IDs from {sorted(ids)}")
-        changed |= row["to_value"] != value
-        value = row["to_value"]
-    check(changed or ir.get("static_contrast") is True, "Missing observable change")
-    cue = ir.get("flow_cue")
-    if cue:
-        windows([cue])
-        check(ir["mechanism_mode"]=="hinged_valve" and set(cue)=={"start_frac","end_frac","direction"}
-              and cue["direction"] in ("forward","reverse_blocked"), "Invalid valve cue")
-        samples = [cue["start_frac"],cue["end_frac"],*(r["end_frac"] for r in transitions
-                   if cue["start_frac"]<r["end_frac"]<cue["end_frac"])]
-        check(all(abs(state(ir,t)-(cue["direction"]=="forward"))<.1 for t in samples), "Valve cue requires a stable hold")
+        c.add(isinstance(active,list) and all(isinstance(k,str) and k in aux_ids for k in active),
+              f"{path}.active_auxiliary_ids={active!r}; expected IDs from {sorted(aux_ids)}")
+    c.add(changed or ir.get("static_contrast") is True,"Missing observable change")
+    cue=ir.get("flow_cue")
+    if cue is not None:
+        c.check_fields(cue,"flow_cue","start_frac end_frac direction")
+        if isinstance(cue,dict):
+            c.add(ir.get("mechanism_mode")=="hinged_valve","flow_cue requires hinged_valve")
+            c.check_choice(cue,"flow_cue","direction",("forward","reverse_blocked"))
+            c.window(cue,"flow_cue")
+            if valid_curve and isinstance(ir.get("transitions"),list) and len(transitions)==len(ir["transitions"]) and fraction(cue.get("start_frac")) and fraction(cue.get("end_frac")):
+                a,b=cue["start_frac"],cue["end_frac"]
+                times=[a,b]+[r["end_frac"] for _,r in transitions if a<r["end_frac"]<b]
+                c.add(all(abs(state(ir,t)-(cue.get("direction")=="forward"))<.1 for t in times),"flow_cue requires a stable hold")
+    c.raise_if_any(NAME)
     return ir
 
 

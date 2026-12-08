@@ -7,7 +7,7 @@ import random
 import cv2
 import numpy as np
 
-from .ir_fields import fields, choice
+from .ir_fields import ValidationCollector
 from .parametric_scene import Samples, check, compile_scene, identities, mask, particle, windows
 
 NAME = "spatial_gradient"
@@ -21,56 +21,79 @@ Use 12-36 particles per species and distinct colors. Transfer then equilibrate i
 
 
 def validate(ir):
-    check(set(ir)==set("archetype field_mode regions barrier species phases label_events".split()) and
-          ir["archetype"]==NAME and ir["field_mode"] in MODES, "Invalid field mode or fields")
-    regions,species,barrier=ir["regions"],ir["species"],ir["barrier"]
-    mode=ir["field_mode"]
-    for i,row in enumerate(regions):
-        fields(row,f"regions[{i}]","id label side tint_color")
-        choice(row,f"regions[{i}]","side",("left","right","center"))
-    fields(barrier,"barrier","id label style")
-    for i,row in enumerate(species):
-        fields(row,f"species[{i}]","id label color shape permeant initial_counts final_counts")
-        choice(row,f"species[{i}]","shape",("square","circle","diamond"))
-        check(type(row["permeant"]) is bool,f"species[{i}].permeant={row['permeant']!r}; expected boolean")
-    sides=[r["side"] for r in regions]
+    c=ValidationCollector()
+    ir=dict(label_events=[]) | ir if isinstance(ir,dict) else {}
+    c.check_fields(ir,NAME,"archetype field_mode regions barrier species phases label_events")
+    c.check_choice(ir,NAME,"archetype",[NAME])
+    mode=ir.get("field_mode")
+    known=c.check_choice(ir,NAME,"field_mode",MODES)
+    ids=set()
+    regions=list(c.rows(ir,"regions"))
+    species=list(c.rows(ir,"species"))
+    phases=list(c.rows(ir,"phases"))
+    for path,row in regions:
+        c.check_fields(row,path,"id label side tint_color")
+        c.structure(row,path,ids)
+        c.check_choice(row,path,"side",("left","right","center"))
+    sides=[r.get("side") for _,r in regions]
     expected=["center"] if mode=="open_medium" else ["left","right"]
-    check(sorted(sides) == expected, f"regions[*].side={sides!r} for field_mode={mode!r}; expected {expected!r}")
-    check(1 <= len(species) <= 2, f"species has {len(species)} entries; expected 1 or 2")
-    check(all(set(r)=={"id","label","side","tint_color"} for r in regions) and set(barrier)=={"id","label","style"},
-          "Invalid region or barrier fields")
-    check(barrier["style"] in (("none",) if mode=="open_medium" else ("permeable","semi_permeable","none") if mode=="equilibrium_exchange" else ("none","semi_permeable","permeable")), "Invalid barrier")
-    if mode=="selective_membrane" and barrier["style"]=="none":
-        check(all(s["permeant"] for s in species), "Free diffusion requires every species to be permeant")
-    identities([*regions,*species,barrier],ir["label_events"])
-    region_ids={r["id"] for r in regions}
-    check(0<len(ir["phases"])<=12,"Invalid phase count")
-    windows(ir["phases"])
-    for s in species:
-        check(set(s)==set("id label color shape permeant initial_counts final_counts".split()) and
-              s["shape"] in ("square","circle","diamond") and type(s["permeant"]) is bool,"Invalid species")
-        a,b=s["initial_counts"],s["final_counts"]
-        check(all(set(c)<=region_ids and all(type(n) is int and n>=0 for n in c.values()) for c in (a,b))
-              and 1<=sum(a.values())==sum(b.values())<=36,"Particle conservation")
-        if not s["permeant"] or mode=="equilibrium_exchange":
-            check(all(a.get(k,0)==b.get(k,0) for k in region_ids),"Forbidden transfer")
+    if known:
+        c.add(sorted(sides,key=str)==expected,f"regions[*].side={sides!r} for field_mode={mode!r}; expected {expected!r}")
+    region_ids=ids.copy()
+    left=next((r.get("id") for _,r in regions if r.get("side")=="left"),None)
+    barrier=ir.get("barrier")
+    c.check_fields(barrier,"barrier","id label style")
+    if isinstance(barrier,dict):
+        c.structure(barrier,"barrier",ids)
+        c.check_choice(barrier,f"barrier (field_mode={mode!r})","style",("none",) if mode=="open_medium" else ("none","permeable","semi_permeable"))
+    c.add(1<=len(species)<=2,"species: expected 1 or 2 entries")
+    species_ids=[r.get("id") for _,r in species if isinstance(r.get("id"),str)]
+    allowed={"open_medium":(("diffuse",),("outward",)), "selective_membrane":(("diffuse","osmosis_net_flow"),("left_to_right","right_to_left")),
+             "equilibrium_exchange":(("dynamic_equilibrium",),("balanced_zero",))}
+    c.add(0<len(phases)<=12,"phases: expected 1-12 entries")
+    previous=0
+    for path,row in phases:
+        c.check_fields(row,path,"id start_frac end_frac process active_species_ids net_flux_direction")
+        previous=c.window(row,path,previous)
+        active=row.get("active_species_ids")
+        c.add(isinstance(active,list) and active and all(k in species_ids for k in active),f"{path}.active_species_ids={active!r}; expected nonempty IDs from {species_ids}")
+        if known:
+            processes,directions=allowed[mode]
+            c.check_choice(row,path,"process",processes)
+            c.check_choice(row,path,"net_flux_direction",directions)
+    for path,row in species:
+        c.check_fields(row,path,"id label color shape permeant initial_counts final_counts")
+        c.structure(row,path,ids)
+        c.check_choice(row,path,"shape",("circle","square","diamond"))
+        c.add(type(row.get("permeant")) is bool,f"{path}.permeant: expected boolean")
+        if mode=="selective_membrane" and isinstance(barrier,dict) and barrier.get("style")=="none":
+            c.add(row.get("permeant") is True,f"{path}.permeant must be true for free diffusion")
+        a,b=row.get("initial_counts"),row.get("final_counts")
+        valid=True
+        for key,counts in (("initial_counts",a),("final_counts",b)):
+            valid &= c.add(isinstance(counts,dict) and all(type(n) is int and n>=0 for n in counts.values()),
+                           f"{path}.{key}={counts!r}; expected nonnegative integer counts")
+            if isinstance(counts,dict):
+                c.add(counts.keys()<=region_ids,f"{path}.{key} contains unknown regions {sorted(counts.keys()-region_ids)}")
+        if not valid:
+            continue
+        start,end=sum(a.values()),sum(b.values())
+        c.add(start==end,f"{path} ({row.get('id')!r}) is not conserved: sum(initial_counts)={start} != sum(final_counts)={end} (difference={end-start})")
+        c.add(1<=start<=36,f"{path}: initial particle total {start}, expected 1-36")
+        if row.get("permeant") is False or mode=="equilibrium_exchange":
+            c.add(all(a.get(k,0)==b.get(k,0) for k in region_ids),f"{path}: forbidden redistribution {a} -> {b}")
         if mode=="equilibrium_exchange":
-            check(len({a.get(k,0) for k in region_ids})==1,"Unequal equilibrium concentrations")
-    for p in ir["phases"]:
-        check(set(p)==set("id start_frac end_frac process active_species_ids net_flux_direction".split())
-              and p["active_species_ids"] and set(p["active_species_ids"]) <= {s["id"] for s in species},"Invalid phase")
-        allowed={"open_medium":(("diffuse",),("outward",)), "selective_membrane":(("diffuse","osmosis_net_flow"),("left_to_right","right_to_left")),
-                 "equilibrium_exchange":(("dynamic_equilibrium",),("balanced_zero",))}[mode]
-        check(p["process"] in allowed[0] and p["net_flux_direction"] in allowed[1],"Incompatible process")
-    for s in species:
-        active=[p for p in ir["phases"] if s["id"] in p["active_species_ids"]]
-        if mode=="selective_membrane":
-            left=next(r["id"] for r in regions if r["side"]=="left")
-            a,b=s["initial_counts"].get(left,0),s["final_counts"].get(left,0)
-            if a!=b:
-                check(active and all((a>b)==(p["net_flux_direction"]=="left_to_right") for p in active)
-                      and abs(2*b-sum(s["initial_counts"].values()))<abs(2*a-sum(s["initial_counts"].values())),
-                      "Net transfer conflicts with counts")
+            c.add(len({a.get(k,0) for k in region_ids})==1,f"{path}: unequal equilibrium counts {a}")
+        if mode=="selective_membrane" and isinstance(left,str):
+            before,after=a.get(left,0),b.get(left,0)
+            active=[(p,r) for p,r in phases if isinstance(r.get("active_species_ids"),list) and row.get("id") in r["active_species_ids"]]
+            if before!=after or (row.get("permeant") and active):
+                direction="left_to_right" if before>after else "right_to_left"
+                c.add(active and before!=after and all(r.get("net_flux_direction")==direction for _,r in active)
+                      and abs(2*after-start)<abs(2*before-start),
+                      f"{path}: left count went {before}->{after}; net_flux_direction={[r.get('net_flux_direction') for _,r in active]}")
+    c.labels(ir,ids)
+    c.raise_if_any(NAME)
     return ir
 
 

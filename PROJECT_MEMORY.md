@@ -421,3 +421,10 @@ Full regression: 456 passed, one audioop deprecation warning. The initial run ha
 Batch context-conventions-n56b6cuz, baseline c8affd2. All 460 offline tests passed before the fresh three-topic run. The director selected two scenes per topic. Food chain: first draft validation stopped, second passed L0/L1. Blink: both scenes passed L0 and received REVISE; later second-scene candidates passed L0 without final L1. Diffusion: neither draft rendered after repeated field-mode, process or conservation errors. All three release_status values were RESUMABLE. No approved whole movie.
 
 Total tokens (previous/current): food chain 281805/69469, blink 333785/149425, diffusion 219140/75572. DeepSeek/Qwen/Wan calls respectively 17/5/0, 29/5/0 and 18/2/0. Producer prompt tokens and calls were 115904 over 33 calls versus 448168 over 58 previously. Comparisons include changes in shot count and early stops. The runtime projects only the model-facing state; review and rendering use full contracts. Independent visual review and planning receive registered conventions. The inherited-edge pulse was verified on decoded Manim frames.
+
+
+## 2026-12-08 — Batch validation and independent review
+
+All 464 offline tests passed. Three plugins return numbered errors for independent checks, normalize optional fields and expose four validated examples. The producer receives the selected plugin examples and prioritizes L1 immediately for passing renders. Runner unchanged from 476926c.
+
+Fresh batch batch-validation-6e4vlc8o. Each topic produced two scenes. Food chain scene 2, blink scene 1 and diffusion scene 2 passed L0 and L1. All five candidates passing L0 received L1. Food scene 1 was returned for premature transfer, blink scene 2 for a separate nested cornea outside the two-layer drawing convention, and diffusion scene 1 failed three L0 checks. All tasks RESUMABLE. No approved whole movie. DeepSeek/Qwen/Wan calls and tokens: food 29/8/1 141351, blink 24/6/0 181972, diffusion 28/4/0 129113. Total 452436 versus 294466 previously.
