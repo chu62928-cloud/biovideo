@@ -780,6 +780,10 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Tru
             textbook_gap = (textbook_partial_gap_candidates(retriever, history, gap, attempted_urls | rejected_urls)
                             if route == TEXTBOOK and TEXTBOOK in available else [])
             textbook_gap = [row for row in textbook_gap if row["canonical_url"] not in excluded_parent_urls]
+            exhausted_tools = {row["source_route"] for row in history if row.get("action") != "partial_fact_repair"}
+            untried = [tier for tier in available if tier not in exhausted_tools]
+            if retrieval_count >= 2 and len(exhausted_tools) == 1 and untried and (gap or {}).get("missing_mechanisms"):
+                available = untried
             proposal = ask("research_replan", REPLAN.replace("__AVAILABLE_TIERS__", "|".join(available)), {"task": task, "source_route": route,
                 "research_gap": gap, "history": history, "attempted_targets": sorted(attempted_urls | tried_queries),
                 "rejected_urls": sorted(rejected_urls), "unreachable_tiers": sorted(unreachable),
@@ -804,7 +808,7 @@ def freeze_facts(root, task, ask, event, retriever=None, *, enable_wikipedia=Tru
                     event("research_replan", "NORMALIZED", {"round": index, "source_route": route,
                           "original_action": "escalate_human", "action": "rewrite_query",
                           "available_candidates": len(candidates), "search_queries": queries})
-            elif children or textbook_gap or (retrieval_count == 1 and siblings):
+            elif proposal.get("source_route") == TEXTBOOK and (children or textbook_gap or (retrieval_count == 1 and siblings)):
                 original = proposal.get("action")
                 candidates = textbook_gap or siblings or children
                 proposal = prioritize_textbook_gap(proposal, candidates, gap)
