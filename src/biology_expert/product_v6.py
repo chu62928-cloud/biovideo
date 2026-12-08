@@ -1511,7 +1511,10 @@ observation is required or the schematic cannot demonstrate any original require
                 row = readings.get(relation["id"], {})
                 if not row.get("passed"):
                     first = next((v for v in row.get("samples", []) if v["status"] != "PASS"), None)
-                    visible_feedback.append({"required": relation, "first_failure": first or "unmeasured"})
+                    if relation["kind"] == "first_arrival":
+                        visible_feedback.append({"required": relation, "first_contact_s": row.get("first_contact_s")})
+                    else:
+                        visible_feedback.append({"required": relation, "first_failure": first or "unmeasured"})
             l0["checks"]["visible_relations"] = not visible_feedback
             l0["visible_relation_contract"] = digest([required, scene.get("entity_style_guide", [])])
             if visible_feedback:

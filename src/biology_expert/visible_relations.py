@@ -6,11 +6,12 @@ import numpy as np
 from scipy import ndimage as ndi
 
 
-KINDS = ("terminal_inside", "boundary_follows")
+KINDS = ("terminal_inside", "boundary_follows", "first_arrival")
 CAPABILITIES = (
     "visible_relations measures " + " or ".join(KINDS) + " on flat diagram frames. "
     "Supply distinct source and target palette entity names, target component count (targets), "
     "and start/end in seconds. boundary_follows also needs side. "
+    "For first_arrival, start/end are the allowed first-contact window. Use one reliably visible target and two unique opaque fills. The pair must be identifiable and initially separated. "
     "Assess changes of shape, movement and other functional observations "
     "through the visible action, entity timeline and independent visual review. "
     "A functional dependency does not imply geometric contact or separation."
@@ -36,6 +37,8 @@ def contract_error(rows, guide, duration):
             return "expected number of visible, separated target components (1 to 8)"
         if row["kind"] == "boundary_follows" and row.get("side") not in ("bottom", "top", "left", "right"):
             return "expected a target boundary side"
+        if row["kind"] == "first_arrival" and row["targets"] != 1:
+            return "first_arrival requires one target"
         times = [row.get(k) for k in ("start", "end")]
         if not duration or any(type(t) not in (float, int) or not math.isfinite(t) for t in times) or not 0 <= times[0] < times[1] <= duration:
             return "invalid visible relation time window"
@@ -172,7 +175,7 @@ def measure_video(path, scene):
             if origin is None:
                 origin = float(frame.time)
             t = float(frame.time) - origin
-            active = [r for r in rows if r["start"]<=t<r["end"]]
+            active = [r for r in rows if (0 if r["kind"] == "first_arrival" else r["start"]) <= t < r["end"]]
             if not active:
                 continue
             rgb = frame.reformat(width=640,height=round(frame.height*640/frame.width),format="rgb24").to_ndarray()
@@ -183,7 +186,19 @@ def measure_video(path, scene):
             for r in active:
                 key = r["id"]
                 if key not in last_readings:
-                    last_readings[key] = observe(masks[r["source"]], masks[r["target"]], r)
+                    if r["kind"] == "first_arrival":
+                        # Opaque fills only. Blended edges and labels can imitate contact.
+                        fills = []
+                        for name in (r["source"], r["target"]):
+                            color = np.array(list(bytes.fromhex(colors[name].lstrip("#"))))
+                            fills.append(np.abs(rgb.astype(np.int16) - color).max(axis=2) < 35)
+                        subject, target = fills
+                        visible = subject.sum() >= 6 and target.sum() >= 16
+                        touching = (subject & ndi.binary_dilation(target, iterations=2)).sum() >= 3
+                        last_readings[key] = {"status": ("CONTACT" if touching else "SEPARATE")
+                                              if visible else "UNMEASURED"}
+                    else:
+                        last_readings[key] = observe(masks[r["source"]], masks[r["target"]], r)
                 results[key].append({"time_s": round(t,4), **last_readings[key]})
     report = {}
     for relation in rows:
@@ -191,10 +206,16 @@ def measure_video(path, scene):
         times = [sample["time_s"] for sample in samples]
         # One video frame of quantization is allowed at window endpoints.
         limit = period + .0002
-        covered = bool(times and period and times[0] - relation["start"] <= limit and
+        covered = bool(times and period and times[0] - (0 if relation["kind"] == "first_arrival" else relation["start"]) <= limit and
                        relation["end"] - times[-1] <= limit and
                        all(0 < b-a <= limit for a,b in zip(times,times[1:])))
         report[relation["id"]] = {"definition": relation, "samples": samples,
                                   "window_covered": covered,
                                   "passed": covered and all(v["status"] == "PASS" for v in samples)}
+        if relation["kind"] == "first_arrival":
+            first = next((s["time_s"] for s in samples if s["status"] == "CONTACT"), None)
+            observed = (first is not None and samples[0]["status"] == "SEPARATE"
+                        and all(s["status"] != "UNMEASURED" for s in samples if s["time_s"] <= first))
+            report[relation["id"]].update(
+                first_contact_s=first, passed=bool(covered and observed and first >= relation["start"]))
     return report

@@ -78,7 +78,7 @@ def test_time_window_must_be_covered_even_when_visible_samples_pass(monkeypatch)
     monkeypatch.setattr(module.av,"open",lambda path:nullcontext(stream))
     monkeypatch.setattr(module,"color_masks",lambda *args: {"a":None,"b":None})
     monkeypatch.setattr(module,"observe",lambda *args: {"status":"PASS"})
-    row = {"id":"edge","source":"a","target":"b","start":0,"end":3}
+    row = {"id":"edge","kind":"boundary_follows","source":"a","target":"b","start":0,"end":3}
     scene = {"observable_contract":{"visible_relations":[row]},"entity_style_guide":[]}
     assert module.measure_video("movie",scene)["edge"]["passed"] is False
 

@@ -1007,7 +1007,7 @@ For a flat diagram whose educational goal requires a connected branching path en
 region, or an interface that must follow a visible region boundary, declare observable_contract.visible_relations.
 Each row has id, kind (terminal_inside or boundary_follows), source and target (distinct exact style guide
 entities with unique flat colors), targets (number of separate target regions), start and end in scene seconds.
-For boundary_follows include side (top, bottom, left, right in the image). Use only when the visible relation
+For a palette-bound arrival that must coincide with a teaching beat, use kind first_arrival, one moving source and one fixed target, targets=1, and the earliest/latest allowed arrival times in seconds. Both fills must be visible from frame zero. For boundary_follows include side (top, bottom, left, right in the image). Use only when the visible relation
 is scientifically required. A terminal_inside relation needs one continuous path with a distinct terminal
 inside each target. Both relations are measured on actual frames and can be implemented with freeform geometry.
 When a required viewpoint intentionally partially covers another structure, declare
