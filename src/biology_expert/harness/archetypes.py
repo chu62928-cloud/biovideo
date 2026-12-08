@@ -18,7 +18,7 @@ class ArchetypePlugin:
 class ArchetypeRegistry:
     def __init__(self):
         self.plugins = {}
-        self.register(ArchetypePlugin("flow_chain", "Rigid subjects, directed energy, matter, signal or inhibition, hidden/dim edges and timed role labels.",
+        self.register(ArchetypePlugin("flow_chain", "Visible-contour anchors are solved automatically at compile time. Rigid subjects, directed energy, matter, signal or inhibition, hidden/dim edges and timed role labels.",
                                       FLOW_PROMPT, validate_flow, compile_flow, audit_flow))
 
     def register(self, plugin):

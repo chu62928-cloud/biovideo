@@ -248,6 +248,10 @@ class LessonRun:
                 raise ValueError("Storyboard does not match the frozen facts")
             stage = "render_and_review"
             storyboard = self.active_storyboard(storyboard)
+            from .harness.production import dispatch
+            managed = dispatch(self,storyboard,facts)
+            if managed is not None:
+                return managed
             scenes = list(storyboard["scenes"])
             ledger = self.models.ledger
             try:

@@ -950,6 +950,7 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         if len(errors) != previous_errors:
             continue
         timeline.append({
+            **({"archetype":scene["archetype"]} if isinstance(scene.get("archetype"),str) else {}),
             **{key: scene[key] for key in ("title", "design", "modality_route", "duration", "observable_contract")},
             **({"diagram_labels": labels} if "diagram_labels" in scene else {}),
             "view_mode": view,
@@ -1132,6 +1133,8 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
                "The flow compiler supports rigid nodes, four directed edge types, hidden or dim initial edges and role labels. "
                "Build within these primitives. Limit the lesson to the request. Explicit omissions in allowed_simplifications "
                "exclude those mechanisms and their entities from all shots.")
+    from .harness.archetypes import ArchetypeRegistry
+    prompt += "\nFor supported diagram shots set scene.archetype to the registered name. Current capabilities: " + str(ArchetypeRegistry().capability_manifest())
     prompt += "\n" + RELATION_PROMPT + "\n" + SPECIMEN_GUIDANCE + "\n" + MODALITY_BUDGET_GUIDANCE
     prompt += """
 For a new causal sequence author the timed entity events first. On each effect event add

@@ -28,7 +28,7 @@ class LessonHarnessRunner:
         last = self.ledger.db.execute("""SELECT l0_report_json,l1_report_json FROM candidates
             WHERE scene_id=? AND storyboard_scene_sha256=? AND (l0_passed=0 OR l1_verdict='REVISE')
             ORDER BY rowid DESC LIMIT 1""",(sid,row["storyboard_scene_sha256"])).fetchone()
-        return {"last_rejected_reports":{k:json.loads(last[k]) for k in last.keys() if last[k]} if last else {},
+        return {"current_build_fingerprint":self.fingerprint(sid),"last_rejected_reports":{k:json.loads(last[k]) for k in last.keys() if last[k]} if last else {},
                 **row,**{k:json.loads(row[k]) for k in ("contract","draft","sprites")},
                 "candidate":candidate,"object_registry":load(folder/"object_registry.json",{}) if folder else {},
                 "rejected":self.ledger.rejected(sid),"budget":self.producer.models.ledger.remaining("deepseek")}
@@ -133,7 +133,7 @@ class LessonHarnessRunner:
                 self.ledger.sync(scene)
                 sid = scene["scene_id"]
                 status = self.ledger.scene(sid)["status"]
-                if status=="PENDING_L1_REVIEW":
+                if status in {"PENDING_L1_REVIEW","RENDERED_L0_PASS"}:
                     self.invoke(sid,"request_l1_review",{"scene_id":sid})
                 if self.ledger.scene(sid)["status"] not in TERMINAL:
                     self.producer.run(self,sid)

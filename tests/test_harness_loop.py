@@ -142,7 +142,7 @@ def test_restart_after_repair_render(fx):
     fx.actions=[("request_l1_review",{"scene_id":"a"})]
     fx.verdicts=["PASS"]
     assert fx.runner.run()["release_approved"]
-    assert fx.trace==[("ask","a"),("review","a"),("cuts",2)]
+    assert fx.trace==[("review","a"),("cuts",2)]
 
 
 def test_escalation_and_gap(fx):

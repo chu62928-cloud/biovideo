@@ -42,7 +42,7 @@ class RunState:
     def __init__(self, root):
         self.root = Path(root)
         self.path = self.root / "checkpoint.json"
-        self.data = load(self.path, {"state": "RESUMABLE", "scenes": {}})
+        self.data = {"state":"RESUMABLE","scenes":{}} | load(self.path,{})
 
     def event(self, name, status, observation, scene=None):
         row = {

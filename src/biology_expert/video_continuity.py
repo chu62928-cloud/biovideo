@@ -151,11 +151,23 @@ needed in the incoming scene. Context: """ + json.dumps(context, ensure_ascii=Fa
                            "Write all before observations about LEFT and after observations about RIGHT. "
                            "Use the printed scene titles to anchor observations. Treat labels as annotations "
                            "and instruments as instruments. Use the actual direction left to right for the fix.")
-                review = models.vision("cut_continuity", prompt, board, None, references=())
+                references = ()
+                registered = (clips[index+1].parent / "object_registry.json").is_file()
+                if registered:
+                    from .scene_critic import sample_sheet
+                    progression = folder / f"incoming_{boundary:06}.jpg"
+                    sample_sheet(clips[index+1], right, progression)
+                    references = (progression,)
+                    prompt += (" The second board contains chronological samples from the incoming clip. "
+                               "Separate persistent subjects from time-varying annotations. Check whether a "
+                               "disappearing annotation is explained by the visible new lesson cue and its "
+                               "subsequent progression. A reset of an unexplained physical state still fails. "
+                               "Report the actual evidence for the transition.")
+                review = models.vision("cut_continuity", prompt, board, None, references=references)
                 if isinstance(review, dict) and "frame_tags" not in review:
                     review = models.vision("cut_continuity", prompt + "\nThe prior response omitted frame_tags. "
                                           "Transcribe both tags as the first field, then independently reassess.",
-                                          board, None, references=())
+                                          board, None, references=references)
                 if review.get("frame_tags") != tags:
                     row.update(review=review, error="Evidence order not verified")
                     continue

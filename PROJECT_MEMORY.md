@@ -379,3 +379,5 @@ The plant-turgor semantic repair could edit causal links while being unable to e
 固定分镜首镜 contour-review-tTY9 改用沿连接轴与透明蒙版可见轮廓求交的端点，L0 与 Flash L1 均通过。与 rigid-review-WtKB 的已通过次镜拼接为 fixed_storyboard_replay.mp4。此为工程修改后的固定输入复测，尚待空目录全流程及正式跨镜验收。
 
 Harness 第一检查点。从 dd8974b 建立独立调度包和永久架构协议。服务器 tests/test_harness_loop.py 的 10 项离线测试全部通过，阶段 1、2A、分镜相关选定回归 42 项通过。制作代理按模型返回的工具和参数执行，调度器按镜头生命周期和审核状态推进。生产服务适配、正式入口与真实食物链重启验收列入第二检查点。第一检查点的模拟发布不作为成片成绩。
+
+Harness 第二检查点。基线 68e8b1c。服务器 goal-lessons-kXgV/harness-restart-3bZV 从旧首镜 REVISE 和次镜 PASS 导入相同视频与事实哈希。制作代理选用新版编译器，首镜提交 L0 后进程被 SIGKILL，正式 --resume 直接审核落盘视频，次镜无新增按镜头计费调用。装配初版跨镜被拒，加入导演生成的英文提示并再次审核后，18 秒 1280×720、30 FPS 成片 VIDEO_APPROVED。final_video.mp4 SHA-256 为 34943c6330d12e4bca06c9b8668db7c509e754e2ab177b8de1cfad716f81f174。调用与状态记录位于该目录 calls/model_calls.json 与 harness_state.sqlite。中断时一个制作代理调用保留 pending，无法据本地账本核定供应商结算。开发中多次恢复并更新装配审核实现，此为真实检查点验收。10 项离线 Harness 测试通过，全量回归一次 367 通过、3 失败，三个失败均在原提交独立复现。后续为阶段 2B 的开合和梯度插件及跨题验收。

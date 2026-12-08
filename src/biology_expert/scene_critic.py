@@ -443,6 +443,9 @@ frames or measurements, and give a local fix for each open defect. Check each pr
 Use introduced only with comparable earlier evidence. A persistent or introduced blocking issue
 requires REVISE. A missing comparison is uncertain. Primary visual_finding is still required for REVISE."""
     if (Path(video).parent / "object_registry.json").exists():
+        registry = json.loads((Path(video).parent / "object_registry.json").read_text())
+        route = Path(video).parent / "diagram_pipeline.json"
+        prompt += "\nUse target_ids from the compiled objects and events: " + json.dumps({"archetype":json.loads(route.read_text()).get("pipeline") if route.exists() else None, "objects":registry.get("objects",[]),"events":registry.get("events",[])})
         prompt += (" For rigid subjects, pose, facing, minor leaf shape and shared colors for equivalent edges "
                    "are WARNING only when the teaching relationship remains clear. Set blocking=false. "
                    "Pass if only warnings remain. Unrecognizable subjects, stray background strokes, reversed "
@@ -459,6 +462,7 @@ requires REVISE. A missing comparison is uncertain. Primary visual_finding is st
                    "Judge temporal changes only across candidate frames in timestamp order. "
                    "If the crucial time is between tiles request UNCERTAIN with time_range. "
                    "Distinguish measured geometry from perceptual legibility. Tiles: " + json.dumps(tiles))
+    prompt += "\nRespond with one full JSON review object including verdict, morphology_pass, mechanism_pass, " + final_visual_flag + ", actionable_fix and findings. Put target_ids inside findings only."
     result = models.vision(purpose, prompt, sheet, scene["scene_id"],
                            **({"references": references} if references else {}))
     required_fields = ("morphology_pass", "mechanism_pass", final_visual_flag)

@@ -20,8 +20,8 @@ class SceneProducerAgent:
                        "archetypes":runner.registry.capability_manifest(),"observations":observations}
             try:
                 choice = self.models.ask("scene_producer",
-                    "Read all findings. Choose one available tool. Return JSON {tool,arguments}. "
-                    "Combine orthogonal edits before rendering. Escalate incompatible contracts or report missing capabilities.",
+                    "update_scene_spec only saves a draft. render_and_check_l0 builds the video from that draft using the current compiler. request_l1_review obtains a verdict. Do not resubmit an already saved draft. Read all findings. Choose one available tool. Return JSON {tool,arguments}. "
+                    "Compare current_build_fingerprint with the active candidate. A changed build can render the existing valid spec with updated compiler capabilities. Only edit semantics if needed. Combine orthogonal edits before rendering. Escalate incompatible contracts or report missing capabilities.",
                     context,sid)
                 result = runner.invoke(sid,choice.get("tool"),choice.get("arguments"))
             except BudgetExhausted as error:

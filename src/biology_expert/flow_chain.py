@@ -140,7 +140,14 @@ def compile_flow(ir, scene, folder, run, replacements=None):
         if node["visual_kind"] == "organism":
             geometry = next((row.get("geometry","") for row in scene.get("entity_style_guide",[])
                              if row["entity"].casefold()==name.casefold()), "")
-            source = fetch_or_generate_sprite(name, color, run.root, run, scene["scene_id"], geometry, replace_sha=(replacements or {}).get(key))
+            bound = getattr(run,"bound_sprites",{}).get(key,{})
+            if bound and bound.get("entity_name","").casefold()==name.casefold() and bound.get("color")==color:
+                from pathlib import Path
+                source = Path(bound["path"])
+                if digest(source)!=bound["sha256"]:
+                    raise ValueError("Bound sprite content changed")
+            else:
+                source = fetch_or_generate_sprite(name, color, run.root, run, scene["scene_id"], geometry, replace_sha=(replacements or {}).get(key))
             asset = "sprite_" + digest(source) + ".svg"
             from .rigid_sprite import vector_outline
             vector_outline(source, folder/asset)
