@@ -60,8 +60,10 @@ def l0_check(video, base, expected_duration, layout, canvas_audit=None):
         motion = pixel or geometric
         registry = Path(base).parent / "object_registry.json"
         if registry.exists():
-            from .flow_audit import audit_flow
-            metrics["registered_motion"] = audit_flow(base,json.loads(registry.read_text()))
+            from .harness.archetypes import ArchetypeRegistry
+            data = json.loads(registry.read_text())
+            plugin = ArchetypeRegistry().plugins[data.get("archetype","flow_chain")]
+            metrics["registered_motion"] = plugin.audit_l0(video,data)
             motion = metrics["registered_motion"]["passed"]
         checks.update(motion=motion, continuity=not metrics["jump_times"])
         metrics.update(motion_threshold=MIN_PIXEL_MOTION, pixel_motion_pass=pixel, object_motion_pass=geometric)

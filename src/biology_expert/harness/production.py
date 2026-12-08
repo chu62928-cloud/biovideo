@@ -7,6 +7,7 @@ from openai import APIConnectionError, APIStatusError
 
 from ..code2video_adapter import probe
 from ..diagram_renderer import render_diagram
+from ..parametric_scene import RasterScene
 from ..overlay_composer import ffmpeg, encode_args, font
 from PIL import Image, ImageDraw
 from ..video_continuity import transition_problem
@@ -49,12 +50,17 @@ class LessonServices:
 
     def render(self,code,state,folder,plugin):
         scene = state["contract"]
-        raw = render_diagram(code,folder,labels=scene.get("diagram_labels",()),facts=self.facts,scene=scene)
+        if isinstance(code, RasterScene):
+            raw = code.render(folder)
+            canvas = None
+        else:
+            raw = render_diagram(code,folder,labels=scene.get("diagram_labels",()),facts=self.facts,scene=scene)
+            canvas = load(folder/"render_canvas_l0.json")
         movie,geometry = self.lesson.overlay.compose(scene | {"measured_diagram":True,"flow_layout":True},
                                                     raw,probe(raw)["duration"],folder)
         if movie is None:
             raise ValueError("Overlay failed measured layout")
-        report = l0_check(movie,raw,scene["duration"],geometry,load(folder/"render_canvas_l0.json"))
+        report = l0_check(movie,raw,scene["duration"],geometry,canvas)
         save(folder/"l0.json",report)
         return movie,report
 
@@ -159,7 +165,7 @@ def dispatch(lesson,board,facts):
         return None
     services = LessonServices(lesson,facts)
     modules = [Path(__file__).with_name("archetypes.py"), *[Path(__file__).parents[1]/name for name in
-               ("flow_chain.py","flow_scene.py","rigid_sprite.py","overlay_composer.py")]]
+               ("flow_chain.py","flow_scene.py","rigid_sprite.py","overlay_composer.py","parametric_scene.py","hinge_valve_aperture.py","spatial_gradient.py","flow_audit.py","scene_critic.py")]]
     runner = LessonHarnessRunner(root,services,lesson.models,registry=registry,
                                  compiler_version=digest([digest(p) for p in modules]))
     result = runner.run()

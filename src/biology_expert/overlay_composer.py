@@ -81,9 +81,15 @@ def measure_layout(scene):
         text = " ".join(cue["text"].split())
         choice = None
         limit = {"title": 40, "compact_title": 38, "condition": 27, "subtitle": 31}[cue["zone"]]
-        for size in range(limit, 17, -2):
+        for size in ([limit] if cue["zone"] == "subtitle" else range(limit, 17, -2)):
             fnt = font(size, cue["zone"] in {"title", "compact_title"}, text)
-            box = draw.textbbox((0, 0), text, font=fnt, stroke_width=1)
+            if cue["zone"] == "subtitle" and fnt.getlength(text) > x1 - x0 - 2:
+                words = text.split()
+                splits = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))]
+                if splits:
+                    lines = min(splits, key=lambda pair: max(map(fnt.getlength, pair)))
+                    text = "\n".join(lines)
+            box = draw.multiline_textbbox((0, 0), text, font=fnt, align="center", stroke_width=1)
             width, height = box[2] - box[0], box[3] - box[1]
             if width > x1 - x0 or height > y1 - y0:
                 continue
@@ -205,7 +211,7 @@ class OverlayComposer:
             image = Image.new("RGBA", (WIDTH, HEIGHT))
             bold = item["zone"] in {"title", "compact_title"}
             ImageDraw.Draw(image).text(tuple(item["origin"]), item["text"],
-                fill="#f5f7fa" if bold else "#ced9e7", stroke_width=1, stroke_fill="#080d15",
+                align="center", fill="#f5f7fa" if bold else "#ced9e7", stroke_width=1, stroke_fill="#080d15",
                 font=font(item["font_size"], bold, item["text"]))
             path = folder / f"overlay_{index:02}.png"
             image.save(path)

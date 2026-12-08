@@ -46,6 +46,7 @@ def test_v63_routing_assigns_micro_to_programmatic_and_macro_to_generative():
         scene_plan.validate_plan(invalid, FACTS, 18)
     invalid = deepcopy(draft)
     invalid["scenes"][2]["modality_route"] = diagram
+    invalid["scenes"][2]["view_mode"] = "natural"
     with pytest.raises(scene_plan.PlanStructureError, match="GENERATIVE_VISUAL for natural"):
         scene_plan.validate_plan(invalid, FACTS, 18)
 

@@ -3,6 +3,7 @@ from typing import Callable
 
 from ..flow_chain import FLOW_PROMPT, compile_flow, validate_flow
 from ..flow_audit import audit_flow
+from .. import hinge_valve_aperture, spatial_gradient
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,12 @@ class ArchetypeRegistry:
         self.plugins = {}
         self.register(ArchetypePlugin("flow_chain", "Visible-contour anchors are solved automatically at compile time. Rigid subjects, directed energy, matter, signal or inhibition, hidden/dim edges and timed role labels.",
                                       FLOW_PROMPT, validate_flow, compile_flow, audit_flow))
+
+        for module, summary in (
+            (hinge_valve_aperture, "Fixed reference with timed covering, concentric aperture, paired pore or hinged valve."),
+            (spatial_gradient, "Conserved individual particles in open diffusion, selective membranes or balanced exchange."),
+        ):
+            self.register(ArchetypePlugin(module.NAME, summary, module.PROMPT, module.validate, module.compile_ir, module.audit))
 
     def register(self, plugin):
         if plugin.name in self.plugins:

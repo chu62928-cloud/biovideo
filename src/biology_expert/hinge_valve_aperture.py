@@ -1,0 +1,180 @@
+"""Opening and closing relative to a fixed anatomical reference."""
+import math
+import numpy as np
+
+from .parametric_scene import Samples, check, compile_scene, fraction, identities, mask, windows
+
+NAME = "hinge_valve_aperture"
+MODES = ("curtain_cover","radial_aperture","paired_pore","hinged_valve")
+PROMPT = """{archetype:hinge_valve_aperture,mechanism_mode:curtain_cover|radial_aperture|paired_pore|hinged_valve,
+reference_structure:{id,label,color}, moving_structure:{id,label,color}, auxiliary_structures:[{id,label,color,role:actuator|nerve|stimulus|context,side:left|right|top}],
+initial_value:0..1, transitions:[{id,start_frac,end_frac,to_value,active_auxiliary_ids:[]}],
+flow_cue:null or {start_frac,end_frac,direction:forward|reverse_blocked},label_events:[{target_id,text,start_frac}]}.
+Use distinct high contrast colors. For curtain_cover 1 means covered; for other modes 1 means open.
+Place flow cues on an open (forward) or closed (reverse_blocked) hold. Optional static_contrast:true."""
+
+
+def validate(ir):
+    allowed = set("archetype mechanism_mode reference_structure moving_structure auxiliary_structures initial_value transitions flow_cue label_events static_contrast".split())
+    check(set(ir)<=allowed and ir["archetype"]==NAME and ir["mechanism_mode"] in MODES, "Invalid aperture mode or field")
+    ref, moving = ir["reference_structure"], ir["moving_structure"]
+    aux = ir.get("auxiliary_structures",[])
+    for row in (ref,moving):
+        check(set(row)=={"id","label","color"}, "Invalid structure fields")
+    check(len(aux)<=3 and len({a["side"] for a in aux})==len(aux), "One auxiliary per side")
+    for row in aux:
+        check(set(row)=={"id","label","color","role","side"} and row["side"] in ("left","right","top") and
+              row["role"] in ("actuator","nerve","stimulus","context"), "Invalid auxiliary")
+    identities([ref,moving,*aux],ir.get("label_events",[]))
+    value = ir["initial_value"]
+    check(fraction(value), "Invalid starting value")
+    transitions = ir["transitions"]
+    windows(transitions)
+    changed = False
+    for row in transitions:
+        check(set(row)<={"id","start_frac","end_frac","to_value","active_auxiliary_ids"} and fraction(row["to_value"])
+              and set(row.get("active_auxiliary_ids",[])) <= {a["id"] for a in aux}, "Invalid transition")
+        changed |= row["to_value"] != value
+        value = row["to_value"]
+    check(changed or ir.get("static_contrast") is True, "Missing observable change")
+    cue = ir.get("flow_cue")
+    if cue:
+        windows([cue])
+        check(ir["mechanism_mode"]=="hinged_valve" and set(cue)=={"start_frac","end_frac","direction"}
+              and cue["direction"] in ("forward","reverse_blocked"), "Invalid valve cue")
+        samples = [cue["start_frac"],cue["end_frac"],*(r["end_frac"] for r in transitions
+                   if cue["start_frac"]<r["end_frac"]<cue["end_frac"])]
+        check(all(abs(state(ir,t)-(cue["direction"]=="forward"))<.1 for t in samples), "Valve cue requires a stable hold")
+    return ir
+
+
+def state(ir,t):
+    value = ir["initial_value"]
+    for row in ir["transitions"]:
+        p = np.clip((t-row["start_frac"])/(row["end_frac"]-row["start_frac"]),0,1)
+        value += (row["to_value"]-value)*p
+    return float(value)
+
+
+def compile_ir(ir,scene,folder,ctx):
+    validate(ir)
+    ref, moving = ir["reference_structure"], ir["moving_structure"]
+    objects = [dict(**ref,role="reference",slot=[65,205,390,275],leader=[390,240,520,310]),
+               dict(**moving,role="moving",slot=[890,350,1215,420],leader=[890,385,752,365])]
+    slots = {"left":[65,425,390,500],"right":[890,185,1215,260],"top":[450,110,830,172]}
+    for a in ir.get("auxiliary_structures",[]):
+        anchors = {"left":[390,462,406,460],"right":[890,222,877,225],"top":[640,172,640,188]}
+        objects.append(a | {"slot":slots[a["side"]],"leader":anchors[a["side"]]})
+    geom = dict(objects=objects, ir=ir, mechanism_mode=ir["mechanism_mode"],ref_box=[510,235,770,485],
+                moving_box=[517,242,763,478],transitions=[tr | {"start_s":tr["start_frac"]*scene["duration"],"end_s":tr["end_frac"]*scene["duration"],
+                    "direction":int(np.sign(tr["to_value"]-state(ir,tr["start_frac"])))} for tr in ir["transitions"]])
+    result = compile_scene(ir,scene,folder,ctx,geom,draw_frame)
+    return result
+
+
+def draw_frame(draw,r,t):
+    ir = r["ir"]
+    mode, value = ir["mechanism_mode"], state(ir,t)
+    ref, moving = ir["reference_structure"]["color"], ir["moving_structure"]["color"]
+    box = r["ref_box"]
+    if mode in ("curtain_cover","radial_aperture"):
+        draw.ellipse(box,fill=ref,outline="#F9E7A5",width=5)
+        if mode=="curtain_cover":
+            # Closed circular segment, bounded by the moving lid margin.
+            angle = math.degrees(math.acos(1-2*value))
+            if value>.001:
+                draw.chord(r["moving_box"],270-angle,270+angle,fill=moving)
+        else:
+            radius = 16+80*value
+            draw.ellipse((640-radius,360-radius,640+radius,360+radius),fill=moving)
+    elif mode=="paired_pore":
+        draw.ellipse(box,fill=ref,outline="#F9E7A5",width=5)
+        for side in (-1,1):
+            pts = []
+            for y in range(-94,95,3):
+                arc = math.sqrt(max(0,1-(y/94)**2))
+                pts.append((640+side*(2+45*value*arc),360+y))
+            for y in range(94,-95,-3):
+                arc = math.sqrt(max(0,1-(y/94)**2))
+                pts.append((640+side*(2+(45*value+45)*arc),360+y))
+            draw.polygon(pts,fill=moving)
+    else:
+        for x in (510,763):
+            draw.rectangle((x,235,x+7,485),fill=ref,outline="#F9E7A5",width=2)
+        theta = value*1.39
+        for x,sign in ((517,1),(763,-1)):
+            draw.line((x,360,x+sign*123*math.cos(theta),360-123*math.sin(theta)),fill=moving,width=9)
+        cue = ir.get("flow_cue")
+        if cue and cue["start_frac"]<=t<=cue["end_frac"]:
+            p=(t-cue["start_frac"])/(cue["end_frac"]-cue["start_frac"])
+            y=456-192*p if cue["direction"]=="forward" else 257+96*(1-abs(2*p-1))
+            draw.ellipse((632,y-8,648,y+8),fill="#FF39E2")
+    for a in ir.get("auxiliary_structures",[]):
+        x,y={"left":(418,460),"right":(865,225),"top":(640,200)}[a["side"]]
+        active=any(row["start_frac"]<=t<=row["end_frac"] and a["id"] in row.get("active_auxiliary_ids",[])
+                   for row in ir["transitions"])
+        draw.ellipse((x-12,y-12,x+12,y+12),fill=a["color"],outline="white" if active else a["color"],width=4)
+
+
+def audit(video,r):
+    samples=Samples(video)
+    ir=r["ir"]
+    mode=ir["mechanism_mode"]
+    def measure(t):
+        left,top,right,bottom=r["ref_box"]
+        pad_x,pad_y=15,10
+        img=samples.frame(t)[top-pad_y:bottom+pad_y,left-pad_x:right+pad_x]
+        width,height=right-left,bottom-top
+        mid_y=height//2+pad_y
+        ref=mask(img,"#F9E7A5",28)
+        ys,xs=np.where(ref)
+        fixed=bool(len(xs) and abs(np.ptp(xs)-width)<=width*.1
+                   and abs(int(xs.max())+int(xs.min())-width-2*pad_x)<width*.1
+                   and abs(int(ys.max())+int(ys.min())-height-2*pad_y)<height*.1)
+        moving=mask(img,ir["moving_structure"]["color"])
+        if mode=="curtain_cover":
+            val=moving.sum()/45600
+        elif mode=="radial_aperture":
+            val=(moving[mid_y].sum()-32)/160
+        elif mode=="paired_pore":
+            idx=np.where(moving[mid_y])[0]
+            val=(np.diff(idx).max(initial=0)-4)/90
+        else:
+            _,ix=np.where(moving)
+            mid_x=width//2+pad_x
+            left_tip=ix[ix<mid_x]
+            right_tip=ix[ix>=mid_x]
+            if len(left_tip) and len(right_tip):
+                gap=max(0,int(right_tip.min())-int(left_tip.max())-1)
+                val=math.acos(np.clip(1-gap/246,-1,1))/1.39
+            else:
+                val=-1
+        return bool(fixed),float(val)
+    try:
+        rows=samples.labels(r)
+        rows.append(dict(id="fixed_reference",passed=all(measure(t)[0] for t in (0,.5,1))))
+        if not ir["transitions"]:
+            rows.append(dict(id="static_contrast",passed=all(abs(measure(t)[1]-ir["initial_value"])<.16
+                                                            for t in (0,.5,1))))
+        for tr in ir["transitions"]:
+            times=np.linspace(tr["start_frac"],tr["end_frac"],5)
+            values=np.array([measure(t)[1] for t in times])
+            expected=np.array([state(ir,t) for t in times])
+            sign=np.sign(expected[-1]-expected[0])
+            passed=np.max(abs(values-expected))<.16 and np.min(np.diff(values)*sign)>=-.04
+            if sign:
+                passed &= (values[-1]-values[0])*sign >= abs(expected[-1]-expected[0])*.55
+            rows.append(dict(id=tr["id"],passed=bool(passed),measured=values.tolist()))
+        cue=ir.get("flow_cue")
+        if cue:
+            positions=[]
+            for p in (.1,.5,.9):
+                img=samples.frame(cue["start_frac"]+p*(cue["end_frac"]-cue["start_frac"]))
+                ys=np.where(mask(img[:,625:655],"#FF39E2"))[0]
+                positions.append(float(np.median(ys)) if len(ys) else 999)
+            a,b,c=positions
+            passed=(a>395 and a>b>c and c<320) if cue["direction"]=="forward" else (a<b and c<b<=360 and abs(a-c)<25)
+            rows.append(dict(id="valve_flow",passed=bool(passed),positions=positions))
+        return dict(passed=all(row["passed"] for row in rows),events=rows)
+    finally:
+        samples.cap.release()

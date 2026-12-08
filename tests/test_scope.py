@@ -81,6 +81,10 @@ def test_fact_review_deterministic_gate_catches_ungrounded_requested_mechanism(t
             return {"claims": [{"id": f"c{i}", "statement": "The signal moves.", "passage_id": support if i == 3 else "1"}
                                for i in range(1, 4)],
                     "learning_objectives": ["Describe exocytosis, reuptake and lysis."]}
+        if stage == "coverage_review":
+            return {"supported": [{"term": term, "claim_id": row["id"], "quote": row["support"]}
+                    for term in context["terms"] for row in context["claims"]
+                    if ("exocytotic" if term == "exocytosis" else "lyse") in row["support"]]}
         assert stage == "fact_review"
         return {"decision": "PASS", "passed_ids": ["c1", "c2", "c3"]}
 

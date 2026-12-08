@@ -3,7 +3,8 @@ from types import SimpleNamespace
 from biology_expert.institutional_search import directory_hits
 
 
-def test_query_drives_directory_and_unrelated_hosts_are_filtered():
+def test_query_drives_directory_and_unrelated_hosts_are_filtered(monkeypatch):
+    monkeypatch.setenv("NPS_API_KEY", "offline-fixture")
     calls = []
     def get(url, **kwargs):
         calls.append(url)
