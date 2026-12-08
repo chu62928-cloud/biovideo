@@ -5,7 +5,7 @@ from math import isfinite
 import re
 
 from .causal_order import separate_tied_beats
-from .plan_patch import CONTRACT, FIELDS, apply_plan_patch, causal_state_scope, repair_scope
+from .plan_patch import CONTRACT, FIELDS, apply_plan_patch, causal_state_scope, repair_scope, structure_scope
 from .scene_evidence import attach_evidence_questions
 from .video_continuity import transition_problem
 from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation
@@ -583,12 +583,12 @@ def _normalize_plan(value, bounds=None, ceiling=10):
             states = contract.get("entity_states")
             updates = {}
             if isinstance(states, list) and all(isinstance(row, dict) for row in states):
-                names = [row.get("entity", row.get("id")) for row in states]
+                names = [row.get("entity_id", row.get("entity", row.get("id"))) for row in states]
                 if all(isinstance(name, str) and entity_key(name) for name in names):
                     keys = [name if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", name)
                             else entity_key(name) for name in names]
                     if len(set(keys)) == len(keys):
-                        updates["entity_states"] = {key: {k: v for k, v in row.items() if k not in ("entity", "id")}
+                        updates["entity_states"] = {key: {k: v for k, v in row.items() if k not in ("entity_id", "entity", "id")}
                                                     for key, row in zip(keys, states)}
             relations = contract.get("relations")
             if isinstance(relations, list):
@@ -1151,6 +1151,8 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
                 rows = shot["observable_contract"].get("entity_states", {})
                 prior = source["scenes"][i-2]["observable_contract"] if i > 1 else {}
                 prior_rows = prior.get("entity_states", {})
+                rows = rows if isinstance(rows, dict) else {}
+                prior_rows = prior_rows if isinstance(prior_rows, dict) else {}
                 timelines[sid] = [{"entity": key, "opening_cause_only": row.get("opening"),
                                    "prior_ending": prior_rows.get(key, {}).get("end"),
                                    "events_eligible_as_effects": row.get("events", [])}
@@ -1222,9 +1224,27 @@ outline are boundaries. List only a distinct structure crossing the boundary; us
             if event:
                 event("scene_plan_local_repair", "APPLIED", {"before": digest(last_valid_proposal),
                       "after": digest(proposal), "edits": reply["edits"]})
+        elif feedback and (fields := structure_scope(feedback.get("errors", []), last_invalid_proposal)):
+            source = last_invalid_proposal
+            mapping = {"scenes": [{"scene_id": f"scene_{i:02}"} for i in range(1, len(source["scenes"]) + 1)]}
+            reply = ask("scene_plan_structure_repair", prompt + """
+For this revision return {edits:[{scene_id,field,value}]} or {replan_reason:string}.
+Resolve all supplied findings together on previous_proposal. Each edit replaces one complete allowed
+field. Preserve correct content. If another field or the shot sequence must change to keep the lesson
+coherent, explain the dependency in replan_reason.""",
+                        context | {"previous_proposal": source, "allowed_fields": fields})
+            try:
+                proposal = apply_plan_patch(source, mapping, fields, reply)
+            except ValueError as error:
+                reason = reply.get("replan_reason") if isinstance(reply, dict) else None
+                proposal = ask("scene_plan", prompt, context | {"previous_proposal": source,
+                                                               "replan_reason": reason or str(error)})
+            else:
+                if event:
+                    event("scene_plan_structure_repair", "APPLIED", {"attempt": attempt, "edits": reply["edits"]})
         else:
             proposal = ask("scene_plan", prompt, context)
-        normalized, normalizations = _normalize_plan(proposal, duration_range, ceiling)
+        normalized, normalizations = _normalize_plan(proposal, duration_range or (task["duration"], task["duration"]), ceiling)
         proposal_hash = digest(normalized)
         if normalizations and event:
             event("scene_plan", "NORMALIZED", {"attempt": attempt, "normalizations": normalizations})

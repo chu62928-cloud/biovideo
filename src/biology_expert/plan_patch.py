@@ -27,6 +27,26 @@ def repair_scope(review, board):
     return sorted(scope) if covered == set(range(1, len(issues)+1)) else []
 
 
+def structure_scope(errors, proposal):
+    """Map every localized validation finding to its replaceable field."""
+    scenes = proposal.get("scenes") if isinstance(proposal, dict) else None
+    if not isinstance(scenes, list) or not all(isinstance(scene, dict) for scene in scenes):
+        return []
+    shots = {f"scene_{index:02}": scene for index, scene in enumerate(scenes, 1)}
+    allowed = FIELDS | {"observable_contract." + name for name in CONTRACT}
+    scope = set()
+    for error in errors:
+        sid = error.get("scene_id")
+        path = error.get("field", "").split("[", 1)[0].split(".")
+        field = ".".join(path[:2]) if path[0] == "observable_contract" else path[0]
+        if sid not in shots or field not in allowed:
+            return []
+        if field.startswith("observable_contract.") and not isinstance(shots[sid].get("observable_contract"), dict):
+            return []
+        scope.add((sid, field))
+    return sorted(scope)
+
+
 def apply_plan_patch(proposal, board, scope, response):
     edits = response.get("edits") if isinstance(response, dict) else None
     if not isinstance(edits, list) or not edits:

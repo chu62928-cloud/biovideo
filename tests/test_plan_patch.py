@@ -34,3 +34,14 @@ def test_explicit_subject_matches_two_localized_shots_without_state_transitions(
     for title in ("开始观察", "观察结束"):
         scene = {"title": title, "observable_contract": {"subject_ids": ["specimen"]}}
         assert scope_entity_style_guide(scene, guide) == guide[:1]
+
+
+def test_structure_scope_requires_all_findings_to_have_editable_fields():
+    from biology_expert.plan_patch import structure_scope
+
+    proposal = {"scenes": [{"observable_contract": {}}]}
+    findings = [{"scene_id": "scene_01", "field": path} for path in
+                ("states[0].visual_state", "observable_contract.entity_states.valve.end")]
+    assert structure_scope(findings, proposal) == [
+        ("scene_01", "observable_contract.entity_states"), ("scene_01", "states")]
+    assert not structure_scope(findings + [{"scene_id": "storyboard", "field": "duration"}], proposal)

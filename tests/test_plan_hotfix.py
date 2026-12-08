@@ -60,6 +60,9 @@ def test_plan_decouples_structural_and_semantic_retries():
         replies = iter(audits)
 
         def ask(stage, prompt, context):
+            patch = stage == "scene_plan_structure_repair"
+            if patch:
+                stage = "scene_plan"
             count[stage] += 1
             if stage == "scene_plan_review":
                 return next(replies)
@@ -69,7 +72,14 @@ def test_plan_decouples_structural_and_semantic_retries():
             if count[stage] == num_invalid + 2:
                 assert context["feedback"]["kind"] == "semantic"
                 assert context["feedback"]["issues"] == audits[0]["issues"]
-            return next(planners)
+            draft = next(planners)
+            if patch:
+                from copy import deepcopy
+                states = deepcopy(draft["scenes"][0]["states"])
+                if states[1]["start"] == 4:
+                    states[1]["start"] += count[stage]
+                return {"edits": [{"scene_id": "scene_01", "field": "states", "value": states}]}
+            return draft
 
         assert plan(TASK, FACTS, ask)["review"]["decision"] == "PASS"
         assert count == {"scene_plan": num_invalid + len(audits), "scene_plan_review": len(audits)}

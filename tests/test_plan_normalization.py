@@ -75,6 +75,7 @@ def test_validate_plan_duration_floor_by_modality():
 
 def test_plan_structural_retry_flags_duplicate_proposal():
     bad = proposal((6, 3, 4, 5))
+    bad["entity_style_guide"][0]["color"] = "invalid"
     repeated = dict(reversed(list(deepcopy(bad).items())))
     repeated["scenes"][1].update(design=GENERATIVE, diagram_labels=["Unneeded"])
     bad["scenes"][1].update(design="", diagram_labels=[])
@@ -87,7 +88,7 @@ def test_plan_structural_retry_flags_duplicate_proposal():
         return next(drafts)
     assert plan(TASK, FACTS, ask, lambda *row: events.append(row))["review"]["decision"] == "PASS"
     assert "identical proposal" in calls[2]["feedback"]["instruction"]
-    assert calls[2]["feedback"]["errors"][0]["got"] == 3
+    assert calls[2]["feedback"]["errors"][0]["got"] == "invalid"
     assert any(row[1] == "DUPLICATE_PROPOSAL" for row in events)
 
 
