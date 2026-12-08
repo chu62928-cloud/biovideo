@@ -1,0 +1,36 @@
+"""The model selects tools. State and resource limits bound each wake-up."""
+from ..v6_models import BudgetExhausted
+
+TERMINAL = {"APPROVED","PENDING_L1_REVIEW","CAPABILITY_GAP","STOPPED_BUDGET"}
+
+
+class SceneProducerAgent:
+    def __init__(self, models, max_steps=8):
+        self.models = models
+        self.max_steps = max_steps
+
+    def run(self, runner, sid):
+        observations = []
+        stalled = 0
+        for _ in range(self.max_steps):
+            if runner.ledger.scene(sid)["status"] in TERMINAL:
+                return
+            before = runner.state_key(sid)
+            context = {"scene":runner.inspect(sid),"tools":runner.tools.schemas,
+                       "archetypes":runner.registry.capability_manifest(),"observations":observations}
+            try:
+                choice = self.models.ask("scene_producer",
+                    "Read all findings. Choose one available tool. Return JSON {tool,arguments}. "
+                    "Combine orthogonal edits before rendering. Escalate incompatible contracts or report missing capabilities.",
+                    context,sid)
+                result = runner.invoke(sid,choice.get("tool"),choice.get("arguments"))
+            except BudgetExhausted as error:
+                runner.stop(sid,str(error))
+                return
+            observations.append({"choice":choice,"result":result})
+            stalled = stalled+1 if runner.state_key(sid)==before else 0
+            if stalled >= 2:
+                runner.stop(sid,"two steps without state progress")
+                return
+        if runner.ledger.scene(sid)["status"] not in TERMINAL:
+            runner.stop(sid,"producer step budget exhausted")

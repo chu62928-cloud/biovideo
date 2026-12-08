@@ -1,0 +1,122 @@
+"""Agent-visible tool contracts. Runtime services supply lesson-specific I/O."""
+import json
+from pathlib import Path
+from jsonschema import validate
+
+from ..state import digest
+from ..v6_state import load
+
+
+def schema(**fields):
+    return {"type":"object","properties":fields,"required":list(fields),"additionalProperties":False}
+
+
+TEXT = {"type":"string","minLength":1}
+SCENE = schema(scene_id=TEXT)
+PARAMETERS = {
+    "inspect_scene_state": SCENE,
+    "manage_sprite": schema(entity_id=TEXT,mode={"enum":["fetch","regenerate_t2i"]},reject_reason={"type":"string"}),
+    "update_scene_spec": schema(scene_id=TEXT,archetype=TEXT,spec={"type":"object"}),
+    "render_and_check_l0": SCENE,
+    "request_l1_review": SCENE,
+    "escalate_to_director": schema(scene_id=TEXT,reason=TEXT,conflicting_requirements={"type":"array","items":TEXT}),
+    "declare_gap_and_stop": schema(scene_id=TEXT,missing_capability=TEXT,evidence=TEXT),
+}
+PARAMETERS["manage_sprite"]["required"].remove("reject_reason")
+
+
+RESULTS = {
+    "inspect_scene_state": {"type":"object","required":["contract","draft","sprites","candidate","rejected","budget"]},
+    "manage_sprite": schema(ok={"const":True},sprite_sha256=TEXT),
+    "update_scene_spec": schema(ok={"const":True},candidate_fingerprint=TEXT,previously_rejected={"type":"boolean"}),
+    "render_and_check_l0": schema(ok={"type":"boolean"},candidate_id=TEXT,report={"type":"object"}),
+    "request_l1_review": {"type":"object","required":["ok","verdict"],"properties":{
+        "ok":{"const":True},"verdict":{"enum":["PASS","REVISE","SERVICE_INTERRUPTED"]},"report":{"type":"object"}},
+        "additionalProperties":False},
+    "escalate_to_director": schema(ok={"const":True},contract={"type":"object"}),
+    "declare_gap_and_stop": schema(ok={"const":True}),
+}
+
+
+class SceneTools:
+    schemas = {name: {"parameters":params, "returns":{"anyOf":[RESULTS[name],schema(ok={"const":False},error=TEXT)]}}
+               for name,params in PARAMETERS.items()}
+
+    def __init__(self,runner):
+        self.runner = runner
+        self.ledger = runner.ledger
+
+    def execute(self,sid,name,args):
+        result = getattr(self,name)(sid,**{k:v for k,v in args.items() if k!="scene_id"})
+        validate(result,self.schemas[name]["returns"])
+        return result
+
+    def inspect_scene_state(self,sid):
+        return self.runner.inspect(sid)
+
+    def manage_sprite(self,sid,entity_id,mode,reject_reason=""):
+        state = self.runner.inspect(sid)
+        asset = self.runner.services.sprite(state,entity_id,mode,reject_reason)
+        path = Path(asset["path"])
+        sha = digest(path)
+        old = state["sprites"].get(entity_id,{})
+        if mode=="regenerate_t2i" and sha==old.get("sha256"):
+            return {"ok":False,"error":"UNCHANGED_SPRITE"}
+        sprites = state["sprites"] | {entity_id:asset | {"sha256":sha}}
+        self._draft_change(sid,"sprites",sprites)
+        return {"ok":True,"sprite_sha256":sha}
+
+    def _draft_change(self,sid,column,value):
+        assert column in {"draft","sprites"}
+        encoded = json.dumps(value,sort_keys=True)
+        if json.loads(self.ledger.scene(sid)[column]) != value:
+            self.ledger.db.execute(f"""UPDATE scenes SET {column}=?,status='NEEDS_PRODUCE',
+                active_candidate_id=NULL,approved_candidate_id=NULL,updated_at=unixepoch() WHERE scene_id=?""",(encoded,sid))
+
+    def update_scene_spec(self,sid,archetype,spec):
+        plugin = self.runner.registry.plugins[archetype]
+        draft = {"archetype":archetype,"spec":plugin.validate(spec)}
+        self._draft_change(sid,"draft",draft)
+        fp = self.runner.fingerprint(sid)
+        return {"ok":True,"candidate_fingerprint":fp,"previously_rejected":self.ledger.is_rejected_fingerprint(sid,fp)}
+
+    def render_and_check_l0(self,sid):
+        fp = self.runner.fingerprint(sid)
+        if self.ledger.is_rejected_fingerprint(sid,fp):
+            return {"ok":False,"error":"NO_OP_IDENTICAL_TO_REJECTED_CANDIDATE"}
+        current = self.ledger.candidate(sid)
+        if current.get("candidate_fingerprint")==fp and self.runner.intact(current):
+            return {"ok":True,"candidate_id":current["candidate_id"],"report":json.loads(current["l0_report_json"])}
+        state = self.runner.inspect(sid)
+        draft = state["draft"]
+        plugin = self.runner.registry.plugins[draft["archetype"]]
+        folder = self.ledger.root/"harness_candidates"/digest([sid,fp])
+        folder.mkdir(parents=True,exist_ok=True)
+        code = plugin.compile(draft["spec"],state["contract"],folder,self.runner.services.context(state))
+        video,report = self.runner.services.render(code,state,folder,plugin)
+        cid = self.ledger.bind(sid,fp,Path(video),report)
+        return {"ok":bool(report.get("passed")),"candidate_id":cid,"report":report}
+
+    def request_l1_review(self,sid):
+        candidate = self.ledger.candidate(sid)
+        if not candidate.get("l0_passed") or not self.runner.intact(candidate):
+            return {"ok":False,"error":"L0_OR_ARTIFACT_REQUIRED"}
+        if candidate.get("l1_verdict") in {"PASS","REVISE"}:
+            return {"ok":True,"verdict":candidate["l1_verdict"]}
+        try:
+            report = self.runner.services.review(self.runner.inspect(sid),candidate)
+        except (ConnectionError,TimeoutError) as error:
+            report = {"verdict":"SERVICE_INTERRUPTED","reason":str(error)}
+        return self.runner.ingest_review_result(sid,candidate["video_sha256"],"l1",report["verdict"],report)
+
+    def escalate_to_director(self,sid,reason,conflicting_requirements):
+        scene = self.runner.services.revise(self.runner.inspect(sid),reason,conflicting_requirements,
+                                            self.runner.registry.capability_manifest())
+        if scene.get("scene_id")!=sid:
+            raise ValueError("Director changed scene identity")
+        self.runner.replace_scene(scene)
+        return {"ok":True,"contract":scene}
+
+    def declare_gap_and_stop(self,sid,missing_capability,evidence):
+        self.runner.stop(sid,json.dumps({"missing_capability":missing_capability,"evidence":evidence}),"CAPABILITY_GAP")
+        return {"ok":True}

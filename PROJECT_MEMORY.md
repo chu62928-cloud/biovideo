@@ -377,3 +377,5 @@ The plant-turgor semantic repair could edit causal links while being unable to e
 服务器 V6 视觉审核已切换到 qwen3.8-flash，关闭深度思考，模型与思考设置参与缓存标识并记入调用记录。固定回放 rigid-review-WtKB 的 spacing 候选复用原有拼图完成两次独立审核，首镜因连接线端点与主体轮廓有空隙而 REVISE，次镜 PASS。
 
 固定分镜首镜 contour-review-tTY9 改用沿连接轴与透明蒙版可见轮廓求交的端点，L0 与 Flash L1 均通过。与 rigid-review-WtKB 的已通过次镜拼接为 fixed_storyboard_replay.mp4。此为工程修改后的固定输入复测，尚待空目录全流程及正式跨镜验收。
+
+Harness 第一检查点。从 dd8974b 建立独立调度包和永久架构协议。服务器 tests/test_harness_loop.py 的 10 项离线测试全部通过，阶段 1、2A、分镜相关选定回归 42 项通过。制作代理按模型返回的工具和参数执行，调度器按镜头生命周期和审核状态推进。生产服务适配、正式入口与真实食物链重启验收列入第二检查点。第一检查点的模拟发布不作为成片成绩。

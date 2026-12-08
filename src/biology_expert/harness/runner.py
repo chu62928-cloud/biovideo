@@ -1,0 +1,161 @@
+"""Persistent state transitions and publication gates."""
+import json
+from pathlib import Path
+
+from jsonschema import ValidationError,validate
+
+from ..state import digest
+from ..v6_state import load,save
+from .archetypes import ArchetypeRegistry
+from .ledger import Ledger
+from .producer_agent import SceneProducerAgent,TERMINAL
+from .tools import SceneTools
+
+
+class LessonHarnessRunner:
+    def __init__(self,root,services,models,*,registry=None,compiler_version,max_steps=8):
+        self.ledger = Ledger(root)
+        self.registry = registry or ArchetypeRegistry()
+        self.services = services
+        self.compiler_version = compiler_version
+        self.tools = SceneTools(self)
+        self.producer = SceneProducerAgent(models,max_steps)
+
+    def inspect(self,sid):
+        row = self.ledger.scene(sid)
+        candidate = self.ledger.candidate(sid)
+        folder = Path(candidate["attempt_dir"]) if candidate else None
+        last = self.ledger.db.execute("""SELECT l0_report_json,l1_report_json FROM candidates
+            WHERE scene_id=? AND storyboard_scene_sha256=? AND (l0_passed=0 OR l1_verdict='REVISE')
+            ORDER BY rowid DESC LIMIT 1""",(sid,row["storyboard_scene_sha256"])).fetchone()
+        return {"last_rejected_reports":{k:json.loads(last[k]) for k in last.keys() if last[k]} if last else {},
+                **row,**{k:json.loads(row[k]) for k in ("contract","draft","sprites")},
+                "candidate":candidate,"object_registry":load(folder/"object_registry.json",{}) if folder else {},
+                "rejected":self.ledger.rejected(sid),"budget":self.producer.models.ledger.remaining("deepseek")}
+
+    @staticmethod
+    def intact(candidate):
+        path = Path(candidate["video_path"])
+        return path.is_file() and digest(path)==candidate["video_sha256"]
+
+    def fingerprint(self,sid):
+        row = self.ledger.scene(sid)
+        return digest([row["storyboard_scene_sha256"],json.loads(row["draft"]),
+                       sorted((k,v["sha256"]) for k,v in json.loads(row["sprites"]).items()),self.compiler_version])
+
+    def state_key(self,sid):
+        row = self.ledger.scene(sid)
+        return digest([self.fingerprint(sid),row["status"],row["active_candidate_id"]])
+
+    def stop(self,sid,reason,status="STOPPED_BUDGET"):
+        self.ledger.db.execute("UPDATE scenes SET status=?,reason=?,updated_at=unixepoch() WHERE scene_id=?",
+                               (status,reason,sid))
+        self.ledger.db.commit()
+
+    def invoke(self,sid,name,args):
+        with self.ledger.lock:
+            try:
+                validate(args,self.tools.schemas[name]["parameters"])
+                if args.get("scene_id",sid)!=sid:
+                    raise ValueError("Tool scoped to current scene")
+            except (KeyError,TypeError,ValidationError,ValueError) as error:
+                return {"ok":False,"error":str(error)}
+            key = digest([sid,name,args,self.state_key(sid)])
+            db = self.ledger.db
+            prior = db.execute("SELECT * FROM tool_invocations WHERE idempotency_key=?",(key,)).fetchone()
+            if prior:
+                if prior["status"]=="PLANNED":
+                    return {"ok":False,"error":"IN_FLIGHT_RECONCILIATION_REQUIRED"}
+                if prior["result_json"]:
+                    result = json.loads(prior["result_json"])
+                    if name != "inspect_scene_state" and result.get("verdict")!="SERVICE_INTERRUPTED":
+                        return result
+            with db:
+                db.execute("INSERT OR REPLACE INTO tool_invocations VALUES(?,'PLANNED',NULL,unixepoch())",(key,))
+            try:
+                with db:
+                    result = self.tools.execute(sid,name,args)
+                    db.execute("UPDATE tool_invocations SET status='COMPLETED',result_json=? WHERE idempotency_key=?",
+                               (json.dumps(result),key))
+            except (KeyError,ValueError) as error:
+                result = {"ok":False,"error":str(error)}
+                with db:
+                    db.execute("UPDATE tool_invocations SET status='FAILED',result_json=? WHERE idempotency_key=?",
+                               (json.dumps(result),key))
+            self.ledger.snapshot({"tool":name,"scene_id":sid,"key":key,"status":self.ledger.scene(sid)["status"]})
+            return result
+
+    def ingest_review_result(self,scene_id,video_sha256,review_stage,verdict,payload):
+        ledger = self.ledger
+        if review_stage!="l1" or verdict not in {"PASS","REVISE","SERVICE_INTERRUPTED"}:
+            raise ValueError("Invalid review stage or verdict")
+        with ledger.lock,ledger.db:
+            c = ledger.candidate(scene_id)
+            if c.get("video_sha256")!=video_sha256 or not ledger.scene(scene_id)["active_candidate_id"]:
+                return {"ok":False,"error":"STALE_CANDIDATE_IGNORED"}
+            if not c["l0_passed"] or not self.intact(c):
+                raise ValueError("Review requires current L0-passed bytes")
+            prior = ledger.db.execute("SELECT * FROM reviews WHERE scene_id=? AND video_sha256=? AND review_stage=?",
+                                      (scene_id,video_sha256,review_stage)).fetchone()
+            if prior and prior["verdict"] not in {verdict,"SERVICE_INTERRUPTED"}:
+                raise ValueError("Conflicting final verdict")
+            if prior and prior["verdict"]==verdict and c["l1_verdict"]==verdict:
+                return {"ok":True,"verdict":verdict,"report":json.loads(prior["payload_json"])}
+            body = json.dumps(payload)
+            ledger.db.execute("INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,unixepoch())",
+                              (scene_id,video_sha256,review_stage,verdict,body))
+            ledger.db.execute("UPDATE candidates SET l1_verdict=?,l1_report_json=? WHERE candidate_id=?",
+                              (verdict,body,c["candidate_id"]))
+            status = {"PASS":"APPROVED","REVISE":"REVISE","SERVICE_INTERRUPTED":"PENDING_L1_REVIEW"}[verdict]
+            approved = c["candidate_id"] if verdict=="PASS" else None
+            ledger.db.execute("""UPDATE scenes SET status=?,approved_candidate_id=?,
+                best_candidate_id=coalesce(?,best_candidate_id),updated_at=unixepoch() WHERE scene_id=?""",
+                (status,approved,approved,scene_id))
+        ledger.snapshot({"review":verdict,"scene_id":scene_id,"video_sha256":video_sha256})
+        return {"ok":True,"verdict":verdict,"report":payload}
+
+    def replace_scene(self,scene):
+        path = self.ledger.root/"storyboard.json"
+        board = load(path)
+        board["scenes"] = [scene if s["scene_id"]==scene["scene_id"] else s for s in board["scenes"]]
+        self.services.validate_board(board)
+        save(path,board)
+        self.ledger.sync(scene)
+
+    def run(self):
+        with self.ledger.lock:
+            board = self.services.prepare(self.registry.capability_manifest())
+            scenes = board["scenes"]
+            if not scenes or len({s["scene_id"] for s in scenes})!=len(scenes):
+                raise ValueError("Expected nonempty unique scene sequence")
+            approved = []
+            for scene in scenes:
+                self.ledger.sync(scene)
+                sid = scene["scene_id"]
+                status = self.ledger.scene(sid)["status"]
+                if status=="PENDING_L1_REVIEW":
+                    self.invoke(sid,"request_l1_review",{"scene_id":sid})
+                if self.ledger.scene(sid)["status"] not in TERMINAL:
+                    self.producer.run(self,sid)
+                candidate = self.ledger.candidate(sid)
+                if self.ledger.scene(sid)["status"]=="APPROVED" and self.intact(candidate):
+                    approved.append(candidate)
+            if len(approved)!=len(scenes):
+                result = {"release_status":"RESUMABLE","release_approved":False}
+            else:
+                result = self.publish(approved)
+            save(self.ledger.root/"result.json",result)
+            return result
+
+    def publish(self,approved):
+        binding = digest([(c["scene_id"],c["storyboard_scene_sha256"],c["video_sha256"]) for c in approved])
+        previous = load(self.ledger.root/"result.json",{})
+        if previous.get("release_binding")==binding and previous.get("release_approved") and self.intact(previous):
+            return previous
+        cuts = self.services.continuity(approved)
+        if cuts.get("passed") is not True:
+            return {"release_status":"CUT_REVIEW_REQUIRED","release_approved":False,"continuity":cuts}
+        video = Path(self.services.stitch(approved))
+        self.services.verify_decode(video)
+        return {"release_status":"VIDEO_APPROVED","release_approved":True,"release_binding":binding,
+                "video_path":str(video),"video_sha256":digest(video),"continuity":cuts}

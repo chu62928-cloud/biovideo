@@ -1,0 +1,84 @@
+"""Transactional scene state. SQLite is authoritative; JSON files are projections."""
+import json
+import sqlite3
+from pathlib import Path
+from filelock import FileLock
+
+from ..state import digest
+from ..v6_state import save
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS scenes(
+ scene_id TEXT PRIMARY KEY, storyboard_scene_sha256 TEXT NOT NULL, contract TEXT NOT NULL,
+ status TEXT NOT NULL, active_candidate_id TEXT, approved_candidate_id TEXT, best_candidate_id TEXT,
+ draft TEXT NOT NULL DEFAULT '{}', sprites TEXT NOT NULL DEFAULT '{}', reason TEXT, updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS candidates(
+ candidate_id TEXT PRIMARY KEY, scene_id TEXT, storyboard_scene_sha256 TEXT, candidate_fingerprint TEXT,
+ attempt_dir TEXT, video_path TEXT, video_sha256 TEXT, l0_passed INTEGER, l0_report_json TEXT,
+ l1_verdict TEXT, l1_report_json TEXT, created_at INTEGER);
+CREATE TABLE IF NOT EXISTS reviews(scene_id TEXT,video_sha256 TEXT,review_stage TEXT,verdict TEXT,
+ payload_json TEXT,ingested_at INTEGER,PRIMARY KEY(scene_id,video_sha256,review_stage));
+CREATE TABLE IF NOT EXISTS tool_invocations(idempotency_key TEXT PRIMARY KEY,status TEXT,
+ result_json TEXT,created_at INTEGER);
+"""
+
+
+class Ledger:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.lock = FileLock(self.root / ".harness.lock")
+        self.db = sqlite3.connect(self.root / "harness_state.sqlite")
+        self.db.row_factory = sqlite3.Row
+        with self.lock:
+            self.db.executescript(SCHEMA)
+
+    def scene(self, sid):
+        row = self.db.execute("SELECT * FROM scenes WHERE scene_id=?", (sid,)).fetchone()
+        if row is None:
+            raise KeyError(sid)
+        return dict(row)
+
+    def sync(self, scene):
+        sid, sha = scene["scene_id"], digest(scene)
+        with self.lock, self.db:
+            self.db.execute("""INSERT INTO scenes(scene_id,storyboard_scene_sha256,contract,status,updated_at)
+                VALUES(?,?,?,'NEEDS_PRODUCE',unixepoch()) ON CONFLICT(scene_id) DO UPDATE SET
+                storyboard_scene_sha256=excluded.storyboard_scene_sha256,contract=excluded.contract,
+                status='NEEDS_PRODUCE',active_candidate_id=NULL,approved_candidate_id=NULL,
+                best_candidate_id=NULL,draft='{}',sprites='{}',reason=NULL,updated_at=unixepoch()
+                WHERE scenes.storyboard_scene_sha256<>excluded.storyboard_scene_sha256""",(sid,sha,json.dumps(scene)))
+
+    def candidate(self, sid):
+        row = self.db.execute("""SELECT c.* FROM candidates c JOIN scenes s
+            ON c.candidate_id=s.active_candidate_id WHERE s.scene_id=?""",(sid,)).fetchone()
+        return dict(row) if row else {}
+
+    def rejected(self,sid):
+        return [r[0] for r in self.db.execute("""SELECT DISTINCT candidate_fingerprint FROM candidates
+            WHERE scene_id=? AND (l0_passed=0 OR l1_verdict='REVISE')""",(sid,))]
+
+    def is_rejected_fingerprint(self,sid,fingerprint):
+        return fingerprint in self.rejected(sid)
+
+    def bind(self,sid,fingerprint,video,report):
+        sha = digest(video)
+        scene = self.scene(sid)
+        cid = digest([sid,scene["storyboard_scene_sha256"],fingerprint,sha])
+        passed = report.get("passed") is True
+        self.db.execute("""INSERT OR IGNORE INTO candidates VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL,unixepoch())""",
+                        (cid,sid,scene["storyboard_scene_sha256"],fingerprint,str(video.parent),
+                         str(video),sha,passed,json.dumps(report)))
+        self.db.execute("""UPDATE scenes SET active_candidate_id=?,approved_candidate_id=NULL,
+            best_candidate_id=CASE WHEN ? OR best_candidate_id IS NULL THEN ? ELSE best_candidate_id END,
+            status=?,updated_at=unixepoch() WHERE scene_id=?""",
+            (cid,passed,cid,"RENDERED_L0_PASS" if passed else "REVISE",sid))
+        return cid
+
+    def snapshot(self,event):
+        from ..v6_state import load
+        path = self.root/"checkpoint.json"
+        save(path, load(path,{}) | {"harness_scenes": {r["scene_id"]:dict(r) for r in self.db.execute(
+            "SELECT scene_id,status,active_candidate_id,approved_candidate_id,best_candidate_id,reason FROM scenes")}})
+        with (self.root/"trajectory.jsonl").open("a") as output:
+            print(json.dumps(event),file=output)
