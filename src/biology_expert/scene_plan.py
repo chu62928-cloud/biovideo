@@ -1210,9 +1210,14 @@ no dependency is needed."""
                 except ValueError as error:
                     if event:
                         event("scene_plan_relation_repair", "INVALID_FORMAT", {"reason": str(error), "attempt": attempt})
-                    if correction or attempt + semantic_reviews + 2 > max_calls:
+                    if attempt + semantic_reviews + 2 > max_calls:
                         raise
                     attempt += 1
+                    if correction:
+                        # Local edits can conflict on fields shared by several entities.
+                        # Replan from the unchanged baseline and run normal validation.
+                        proposal = ask("scene_plan", prompt, context | {"patch_error": str(error)})
+                        break
                     repair_context = repair_context | {"format_error": str(error), "previous_reply": reply}
                 else:
                     if event:
