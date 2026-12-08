@@ -85,10 +85,10 @@ def compile_ir(ir,scene,folder,ctx):
         x0,x1={"left":(195,640),"right":(640,1085),"center":(195,1085)}[r["side"]]
         objects.append(r|dict(role="region",box=[x0,top,x1,bottom],slot=[x0,115,x1,190]))
     barrier=ir["barrier"]
-    objects.append(barrier|dict(role="barrier",slot=[490,530,790,607]))
+    objects.append(barrier|dict(role="barrier",slot=[450,526,830,610]))
     mode=ir["field_mode"]
     for k,s in enumerate(ir["species"]):
-        objects.append(s|dict(role="species",slot=([135,530,465,607] if k==0 else [815,530,1145,607])))
+        objects.append(s|dict(role="species",slot=([60,526,430,610] if k==0 else [850,526,1220,610])))
         counts=s["initial_counts"]
         n=sum(counts.values())
         left=counts.get(regions[0]["id"],0)

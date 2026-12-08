@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from jsonschema import validate
 
+from ..flow_chain import LayoutConflict
 from ..state import digest
 from ..v6_state import load
 
@@ -56,7 +57,7 @@ class SceneTools:
         return state | {"approved_archetype":state["contract"].get("archetype"), "has_saved_draft":bool(state["draft"])}
 
     def manage_sprite(self,sid,entity_id,mode,reject_reason=""):
-        state = self.runner.inspect(sid)
+        state = self.runner.inspect(sid,full=True)
         nodes = state.get("draft",{}).get("spec",{}).get("nodes",[])
         token = entity_id.strip().casefold()
         matches = [n for n in nodes if n["id"].strip().casefold()==token]
@@ -85,7 +86,7 @@ class SceneTools:
 
     def update_scene_spec(self,sid,archetype,spec):
         plugin = self.runner.registry.plugins[archetype]
-        declared = self.runner.inspect(sid)["contract"].get("archetype")
+        declared = self.runner.inspect(sid,full=True)["contract"].get("archetype")
         if declared and declared != archetype:
             raise ValueError("Use the archetype approved in the storyboard")
         if declared:
@@ -104,7 +105,7 @@ class SceneTools:
         current = self.ledger.candidate(sid)
         if current.get("candidate_fingerprint")==fp and self.runner.intact(current):
             return {"ok":True,"candidate_id":current["candidate_id"],"report":json.loads(current["l0_report_json"])}
-        state = self.runner.inspect(sid)
+        state = self.runner.inspect(sid,full=True)
         draft = state["draft"]
         if not draft or "archetype" not in draft:
             declared = state["contract"].get("archetype")
@@ -112,7 +113,10 @@ class SceneTools:
         plugin = self.runner.registry.plugins[draft["archetype"]]
         folder = self.ledger.root/"harness_candidates"/digest([sid,fp])
         folder.mkdir(parents=True,exist_ok=True)
-        code = plugin.compile(draft["spec"],state["contract"],folder,self.runner.services.context(state))
+        try:
+            code = plugin.compile(draft["spec"],state["contract"],folder,self.runner.services.context(state))
+        except LayoutConflict as error:
+            return {"ok":False,"error":f"LAYOUT_CONFLICT: {error.details}. Shorten the overflowing label text via update_scene_spec and retry."}
         video,report = self.runner.services.render(code,state,folder,plugin)
         cid = self.ledger.bind(sid,fp,Path(video),report)
         return {"ok":bool(report.get("passed")),"candidate_id":cid,"report":report}
@@ -124,13 +128,13 @@ class SceneTools:
         if candidate.get("l1_verdict") in {"PASS","REVISE"}:
             return {"ok":True,"verdict":candidate["l1_verdict"]}
         try:
-            report = self.runner.services.review(self.runner.inspect(sid),candidate)
+            report = self.runner.services.review(self.runner.inspect(sid,full=True),candidate)
         except (ConnectionError,TimeoutError) as error:
             report = {"verdict":"SERVICE_INTERRUPTED","reason":str(error)}
         return self.runner.ingest_review_result(sid,candidate["video_sha256"],"l1",report["verdict"],report)
 
     def escalate_to_director(self,sid,reason,conflicting_requirements):
-        scene = self.runner.services.revise(self.runner.inspect(sid),reason,conflicting_requirements,
+        scene = self.runner.services.revise(self.runner.inspect(sid,full=True),reason,conflicting_requirements,
                                             self.runner.registry.capability_manifest())
         if scene.get("scene_id")!=sid:
             raise ValueError("Director changed scene identity")

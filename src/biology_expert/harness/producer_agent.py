@@ -1,16 +1,19 @@
 """The model selects tools. State and resource limits bound each wake-up."""
+import json
+from collections import deque
+
 from ..v6_models import BudgetExhausted
 
 TERMINAL = {"APPROVED","PENDING_L1_REVIEW","CAPABILITY_GAP","STOPPED_BUDGET"}
 
 
 class SceneProducerAgent:
-    def __init__(self, models, max_steps=8):
+    def __init__(self, models, max_steps=12):
         self.models = models
         self.max_steps = max_steps
 
     def run(self, runner, sid):
-        observations = []
+        observations = deque(maxlen=4)
         stalled = 0
         previous_stalled_call = None
         for _ in range(self.max_steps):
@@ -21,7 +24,7 @@ class SceneProducerAgent:
             manifest = runner.registry.capability_manifest()
             plugin = manifest.get(state["contract"].get("archetype"), {})
             context = {"ir_prompt":plugin.get("ir_prompt"),"scene":state,"tools":runner.tools.schemas,
-                       "archetypes":manifest,"observations":observations}
+                       "visual_conventions":plugin.get("visual_conventions"),"observations":list(observations)}
             try:
                 choice = self.models.ask("scene_producer",
                     "When scene.draft is empty, first call update_scene_spec with the complete spec matching ir_prompt. Render only after saving, when the fingerprint is new or unrendered. update_scene_spec only saves a draft. render_and_check_l0 builds the video from that draft using the current compiler. request_l1_review obtains a verdict. Do not resubmit an already saved draft. Read all findings. Choose one available tool. Return JSON {tool,arguments}. "
@@ -31,7 +34,15 @@ class SceneProducerAgent:
             except BudgetExhausted as error:
                 runner.stop(sid,str(error))
                 return
-            observations.append({"choice":choice,"result":result})
+            name = choice.get("tool")
+            if name == "inspect_scene_state" and "error" not in result:
+                summary = {"inspected":True}
+            elif len(json.dumps(result)) > 1500:
+                keys = ("ok","error","verdict","candidate_id","actionable_fix","findings","issues","passed")
+                summary = {k:v for source in (result,result.get("report",{})) for k,v in source.items() if k in keys}
+            else:
+                summary = result
+            observations.append({"tool":name,"result":summary})
             stalled = stalled+1 if runner.state_key(sid)==before else 0
             call = (choice.get("tool"),choice.get("arguments"))
             if stalled and (call == previous_stalled_call or stalled >= 4):

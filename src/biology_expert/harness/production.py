@@ -69,7 +69,7 @@ class LessonServices:
         sample_sheet(movie,scene | {"review_tile_width":960},sheet)
         try:
             report = critic(self.lesson.models,scene,self.facts,sheet,movie,
-                            supplement={"decoded_event_measurements":json.loads(c["l0_report_json"])["metrics"].get("registered_motion")},
+                            supplement={"visual_conventions":ArchetypeRegistry().capability_manifest().get(scene.get("archetype"),{}).get("visual_conventions",""),"decoded_event_measurements":json.loads(c["l0_report_json"])["metrics"].get("registered_motion")},
                             references=scoped_references(scene,self.lesson.morphology_report,self.root))
         except (ValueError,APIConnectionError,APIStatusError) as error:
             return {"verdict":"SERVICE_INTERRUPTED","reason":str(error)[:600]}

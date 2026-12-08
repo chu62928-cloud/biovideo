@@ -43,3 +43,10 @@ LessonHarnessRunner 接收任务目录、服务适配器、PhaseModels、原型�
 The sprite tool resolves a saved node by identifier or display name, ignoring surrounding whitespace and case. It stores the result under the canonical identifier. Forced image generation can start after a failed fetch. The asset manifest records the source, connected-component statistics and review reason. A replacement attempt keeps its own diagnostic file. Structured sprite and L1 reviews allow one additional format-only request within the shared provider quota. Both calls remain in the ledger.
 
 The continuous-cover primitive retains an upper rim with a fixed attachment point. A two-region concentration field can use a logical divider with no physical membrane when all species are permeant. The director and producer read the same mode descriptions from the plugin manifest.
+
+
+## 制作上下文与视觉约定
+
+原型通过 visual_conventions 声明可观察的形态、配色、时序和标注约定。导演读取注册表生成分镜，制作代理读取当前原型的输入规格和约定，独立视觉审核从同一清单读取该镜头的约定，再依据真实画面判断科学性和执行质量。
+
+制作代理的镜头视图保留教学设计、状态、字幕、标注与实体样式。状态的起止秒数按镜头时长换算为四位小数的时间比例。原始取证、对象登记表和完整审核报告保存在执行状态中。制作代理保留最近四次工具观测，查询当前状态的结果只记一次摘要。默认单镜最多十二步，连续两次相同的无进展调用或四步无进展会提前停止。

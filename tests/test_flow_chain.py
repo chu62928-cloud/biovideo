@@ -70,3 +70,31 @@ def test_derive_scene_claims_and_entity_end():
     result = normalized["scenes"][0]["observable_contract"]
     assert result["claim_ids"] == ["c1","c2"]
     assert result["entity_states"]["subject"]["end"] == "appearing"
+
+
+def test_inherited_pulse_render(tmp_path,monkeypatch):
+    import json
+    from manim import tempconfig
+    from biology_expert.flow_scene import Lesson
+    monkeypatch.chdir(tmp_path)
+    event=dict(id="inherited",kind="energy",start=.15,stop=.9,initial_state="visible",
+               begin=[400,300],end=[800,300])
+    registry=dict(duration=2,objects=[],events=[event])
+    (tmp_path/"object_registry.json").write_text(json.dumps(registry))
+    with tempconfig(dict(media_dir=str(tmp_path),pixel_height=720,pixel_width=1280,frame_rate=24,
+                         disable_caching=True,write_to_movie=True)):
+        scene=Lesson()
+        scene.render()
+        movie=scene.renderer.file_writer.movie_file_path
+    assert audit_flow(movie,registry)["passed"]
+    cap=cv2.VideoCapture(str(movie))
+    positions=[]
+    for t in (.35,.65):
+        cap.set(cv2.CAP_PROP_POS_MSEC,t*2000)
+        ok,frame=cap.read()
+        assert ok
+        xs=np.where(np.min(frame[290:311,400:801],axis=2)>220)[1]
+        assert len(xs)>4
+        positions.append(np.median(xs))
+    cap.release()
+    assert positions[1]-positions[0]>80

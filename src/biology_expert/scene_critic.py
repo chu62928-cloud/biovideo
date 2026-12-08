@@ -464,6 +464,8 @@ requires REVISE. A missing comparison is uncertain. Primary visual_finding is st
                    "Judge temporal changes only across candidate frames in timestamp order. "
                    "If the crucial time is between tiles request UNCERTAIN with time_range. "
                    "Distinguish measured geometry from perceptual legibility. Tiles: " + json.dumps(tiles))
+    if supplement and supplement.get("visual_conventions"):
+        prompt += "\nA depiction matching the registered visual conventions is compliant. Check actual execution, timing, readability and scientific accuracy independently."
     prompt += "\nRespond with one full JSON review object including verdict, morphology_pass, mechanism_pass, " + final_visual_flag + ", actionable_fix and findings. Put target_ids inside findings only."
     result = models.vision(purpose, prompt, sheet, scene["scene_id"],
                            **({"references": references} if references else {}))

@@ -38,7 +38,7 @@ def compile_scene(ir, scene, folder, ctx, geometry, frame):
     for event in ir.get("label_events", []):
         obj = objects_by_id[event["target_id"]]
         slot = obj["slot"]
-        label = SmartLabel.fit(event["text"], obj["id"], [slot], (event["start_frac"], 1), occupied, nominal=25)
+        label = SmartLabel.fit(event["text"], obj["id"], [slot], (event["start_frac"], 1), occupied, nominal=25, minimum=17)
         check(label.box[1] >= TITLE_HEIGHT and label.box[3] <= TITLE_HEIGHT+STAGE_HEIGHT,
               "Label outside stage")
         if obj.get("role") == "species":

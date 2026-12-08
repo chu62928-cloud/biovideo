@@ -66,6 +66,11 @@ class Lesson(Scene):
                 for i in range(count):
                     marker = (Circle(radius=.12,stroke_width=4,color="#EF58EF") if kind=="signal"
                               else Dot(radius=.085,color="#EF58EF"))
+                    if event.get("initial_state") == "visible":
+                        direction = (b-a)/np.linalg.norm(b-a)
+                        half = min(.15,np.linalg.norm(b-a)/5)
+                        marker = VGroup(Line(-half*direction,half*direction,color="#FFFFFF",stroke_width=7),
+                                        Dot(radius=.14,color="#EF58EF"),Dot(radius=.055,color="#FFFFFF"))
                     marker.move_to(a)
                     travel = seconds/count
                     motion = Succession(FadeIn(marker,run_time=travel*.04),marker.animate(rate_func=linear,run_time=travel*.92).move_to(b),

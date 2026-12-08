@@ -13,7 +13,7 @@ from .tools import SceneTools
 
 
 class LessonHarnessRunner:
-    def __init__(self,root,services,models,*,registry=None,compiler_version,max_steps=8):
+    def __init__(self,root,services,models,*,registry=None,compiler_version,max_steps=12):
         self.ledger = Ledger(root)
         self.registry = registry or ArchetypeRegistry()
         self.services = services
@@ -21,7 +21,27 @@ class LessonHarnessRunner:
         self.tools = SceneTools(self)
         self.producer = SceneProducerAgent(models,max_steps)
 
-    def inspect(self,sid):
+    def inspect(self,sid,*,full=False):
+        state = self._execution_state(sid)
+        if full:
+            return state
+        contract = state["contract"]
+        keys = ("scene_id","title","design","duration","archetype","observable_contract","states",
+                "captions","diagram_labels","entity_style_guide")
+        view = {k: contract[k] for k in keys if k in contract}
+        if contract.get("duration") and "states" in view:
+            view["states"] = [s | {f"{key}_frac":round(s[key]/contract["duration"],4)
+                                   for key in ("start","end") if key in s} for s in view["states"]]
+        state["contract"] = view
+        state.pop("object_registry",None)
+        state["candidate"] = {k:v for k,v in state["candidate"].items()
+                              if k in ("candidate_id","candidate_fingerprint","l0_passed","l1_verdict")}
+        fields = ("verdict","defect_category","actionable_fix","findings","passed","issues")
+        state["last_rejected_reports"] = {k:{f:r[f] for f in fields if f in r}
+                                          for k,r in state["last_rejected_reports"].items()}
+        return state
+
+    def _execution_state(self,sid):
         row = self.ledger.scene(sid)
         candidate = self.ledger.candidate(sid)
         folder = Path(candidate["attempt_dir"]) if candidate else None

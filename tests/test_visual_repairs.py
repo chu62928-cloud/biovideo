@@ -71,3 +71,39 @@ def test_open_cover_anchor(tmp_path):
     moving=r["ir"]["moving_structure"]
     obj=next(o for o in r["objects"] if o["id"]==moving["id"])
     assert code.image(0).getpixel(tuple(obj["leader"][-2:]))==ImageColor.getrgb(moving["color"])
+
+
+def test_producer_view_preserves_execution_contract(tmp_path):
+    fx=Fixture(tmp_path)
+    fx.runner.ledger.sync(dict(scene_id="a",duration=6,evidence_checklist=["text"*800],
+                               states=[dict(start=1,end=5)]))
+    state=fx.runner.inspect("a")
+    assert "evidence_checklist" not in state["contract"]
+    assert state["contract"]["states"]==[dict(start=1,end=5,start_frac=.1667,end_frac=.8333)]
+    assert fx.runner.inspect("a",full=True)["contract"]["evidence_checklist"]
+
+
+def test_gradient_long_barrier_label(tmp_path):
+    ir=field("selective_membrane")
+    ir["label_events"]=[dict(target_id=ir["barrier"]["id"],text="Selectively permeable membrane",start_frac=0)]
+    scene=dict(scene_id="barrier",duration=2,title="Transport",captions=[])
+    code=spatial_gradient.compile_ir(ir,scene,tmp_path,SimpleNamespace(relative=str))
+    services=LessonServices(SimpleNamespace(root=tmp_path,overlay=OverlayComposer()),{})
+    _,report=services.render(code,{"contract":scene},tmp_path,None)
+    assert report["passed"],report
+
+
+def test_conventions_reach_independent_review(tmp_path,monkeypatch):
+    from biology_expert.harness import production
+    from biology_expert.harness.archetypes import ArchetypeRegistry
+    captured={}
+    def critic(*args,supplement,**kwargs):
+        captured.update(supplement)
+        return {"verdict":"PASS"}
+    monkeypatch.setattr(production,"critic",critic)
+    monkeypatch.setattr(production,"sample_sheet",lambda *_:None)
+    monkeypatch.setattr(production,"scoped_references",lambda *_:[])
+    services=LessonServices(SimpleNamespace(root=tmp_path,models=None,morphology_report={}),{})
+    for name,plugin in ArchetypeRegistry().capability_manifest().items():
+        services.review({"contract":{"archetype":name}},{"video_path":str(tmp_path/"v.mp4"),"l0_report_json":'{"metrics":{}}'})
+        assert captured["visual_conventions"]==plugin["visual_conventions"] and plugin["visual_conventions"]
