@@ -274,7 +274,8 @@ class PhaseModels:
         from openai import OpenAI
 
         _require(("DASHSCOPE_API_KEY", "QWEN_BASE_URL", "QWEN_MODEL"))
-        identity = digest({"image_sha256": digest(image), "prompt": prompt, "purpose": purpose})
+        model = os.environ["QWEN_MODEL"]
+        identity = digest({"model": model, "enable_thinking": False, "image_sha256": digest(image), "prompt": prompt, "purpose": purpose})
         if references:
             identity = digest({"request": identity, "ordered_references": [digest(path) for path in references]})
         cached = self.root / f"vision_{identity}.json"
@@ -291,9 +292,9 @@ class PhaseModels:
             client = OpenAI(api_key=os.environ["DASHSCOPE_API_KEY"], base_url=os.environ["QWEN_BASE_URL"],
                             max_retries=0, timeout=180)
             response = client.chat.completions.create(
-                model=os.environ["QWEN_MODEL"], messages=[{"role": "user", "content": content}],
+                model=model, messages=[{"role": "user", "content": content}],
                 max_completion_tokens=4096 if purpose == "visual_morphology_reference" else 1600, response_format={"type": "json_object"},
-                extra_body={"thinking_budget": 512},
+                extra_body={"enable_thinking": False},
             )
             (self.root / f"{call_id}_response.json").write_text(
                 response.model_dump_json(indent=2), encoding="utf-8"
@@ -304,7 +305,7 @@ class PhaseModels:
                 error.usage = usage
                 raise error
             return response.choices[0].message.content, usage, {"response_model": response.model}
-        raw = self.ledger.call("qwen", purpose, scene, {"request_sha256": identity, "reference_sha256": [digest(path) for path in references]}, send)
+        raw = self.ledger.call("qwen", purpose, scene, {"requested_model": model, "enable_thinking": False, "request_sha256": identity, "reference_sha256": [digest(path) for path in references]}, send)
         try:
             value = parse_json(raw)
         except json.JSONDecodeError:

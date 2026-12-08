@@ -373,3 +373,5 @@ The plant-turgor semantic repair could edit causal links while being unable to e
 阶段 2A 进行中。flow_chain 使用无坐标拓扑、刚体剪影、按时间窗求解的文字槽位和实际解码帧的事件审核。固定食物链分镜回放 flow-2a-replay-6uod 的 replay_c 两镜均走编译器。首镜三个标签与两个传递事件通过程序检查，独立审核退回右侧文字边距。次镜独立审核退回形态和箭头时序。后续调整了轮廓审核、合成边距及箭头展开。6 项拓扑、布局和实际编码视频测试及 9 项标注回归通过。空目录 flow-2a-goal-Rm0D 冻结事实表，分镜重复生成未对齐的实体事件，最终 RESUMABLE。此前 flow-2a-goal-zuwe 已到逐镜审核。阶段 2A 验收仍须获得 TERMINAL_APPROVED。阶段 3 与 2B 待该验收后开展。
 
 阶段 2A 固定输入 rigid-review-WtKB，scenes/scene_01/spacing 与 scene_02/spacing 均经 flow_chain 渲染并通过完整 L0。L1 两次返回阿里云 Arrearage，未取得视觉判决。恢复服务后重用已生成视频和审核拼图。阶段 3 初步接入事件终态和声明引用派生。空目录食物链与眨眼均通过取证和分镜，最终均为 RESUMABLE / VIDEO_CANDIDATE。食物链仍有镜头路由到自由绘图；其冻结声明包含热量损失，简化条款没有明文排除。调整事实起草提示后的效果待重新验证。未完成 2B 和跨题验收。
+
+服务器 V6 视觉审核已切换到 qwen3.8-flash，关闭深度思考，模型与思考设置参与缓存标识并记入调用记录。固定回放 rigid-review-WtKB 的 spacing 候选复用原有拼图完成两次独立审核，首镜因连接线端点与主体轮廓有空隙而 REVISE，次镜 PASS。
