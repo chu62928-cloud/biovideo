@@ -14,6 +14,7 @@ from .overlay_composer import condition_label_fits
 from .hinge_valve_aperture import APERTURE_LIMITS
 from .spatial_gradient import FIELD_MODE_RULES
 from .state import digest
+from .structured_decision import choose_enum
 from .relative_width import contract_error as width_error
 from .visible_relations import CAPABILITIES as VISIBLE_CAPABILITIES, contract_error as visible_relation_error
 from .scene_relations import RELATION_PROMPT, SPECIMEN_GUIDANCE, apply_relation_repair, relation_targets, validate_scene_relations
@@ -1349,25 +1350,22 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
         capabilities = {key: value["summary"] for key, value in manifest.items()}
         selection_context = {"request": task["request"], "capabilities": capabilities,
                              "render_strategy": task.get("render_strategy", "auto")}
-        selected = ask("lesson_archetype", "Return {archetype:registered_name_or_observation_then_mechanism_or_null,"
-                       "explicit_external_macro_observation:boolean,reason:string}. Set the flag true only when the user "
-                       "explicitly requests a naked-eye external observation. Internal organ and microscopic mechanisms "
-                       "require compiled diagrams. Microscopic surface cells and apertures are not naked-eye external "
-                       "observations, even when located on an exterior surface: set explicit_external_macro_observation=false "
-                       "and choose a compiled plugin for those mechanisms. Choose observation_then_mechanism only for a requested external "
-                       "observation followed by an internal explanation. Choose null for multiple diagram plugins. "
-                       "Honor explicit render_strategy.", selection_context)
-        primary = selected.get("archetype")
-        if (selection_context["render_strategy"] != "natural_motion"
-                and primary in ("observation_then_mechanism", "natural_motion")
-                and selected.get("explicit_external_macro_observation") is not True):
-            compiled = {k:v for k,v in capabilities.items() if k != "natural_motion"}
-            correction = ask("lesson_archetype", "Choose one of the supplied compiled plugins for the internal mechanism. "
-                             "Return {archetype,explicit_external_macro_observation:false,reason}.",
-                             selection_context | {"capabilities": compiled})
-            primary = correction.get("archetype")
-            if primary not in compiled:
-                raise ValueError("Expected a registered compiled plugin after director correction")
+        def selection_problem(reply, choice):
+            if (selection_context["render_strategy"] != "natural_motion"
+                    and choice in ("natural_motion", "observation_then_mechanism")
+                    and reply.get("explicit_external_macro_observation") is not True):
+                return "That route requires explicit_external_macro_observation=true."
+            return None
+
+        primary = choose_enum(
+            ask, "lesson_archetype",
+            "Return JSON with archetype, explicit_external_macro_observation (boolean), and reason. "
+            "Use JSON null for several compiled plugins. Set the flag true only for a requested naked-eye external "
+            "observation. Microscopic surface cells and apertures and internal mechanisms require compiled diagrams. "
+            "Choose observation_then_mechanism only for a requested external observation followed by an internal explanation.",
+            selection_context, "archetype", [*capabilities, "observation_then_mechanism", None],
+            selection_problem, compiled_only={"natural_motion", "observation_then_mechanism"},
+        )
         mixed_observation=primary=="observation_then_mechanism"
         if mixed_observation:
             if "scene_max_duration" not in task:

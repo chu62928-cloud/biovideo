@@ -11,7 +11,7 @@ from ..parametric_scene import RasterScene
 from ..overlay_composer import ffmpeg
 from .. import natural_motion
 from ..rigid_sprite import fetch_or_generate_sprite
-from ..scene_critic import critic, l0_check, review_seconds, sample_sheet
+from ..scene_critic import critic, l0_check, normalize_fixed_layout_review, review_seconds, sample_sheet
 from ..scene_plan import validate_plan
 from ..state import digest
 from ..textbook_figures import scoped_references
@@ -75,9 +75,10 @@ class LessonServices:
         movie = Path(c["video_path"])
         sheet = movie.parent/"contact_sheet.jpg"
         sample_sheet(movie,scene | {"review_tile_width":640},sheet)
-        measured=json.loads(c["l0_report_json"])["metrics"].get("registered_motion")
+        l0 = json.loads(c["l0_report_json"])
+        registry = load(movie.parent/"object_registry.json",{})
+        measured = l0["metrics"].get("registered_motion")
         if measured:
-            registry=load(movie.parent/"object_registry.json",{})
             ir=registry.get("ir",{})
             timing=[*registry.get("events",[]),*ir.get("transitions",[]),*ir.get("phases",[])]
             windows=[]
@@ -88,13 +89,23 @@ class LessonServices:
                     windows.append(dict(id=event.get("id"),start_s=round(start*scene["duration"],3),
                                         end_s=round(end*scene["duration"],3)))
             measured=review_seconds(measured,scene["duration"]) | {"scheduled_windows_seconds":windows}
-        conventions=ArchetypeRegistry().capability_manifest().get(scene.get("archetype"),{}).get("visual_conventions","")
+        plugin = ArchetypeRegistry().plugins.get(scene.get("archetype"))
+        supplement = {"visual_conventions": plugin.visual_conventions if plugin else "",
+                      "decoded_event_measurements": measured}
+        layout_ids = set()
+        if plugin and plugin.fixed_layout:
+            layout_ids = {obj["id"] for obj in registry.get("objects",[]) if obj.get("role") in ("label","leader")}
+            layout_ids.update(event["id"] for event in registry.get("events",[]) if event.get("kind") == "label")
+            supplement["compiler_layout"] = {"target_ids": sorted(layout_ids),
+                                             "overlap_count": l0.get("overlap_count"),
+                                             "out_of_bounds_count": l0.get("out_of_bounds_count")}
         try:
             report = critic(self.lesson.models,scene,self.facts,sheet,movie,
-                            supplement={"visual_conventions":conventions,"decoded_event_measurements":measured},
+                            supplement=supplement,
                             references=scoped_references(scene,self.lesson.morphology_report,self.root))
         except (ValueError,APIConnectionError,APIStatusError) as error:
             return {"verdict":"SERVICE_INTERRUPTED","reason":str(error)[:600]}
+        report = normalize_fixed_layout_review(report, l0, layout_ids)
         save(movie.parent/"l1.json",report)
         if report["verdict"]=="UNCERTAIN" or report.get("evidence_conflict"):
             return report | {"reported_verdict":report["verdict"],"verdict":"REVISE"}

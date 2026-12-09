@@ -30,10 +30,15 @@ label_events:[{target_id,text,start_frac}]}. open_medium is radial diffusion in 
 arrow_scale defaults to normal. Use 12-36 particles per species and distinct colors. Transfer then equilibrate in separate shots."""
 
 
+TOP_LEVEL_REQUIRED = "archetype field_mode regions barrier species phases label_events"
+TOP_LEVEL_OPTIONAL = ""
+ALLOWED_FIELDS = frozenset((TOP_LEVEL_REQUIRED + " " + TOP_LEVEL_OPTIONAL).split())
+
+
 def validate(ir):
     c=ValidationCollector()
     ir=dict(label_events=[]) | ir if isinstance(ir,dict) else {}
-    c.check_fields(ir,NAME,"archetype field_mode regions barrier species phases label_events")
+    c.check_fields(ir,NAME,TOP_LEVEL_REQUIRED,TOP_LEVEL_OPTIONAL)
     c.check_choice(ir,NAME,"archetype",[NAME])
     mode=ir.get("field_mode")
     known=c.check_choice(ir,NAME,"field_mode",MODES)

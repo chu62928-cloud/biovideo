@@ -28,16 +28,20 @@ reference_structure:{id,label,color}, moving_structure:{id,label,color}, auxilia
 initial_value:0..1, transitions:[{id,start_frac,end_frac,to_value,active_auxiliary_ids:[]}],
 flow_cue:null or {start_frac,end_frac,direction:forward|reverse_blocked,color?:#RRGGBB},label_events:[{target_id,text,start_frac}]}. When labeling, include both the reference and moving structure.
 Use active_auxiliary_ids only for active contraction or neural firing, never for a relaxing or resting actuator. Use distinct high contrast colors. For curtain_cover 1 means covered; for other modes 1 means open.
-Use curtain_cover for covering/uncovering, radial_aperture for concentric resizing. Preserve reference and moving structure roles across neighboring shots. Place flow cues on an open (forward) or closed (reverse_blocked) hold. Keep mechanism_mode identical across adjacent shots of this mechanism. In paired_pore use background tissue or pore region as the reference and paired moving cells as the moving structure. Label every auxiliary dot. Use static_contrast:true only with empty transitions. For a white activation ring that persists after rotation, add an unchanged hold segment in transitions:
+Use curtain_cover for covering/uncovering, radial_aperture for concentric resizing. Preserve reference and moving structure roles across neighboring shots. Place flow cues on an open (forward) or closed (reverse_blocked) hold. Keep mechanism_mode identical across adjacent shots of this mechanism. In paired_pore use background tissue or pore region as the reference and paired moving cells as the moving structure. Label every auxiliary dot. Set transitions=[] for a static hold. With timed transitions, change value by at least 0.15 or hold it steady with flow_cue or active_auxiliary_ids. For a white activation ring that persists after rotation, add an unchanged hold segment in transitions:
 {"id":"hold_open","start_frac":0.5,"end_frac":1.0,"to_value":1,"active_auxiliary_ids":["status_dot"]}.
 Use the attained opening value and actual declared auxiliary IDs. flow_cue.color defaults to #FF39E2 and must differ from the moving structure by at least 75 in one RGB channel.""" + "\n" + APERTURE_LIMITS
+
+
+TOP_LEVEL_REQUIRED = "archetype mechanism_mode reference_structure moving_structure initial_value transitions"
+TOP_LEVEL_OPTIONAL = "static_contrast auxiliary_structures label_events flow_cue"
+ALLOWED_FIELDS = frozenset((TOP_LEVEL_REQUIRED + " " + TOP_LEVEL_OPTIONAL).split())
 
 
 def validate(ir,*,labels_required=False):
     c = ValidationCollector()
     ir = dict(auxiliary_structures=[], label_events=[], flow_cue=None) | ir if isinstance(ir,dict) else {}
-    c.check_fields(ir,NAME,"archetype mechanism_mode reference_structure moving_structure initial_value transitions",
-                   "static_contrast auxiliary_structures label_events flow_cue")
+    c.check_fields(ir,NAME,TOP_LEVEL_REQUIRED,TOP_LEVEL_OPTIONAL)
     c.check_choice(ir,NAME,"archetype",[NAME])
     c.check_choice(ir,NAME,"mechanism_mode",MODES)
     ids,aux_ids,sides=set(),set(),set()
@@ -67,6 +71,11 @@ def validate(ir,*,labels_required=False):
     previous=0
     previous_value=initial
     changed=False
+    stable=True
+    active_hold=False
+    label_onsets = {row["target_id"]: row["start_frac"] for row in ir["label_events"]
+                    if isinstance(row, dict) and isinstance(row.get("target_id"), str)
+                    and fraction(row.get("start_frac"))} if isinstance(ir["label_events"], list) else {}
     transitions=list(c.rows(ir,"transitions"))
     c.add(len(transitions)<=64,"transitions: maximum 64 windows")
     for path,row in transitions:
@@ -77,13 +86,23 @@ def validate(ir,*,labels_required=False):
         valid_curve &= fraction(row.get("start_frac")) and fraction(row.get("end_frac")) and row["start_frac"]<row["end_frac"]
         if fraction(value) and fraction(previous_value):
             changed |= abs(value-previous_value) >= .15-1e-12
-        previous_value=value
+            stable &= abs(value-previous_value) < 1e-12
         active=row.get("active_auxiliary_ids",[])
-        c.add(isinstance(active,list) and all(isinstance(k,str) and k in aux_ids for k in active),
-              f"{path}.active_auxiliary_ids={active!r}; expected IDs from {sorted(aux_ids)}")
-    c.add(not transitions or ir.get("static_contrast") is not True,"static_contrast requires empty transitions")
-    c.add(changed or ir.get("static_contrast") is True,"Missing observable change")
+        valid_active = c.add(isinstance(active,list) and all(isinstance(k,str) and k in aux_ids for k in active),
+                             f"{path}.active_auxiliary_ids={active!r}; expected IDs from {sorted(aux_ids)}")
+        if valid_active and fraction(value) and fraction(previous_value) and fraction(row.get("end_frac")):
+            active_hold |= abs(value-previous_value) < 1e-12 and any(
+                label_onsets.get(key, 1) < row["end_frac"] for key in active)
+        previous_value=value
+    c.add(not transitions or ir.get("static_contrast") is not True,
+          "static_contrast requires empty transitions; remove static_contrast for timed transitions")
     cue=ir.get("flow_cue")
+    if ir.get("transitions") == []:
+        ir["static_contrast"] = True
+    else:
+        c.add(changed or (stable and (cue is not None or active_hold)),
+              "Missing observable change: include a transition changing value by >=0.15, set transitions=[] "
+              "for a static hold, or provide a stable hold with flow_cue or active_auxiliary_ids")
     if cue is not None:
         c.check_fields(cue,"flow_cue","start_frac end_frac direction","color")
         if isinstance(cue,dict):
@@ -119,7 +138,7 @@ def state(ir,t):
 
 
 def compile_ir(ir,scene,folder,ctx):
-    validate(ir,labels_required=bool(scene.get("diagram_labels")))
+    ir = validate(ir,labels_required=bool(scene.get("diagram_labels")))
     ref, moving = ir["reference_structure"], ir["moving_structure"]
     objects = [dict(**ref,role="reference",slot=[65,205,390,275],leader=[390,240,520,310]),
                dict(**moving,role="moving",slot=[890,350,1215,420],leader=[890,385,752,365])]
@@ -131,7 +150,7 @@ def compile_ir(ir,scene,folder,ctx):
                           preserve_anchor=True)
     if ir["mechanism_mode"] == "hinged_valve":
         objects[0]["leader"][-2:] = [516,310]
-        objects[1]["leader"][-2:] = [761,360]
+        objects[1]["leader"][-2:] = [770,360]
     slots = {"left":[65,425,390,500],"right":[890,185,1215,260],"top":[450,110,830,172]}
     for a in ir.get("auxiliary_structures",[]):
         anchors = {"left":[390,462,406,460],"right":[890,222,877,225],"top":[640,172,640,188]}

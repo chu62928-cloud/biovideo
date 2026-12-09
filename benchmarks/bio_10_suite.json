@@ -1,0 +1,55 @@
+{
+  "name": "BioVideo 10-topic pilot benchmark",
+  "topics": [
+    {
+      "id": "food-chain",
+      "coverage": "flow_chain",
+      "request": "Show how energy transfers from grass to a rabbit and then to a hawk in a food chain."
+    },
+    {
+      "id": "reflex-signal",
+      "coverage": "flow_chain",
+      "request": "Explain the direction of nerve signals from a skin receptor through the spinal cord to a muscle during a withdrawal reflex."
+    },
+    {
+      "id": "free-diffusion",
+      "coverage": "spatial_gradient",
+      "request": "Show particles spreading from a region of higher concentration to a region of lower concentration without a membrane."
+    },
+    {
+      "id": "dynamic-equilibrium",
+      "coverage": "spatial_gradient",
+      "request": "Show how particles continue moving in both directions at dynamic equilibrium, with no net transfer."
+    },
+    {
+      "id": "venous-valve",
+      "coverage": "hinge_valve_aperture",
+      "request": "Explain how venous valves open for forward blood flow and close to prevent backflow."
+    },
+    {
+      "id": "stoma",
+      "coverage": "hinge_valve_aperture",
+      "request": "Explain how guard cells change shape to open and close a stoma."
+    },
+    {
+      "id": "pupil-response",
+      "coverage": "hinge_valve_aperture",
+      "request": "Explain with a diagram how the iris changes pupil size when light intensity changes."
+    },
+    {
+      "id": "blink",
+      "coverage": "natural_motion",
+      "request": "Show how the upper eyelid covers and uncovers the cornea during one blink."
+    },
+    {
+      "id": "leaf-folding",
+      "coverage": "natural_motion",
+      "request": "Show the visible leaflets of a sensitive plant folding after touch."
+    },
+    {
+      "id": "osmosis-wilt",
+      "coverage": "natural_motion + spatial_gradient",
+      "request": "Show a plant wilting in salty surroundings and explain how water leaves its cells across a selectively permeable membrane by osmosis."
+    }
+  ]
+}

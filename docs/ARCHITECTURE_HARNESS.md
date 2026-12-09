@@ -86,7 +86,7 @@ At a cut, the continuity reviewer sees the last outgoing and first incoming fram
 
 The director records whether the request explicitly asks for an external, naked-eye observation. Automatic natural and mixed routes require that boolean decision. A missing or false decision triggers a second selection restricted to compiled plugins. All V6 courses use compact plugin planning and audit instructions with capability summaries unless require_mixed is explicitly set. A null primary selects a combination of compiled plugins. Legacy and explicit require_mixed courses retain the original guidance. Supporting facts outside a plugin's drawable vocabulary are taught through captions or the paired observation shot.
 
-Adjacent hinge shots inherit the approved mechanism mode. Every auxiliary marker needs a label. A moving shot requires a change of at least 0.15 between successive values, and flow cues occupy stable holds. The L1 reviewer accepts the system transition cue on the first condition strip. Its 512-token thinking allowance shares a 4096-token response window. Up to two format corrections belong to one scene review, with each provider call charged to the global budget.
+Adjacent hinge shots inherit the approved mechanism mode. Every auxiliary marker needs a label. A moving shot requires a change of at least 0.15 between successive values. A static shot can use an empty transition list. A timed static hold needs a flow cue or an active indicator. Flow cues occupy stable holds. The L1 reviewer accepts the system transition cue on the first condition strip. Its 512-token thinking allowance shares a 4096-token response window. Up to two format corrections belong to one scene review, with each provider call charged to the global budget.
 
 V6 取证先查教材。独立审核确认声明覆盖请求后立即冻结；只有教材无可用来源或审核指出核心证据缺口时才开放期刊检索。若审核仅发现越界声明，允许基于同一批段落缩减一次并重新审核。
 
@@ -97,3 +97,10 @@ V6 取证先查教材。独立审核确认声明覆盖请求后立即冻结；�
 跨镜审核的格式错误在同一切点证据上最多重试两次。只把有明确修正意见的 REVISE 提交给重绘路径。若所有未通过的切点均为 UNMEASURED，则保留原候选并等待可用审核。
 
 空转场字段在分镜规范化时移除。61–90 字符的提示按词边界缩至 60 字符内并记录变更，超过 90 字符或缺失内容仍由校验器拒收。铰链瓣叶的示踪点只在声明的稳定保持时窗内可见。保持段可维持外围指示点的白色激活环。
+
+## 封板接口与评测
+
+- 结构化选型先将空值别名归一为 JSON null，并按注册名称做去空白、不区分大小写的匹配。非法值或模态冲突最多原位重试两次，每次列出合法选项。请求未明确外部观察时，重试只开放编译路线。
+- 编译插件在 L1 输入中标识固定排版目标。只有 L0 排版通过、形态与机制通过、全部阻塞意见均明确指向已登记引线或槽位的外观时，才降级为提示。缺标、裁切、重叠和指向错误继续由审核拦截。
+- 草稿保存前根据已注册的顶层字段集合剥离已知分镜壳键，工具结果以 stripped_envelope_keys 报告。插件声明的同名字段照常保留，未知字段继续严格校验。
+- `scripts/run_benchmark.py --suite benchmarks/bio_10_suite.json --out <dir>` 使用正式 V6 自动路线。可用 `--topics id1,id2` 分批执行。同一输出目录只运行尚未记录的题目。报告中的 L0、L1 通过率以冻结分镜的总镜头数为分母，无分镜记录为未测量。发布视频在汇总前核验 SHA-256。

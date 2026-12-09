@@ -16,11 +16,16 @@ Supply no coordinates. For other mechanisms use the other diagram archetypes bel
 """
 
 
+TOP_LEVEL_REQUIRED = "archetype nodes edges node_events"
+TOP_LEVEL_OPTIONAL = ""
+ALLOWED_FIELDS = frozenset((TOP_LEVEL_REQUIRED + " " + TOP_LEVEL_OPTIONAL).split())
+
+
 def validate_flow(ir):
     from .ir_fields import ValidationCollector, is_fraction
     c = ValidationCollector()
     ir = dict(node_events=[]) | ir if isinstance(ir,dict) else {}
-    c.check_fields(ir,"flow_chain","archetype nodes edges node_events")
+    c.check_fields(ir,"flow_chain",TOP_LEVEL_REQUIRED,TOP_LEVEL_OPTIONAL)
     if "initial_state" in ir:
         c.error("initial_state belongs inside each edges[i] item, not at the top level of flow_chain")
     c.check_choice(ir,"flow_chain","archetype",["flow_chain"])

@@ -12,6 +12,12 @@ def schema(**fields):
     return {"type":"object","properties":fields,"required":list(fields),"additionalProperties":False}
 
 
+ENVELOPE_KEYS = {
+    "states", "captions", "entity_style_guide", "diagram_labels", "duration",
+    "forbidden_errors", "presentation", "modality_route", "view_mode", "visual_scale",
+    "title", "design", "route_reason", "observable_contract", "continuity_from_previous",
+}
+
 TEXT = {"type":"string","minLength":1}
 SCENE = schema(scene_id=TEXT)
 PARAMETERS = {
@@ -30,7 +36,8 @@ RESULTS = {
     "inspect_scene_state": {"type":"object","required":["contract","draft","sprites","candidate","rejected","budget"]},
     "manage_sprite": schema(ok={"const":True},sprite_sha256=TEXT),
     "update_scene_spec": schema(ok={"const":True},candidate_fingerprint=TEXT,previously_rejected={"type":"boolean"},
-                                state_windows={"type":"array"},event_windows={"type":"array"}),
+                                state_windows={"type":"array"},event_windows={"type":"array"},
+                                stripped_envelope_keys={"type":"array","items":TEXT}),
     "render_and_check_l0": schema(ok={"type":"boolean"},candidate_id=TEXT,report={"type":"object"},ready_for_l1={"type":"boolean"}),
     "request_l1_review": {"type":"object","required":["ok","verdict"],"properties":{
         "ok":{"const":True},"verdict":{"enum":["PASS","REVISE","SERVICE_INTERRUPTED"]},"report":{"type":"object"}},
@@ -101,7 +108,8 @@ class SceneTools:
             if spec.get("archetype", archetype) != archetype:
                 raise ValueError("Conflicting archetypes in tool arguments and spec")
             spec = spec | {"archetype": archetype}
-        draft = {"archetype":archetype,"spec":plugin.validate(spec)}
+        stripped = sorted((spec.keys() & ENVELOPE_KEYS) - plugin.allowed_fields) if plugin.allowed_fields is not None else []
+        draft = {"archetype":archetype,"spec":plugin.validate({k:v for k,v in spec.items() if k not in stripped})}
         self._draft_change(sid,"draft",draft)
         fp = self.runner.fingerprint(sid)
         state_windows = [{k:state[k] for k in ("state_id","start_frac","end_frac") if k in state}
@@ -115,7 +123,7 @@ class SceneTools:
                 event_windows.append({"event":f"{group}[{index}]"} | {
                     k:row[k] for k in ("id","from","to","node_id","target_id","start_frac","end_frac") if k in row})
         return {"ok":True,"candidate_fingerprint":fp,"previously_rejected":self.ledger.is_rejected_fingerprint(sid,fp),
-                "state_windows":state_windows,"event_windows":event_windows}
+                "state_windows":state_windows,"event_windows":event_windows,"stripped_envelope_keys":stripped}
 
     def render_and_check_l0(self,sid):
         fp = self.runner.fingerprint(sid)

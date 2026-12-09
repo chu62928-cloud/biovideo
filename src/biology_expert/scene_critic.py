@@ -352,6 +352,37 @@ def review_seconds(value,duration):
     return result
 
 
+FIXED_LAYOUT_SCOPE = "fixed_leader_or_slot_aesthetics"
+
+
+def normalize_fixed_layout_review(review, l0, target_ids):
+    """Preserve all blockers unless L0 and explicit finding scopes establish a cosmetic-only review."""
+    if (review.get("verdict") != "REVISE" or review.get("defect_category") != "LAYOUT"
+            or review.get("morphology_pass") is not True or review.get("mechanism_pass") is not True
+            or l0.get("passed") is not True or l0.get("overlap_count") != 0 or l0.get("out_of_bounds_count") != 0
+            or review.get("evidence_conflict") or review.get("evidence_issue")
+            or review.get("review_key_normalization", {}).get("conflicts")):
+        return review
+    findings = review.get("findings")
+    if not isinstance(findings, list) or not all(isinstance(item, dict) for item in findings):
+        return review
+    blockers = [item for item in findings if item.get("blocking") is True]
+    if not blockers:
+        return review
+    for item in blockers:
+        targets = item.get("target_ids")
+        if (item.get("layout_scope") != FIXED_LAYOUT_SCOPE or not isinstance(targets, list) or not targets
+                or not all(isinstance(target, str) and target in target_ids for target in targets)):
+            return review
+    return review | {
+        "verdict": "PASS", "reported_verdict": review["verdict"],
+        "defect_category": None, "actionable_fix": "", "visual_clarity_pass": True,
+        "checks": (review.get("checks") or {}) | {"visual_clarity_pass": True, "visual_layout": True, "evidence": True},
+        "findings": [item | {"blocking": False, "reported_blocking": True}
+                     if item.get("blocking") is True else item for item in findings],
+    }
+
+
 def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=None, *, references=(),
            measurements=None):
     diagram = scene.get("modality_route") == DIAGRAM
@@ -488,6 +519,14 @@ requires REVISE. A missing comparison is uncertain. Primary visual_finding is st
                    "Distinguish measured geometry from perceptual legibility. Tiles: " + json.dumps(tiles))
     if supplement and supplement.get("visual_conventions"):
         prompt += "\nRegistered visual conventions are binding for schematic abstraction. Never mark a finding blocking or set morphology_pass=false for omitting a layer explicitly excluded by the selected convention. Judge identity, anchors, motion and timing of the supported layers. Check actual execution, timing, readability and scientific accuracy independently."
+    if (supplement or {}).get("compiler_layout") is not None:
+        prompt += (
+            "\nThe compiler fixes canvas slots and leader paths. The producer cannot change these coordinates. "
+            "With L0 layout checks clear, crossing a border or preferring a different fixed slot is advisory. "
+            "Actual overlap, clipping, an absent or mistimed label, and a semantically wrong target remain blocking. "
+            f"Use layout_scope={FIXED_LAYOUT_SCOPE} only for cosmetic fixed positions or paths, "
+            "with target_ids from compiler_layout. For other findings omit layout_scope."
+        )
     prompt += "\nRespond with one full JSON review object including verdict, morphology_pass, mechanism_pass, " + final_visual_flag + ", actionable_fix and findings. Put target_ids inside findings only."
     result = models.vision(purpose, prompt, sheet, scene["scene_id"],
                            **({"references": references} if references else {}))

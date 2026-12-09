@@ -25,6 +25,9 @@ EXAMPLE = dict(archetype=NAME,subject="Flexible stem",view_mode="natural",keyfra
                continuity_from_previous=False,motion_expectation="bend")
 
 
+ALLOWED_FIELDS = frozenset(EXAMPLE)
+
+
 def validate(ir):
     c=ValidationCollector()
     ir=ir if isinstance(ir,dict) else {}
