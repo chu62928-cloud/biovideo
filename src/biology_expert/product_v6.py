@@ -168,16 +168,21 @@ class LessonRun:
 
     def plan_renderer_evidence(self, context):
         board = context["current_proposal"]
+        from .harness.archetypes import ArchetypeRegistry
+        registered=ArchetypeRegistry().plugins
+        legacy=[shot for shot in board["scenes"] if shot.get("archetype") not in registered]
+        if not legacy:
+            return context
         refs = []
         pictured = {}
-        for shot in board["scenes"]:
+        for shot in legacy:
             paths = scoped_references(shot, self.morphology_report, self.root)
             if paths:
                 pictured[shot["scene_id"]] = [digest(path) for path in paths]
                 refs.extend(path for path in paths if path not in refs)
         if not refs:
             return context
-        brief = {"request": self.task.get("request"), "scenes": board["scenes"], "reference_by_scene": pictured,
+        brief = {"request": self.task.get("request"), "scenes": legacy, "reference_by_scene": pictured,
                  "ordered_images": [digest(ref) for ref in refs]}
         cache = self.root / "planning_evidence" / (digest({"version": 3, **brief}) + ".json")
         finding = load(cache)
@@ -510,7 +515,7 @@ observation is required or the schematic cannot demonstrate any original require
                     candidate = deepcopy(board)
                     candidate["scenes"][index] = replacement
                     validated = validate_plan(candidate, facts, self.task["duration"], self.task["backend"],
-                                              self.task.get("scene_max_duration", 10),
+                                              self.task.get("scene_max_duration"),
                                               budget_config=self.task.get("budget_overrides"),
                                               duration_range=board.get("duration_range"),
                                               reviewed_fallbacks={s["scene_id"] for s in candidate["scenes"]

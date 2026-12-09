@@ -492,3 +492,11 @@ Final offline regression across four shards: 97 + 152 + 127 + 125 = 501 passed. 
 - Osmosis: 3 evidence rounds. Scene 1, 8 s spatial_gradient/selective_membrane, L0 PASS, L1 REVISE: two static compartments did not show the contracted plant wall, vacuole shrinkage and plasma membrane displacement. Scene 2, 7 s natural_motion, L0/L1 PASS on first rendered candidate after 1 T2I and 1 I2V (5 generated seconds). A real potted plant and supporting environment are visible; of three scale estimates only the opening-to-midpoint pair had sufficient matches (1.0002). Frozen order was diagram then natural, opposite to the desired teaching order. RESUMABLE. DeepSeek 33 / 198076, Qwen 8 / 39504. No course reached cut review or produced a released movie. See delivery/audit.json for frozen evidence and candidate hashes.
 - Follow-up change after the paid trial: the director declares one selection rather than a primary plugin plus a conflicting boolean. Auto plans are validated against their selected route, shot order and duration. The manifest distinguishes single-gate flow from complex conduits and particle redistribution from deformation of compartment walls. The recorded single-run observations above remain the paid evidence.
 - Final post-trial offline regression: [135, 103, 162, 118], 518 passed across four shards.
+
+## 自动分镜死锁回归与三题验收
+
+基线 ea274fe。四组离线测试 143 + 110 + 142 + 128 = 523 通过。runner.py 零改动。批次 runs/plan-deadlock-6k532zss，三题各一次空目录 auto 运行，15 秒，75 次文本调用上限。全部取证一轮，renderer_suitability 零调用，均未进入跨镜审核，无发布成片。
+
+- 静脉瓣 RESUMABLE。4 秒自然镜首帧未通过；5 秒和 6 秒 hinged_valve 均通过 L0，前者 L1 回包格式错误中断，后者因肌肉标记和示踪粒子与分镜不符退回。DeepSeek 33/198089，Qwen 5/39964，文生图 1，图生视频 0。总 Token 238053。
+- 气孔 RESUMABLE。5 秒自然镜双审通过；5 秒 paired_pore 两次 L1 退回；5 秒末镜最终用了 curtain_cover，三次候选均 L0 通过、L1 退回。DeepSeek 48/324105，Qwen 8/61188，文生图 1，图生视频 1。总 Token 385293。
+- 萎蔫 RENDER_FAILED。在规划阶段正确提出了先观察后解释，但机制镜多次要求两区室原型画出嵌套结构，最后未冻结分镜。DeepSeek 24/308889，Qwen 2/4282，万相 0。总 Token 313171。完整成本分布与候选结论见批次 delivery/audit.json。

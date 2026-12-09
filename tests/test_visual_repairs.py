@@ -59,7 +59,7 @@ def test_no_membrane_gradient(tmp_path):
     ir = field("selective_membrane")
     ir["barrier"]["style"]="none"
     ir["species"]=ir["species"][:1]
-    ir["label_events"]=ir["label_events"][:1]
+    ir["label_events"]=[e for e in ir["label_events"] if e["target_id"]!="fixed"]
     ir["phases"][0]["process"]="diffuse"
     scene=dict(scene_id="free", duration=2,title="Observation",captions=[])
     code=spatial_gradient.compile_ir(ir,scene,tmp_path,SimpleNamespace(relative=str))
@@ -131,7 +131,7 @@ def test_dense_transfer_counted_in_decoded_frames(tmp_path):
     solute=ir["species"][0]
     solute.update(initial_counts={"left":28,"right":4},final_counts={"left":18,"right":14})
     ir["species"]=[solute]
-    ir["label_events"]=ir["label_events"][:1]
+    ir["label_events"]=[e for e in ir["label_events"] if e["target_id"]!="fixed"]
     scene=dict(scene_id="dense",duration=2,title="Transfer",captions=[])
     code=spatial_gradient.compile_ir(ir,scene,tmp_path,SimpleNamespace(relative=str))
     report=spatial_gradient.audit(code.render(tmp_path),code.registry)

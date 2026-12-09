@@ -16,7 +16,7 @@ MODES = ("open_medium","selective_membrane","equilibrium_exchange")
 MODE_GUIDE = ("Use only circle, square or diamond for particle shape throughout design, entity_style_guide and observable_contract. Use open_medium only for one center region spreading radially outward. "
               "For all left/right net migration use selective_membrane, including continuous media with style none. "
               "For dynamic equilibrium use equilibrium_exchange with equal bidirectional exchange in left and right regions. "
-              "Both two-region modes with style none paint one continuous field. Label this Continuous medium or omit its label. The macro net-flux arrow above the field is on by default; set show_arrow: false in phases where the storyboard forbids direction arrows. Label every species in label_events.")
+              "Both two-region modes with style none paint one continuous field. Label this Continuous medium or omit its label. The macro net-flux arrow above the field is on by default; set show_arrow: false in phases where the storyboard forbids direction arrows. Label every species and both region IDs in two-compartment label_events.")
 PROMPT = MODE_GUIDE + "\n" + """{archetype:spatial_gradient,field_mode:open_medium|selective_membrane|equilibrium_exchange,
 regions:[{id,label,side:left|right|center,tint_color}],barrier:{id,label,style:none|permeable|semi_permeable},
 species:[{id,label,color,shape:circle|square|diamond,permeant:boolean,initial_counts:{region_id:int},final_counts:{region_id:int}}],
@@ -105,7 +105,7 @@ def validate(ir):
                 rgb, background = (bytes.fromhex(color[1:]) for color in colors)
                 contrast = max(abs(a-b) for a,b in zip(rgb,background))
                 c.add(contrast>=75, f"{path}.color and {region_path}.tint_color need channel difference >=75; got {contrast}")
-    c.labels(ir,ids,species_ids)
+    c.labels(ir,ids,set(species_ids) | (region_ids if mode in ("selective_membrane","equilibrium_exchange") else set()))
     c.raise_if_any(NAME)
     return ir
 

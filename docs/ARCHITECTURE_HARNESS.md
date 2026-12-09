@@ -79,3 +79,5 @@ Particle phases accept a boolean show_arrow, enabled by default. Each species re
 自动编排以单个选择值区分注册原型、多种示意图和 observation_then_mechanism。规划校验检查实际镜头顺序、时长和模态。对同时要求外部现象和内部成因的课程，导演先安排一个 4–5 秒的自然观察镜，再用一至两个机制图解释成因。切换模态的入镜声明 view_change、允许变化和可见提示。纯内部机制使用程序化示意。两类镜头经过相同的候选、逐镜和跨镜发布门禁。
 
 At a cut, the continuity reviewer sees the last outgoing and first incoming frames in order. The supplementary incoming contact sheet includes the midpoint of each declared state so the reviewer can locate movement within the shot and distinguish it from a jump at the cut.
+
+观察引出机制的课程在独立分镜审核中显式携带 mixed_observation。首镜的 4–5 秒观察与后镜的解释通过可见的 view_change 提示衔接。15 秒课程允许 4 秒观察接 11 秒机制解释，显式设置的镜长上限优先。已有原型和模态冲突由校验器报告，局部修订可同时调整原型、模态与视图。注册插件的呈现契约按插件规范为单面板，规划阶段的视觉选型探测仅检查尚未覆盖的镜头。双区室梯度镜头须为两个区室和每个物种声明标注。

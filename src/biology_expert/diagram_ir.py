@@ -41,7 +41,22 @@ CUSTOM_GEOMETRY = {
 }
 
 
+def plugin_presentation(scene):
+    name=scene.get("archetype")
+    if name=="natural_motion" or scene.get("modality_route")=="GENERATIVE_VISUAL":
+        renderer="generative"
+    else:
+        from .harness.archetypes import ArchetypeRegistry
+        if not isinstance(name,str) or name not in ArchetypeRegistry().plugins:
+            return None
+        renderer="compiled"
+    return dict(simultaneous_panels=1,renderer=renderer,spanning_entities=[])
+
+
 def diagram_presentation(scene, guide=None):
+    canonical=plugin_presentation(scene)
+    if canonical:
+        return canonical,None
     contract = scene.get("observable_contract") or {}
     if not isinstance(contract, dict):
         return {}, None
@@ -65,10 +80,6 @@ def diagram_presentation(scene, guide=None):
     relations = spec.get("spanning_entities", [])
     if not isinstance(relations, list) or any(not isinstance(label, str) or not label.strip() for label in relations):
         return {}, "spanning_entities must list entity labels"
-    if scene.get("archetype") not in (None,"unsupported"):
-        from .harness.archetypes import ArchetypeRegistry
-        if scene["archetype"] in ArchetypeRegistry().plugins:
-            return {"simultaneous_panels":count,"renderer":renderer,"spanning_entities":relations}, None
     required = spec.get("required_geometry", [])
     if not isinstance(required, list) or any(not isinstance(k, str) or k not in (*CUSTOM_GEOMETRY, "particle_trajectories") for k in required):
         return {}, "required_geometry must list supported geometry requirements"

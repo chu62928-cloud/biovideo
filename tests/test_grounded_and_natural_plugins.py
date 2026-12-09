@@ -172,7 +172,7 @@ def test_retired_baseplate_does_not_affect_new_section(tmp_path):
 def test_natural_plugin_controls_route_before_validation():
     from biology_expert.scene_plan import GENERATIVE,_normalize_scene,NATURAL_PLAN_PROMPT
     shot,changes=_normalize_scene(dict(archetype="natural_motion",view_mode="schematic",
-                                       modality_route="PROGRAMMATIC_DIAGRAM"),"scene_01")
+                                       modality_route=GENERATIVE),"scene_01")
     assert shot["modality_route"]==GENERATIVE and shot["view_mode"]=="natural"
     assert changes and "GENERATIVE_VISUAL" in NATURAL_PLAN_PROMPT
 

@@ -8,7 +8,7 @@ from .causal_order import expand_event_causes, separate_tied_beats
 from .plan_patch import CONTRACT, FIELDS, apply_plan_patch, causal_state_scope, repair_scope, structure_scope
 from .scene_evidence import attach_evidence_questions
 from .video_continuity import transition_problem
-from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation
+from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation, plugin_presentation
 from .canvas_geometry import luminance
 from .overlay_composer import condition_label_fits
 from .state import digest
@@ -62,7 +62,15 @@ A motion 'reserved for a separate shot' must appear in an actual shot. Keep oppo
 macro motions separate if the schedule permits. Preserve all required teaching goals."""
 
 
-CAUSAL_SEQUENCE = """Keep the full chain of connected microscopic mechanism shots
+REGISTERED_SCOPE = """Use capability_manifest as the geometry contract for registered plugins.
+A straight single gate supports compiled forward passage and blocked return. Simplify a proposed
+series of gates to one per shot; legacy conduit_flow never demands freeform for this primitive.
+In a selective_membrane spatial_gradient shot, label both fixed compartments, the barrier and
+species. Show net solvent migration and retained solute. Do not promise additional nested layers,
+volume-changing organelles or separating boundaries. Explain downstream consequences in captions and the
+paired observation. Only legacy unregistered anatomy views require the nested-layer checklist."""
+CAUSAL_SEQUENCE = """For observation_then_mechanism, start with the macro observation, then
+use a visible view_change cue to explain it in microscopic diagrams. For traditional causal sequences keep the full chain of connected microscopic mechanism shots
 contiguous and before the dependent macro outcome. Never insert the macro result
 between microscopic causes it depends on. An optional comparison recap may follow
 the macro outcome or appear before it.
@@ -74,7 +82,7 @@ with the response and is visible before the response finishes. Establish the dri
 early enough for continuous motion within the first 0.4–0.8 seconds. Fit the ordered
 windows exactly to the scene duration and align captions to what is visible.
 """
-MICROSCOPIC_STRUCTURE = """When the frozen facts or requested objective attributes
+MICROSCOPIC_STRUCTURE = """For legacy non-plugin scenes only: when the frozen facts or requested objective attributes
 volume, pressure or contraction to a core internal compartment, declare that
 compartment in entity_style_guide with distinct high-contrast color and its true
 outside-to-inside layer_order. Where present, include the rigid outer boundary,
@@ -122,7 +130,9 @@ Return JSON {decision:PASS|REVISE, blocker_issues:[string], minor_notes:[string]
 Identify each real blocker by scene ID or missing required shot. Return PASS when
 blocker_issues is empty, even with minor_notes. Do not require optional material.
 Keep required claim coverage and correct modality. Use these core blocker checks:
-1. Present the connected microscopic mechanism chain before its dependent macro outcome.
+1. If mixed_observation is true, require the macro observation FIRST and the microscopic explanation
+after a declared view_change. Do not reject this teaching order. Otherwise present the
+connected microscopic mechanism chain before its dependent macro outcome in a traditional causal sequence.
 2. Verify the source and destination compartments, gradient and net flow against
 the frozen facts. A gradient direction scientifically opposite to the net flow
 specified by the facts is a hard blocker. Missing required anatomy or a missing
@@ -145,7 +155,7 @@ literal wording of the 0.4–0.8 s onset window, repeating stationary baseline
 particles remaining on the source side in states, precise styling, and optional
 layout guidance. Assess meaningful causal order, not exact timing phrasing.
 """
-PLAN_AUDIT += "\n" + DIAGRAM_LABEL_POLICY + "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
+PLAN_AUDIT += REGISTERED_SCOPE + "\n" + DIAGRAM_LABEL_POLICY + "\n" + ROUTING_TAXONOMY + "\n" + PRESERVE_GENERATIVE + "\n" + SCALE_SEPARATION + """
 This is a mandatory rejection criterion. If any PROGRAMMATIC_DIAGRAM depicts
 natural macro posture change or mixes it with a microscopic mechanism, return
 REVISE and direct a split. Also return REVISE if natural appearance is itself required and has no dedicated
@@ -391,9 +401,18 @@ def _normalize_scene(scene, scene_id):
         if canonical in (MICRO, MACRO) and scale != canonical:
             scene["visual_scale"] = canonical
             record("visual_scale", "canonicalized")
-    if scene.get("archetype")=="natural_motion" and (scene.get("modality_route"),scene.get("view_mode"))!=(GENERATIVE,"natural"):
+    if (scene.get("archetype")=="natural_motion" and scene.get("visual_scale")!=MICRO
+            and scene.get("modality_route") in (None,GENERATIVE)
+            and (scene.get("modality_route"),scene.get("view_mode"))!=(GENERATIVE,"natural")):
         scene.update(modality_route=GENERATIVE,view_mode="natural")
         record("modality_route","bound_to_natural_motion_plugin")
+    presentation=plugin_presentation(scene)
+    if presentation and isinstance(contract,dict):
+        if contract.get("presentation")!=presentation or "required_geometry" in contract:
+            canonical=dict(contract,presentation=presentation)
+            canonical.pop("required_geometry",None)
+            scene["observable_contract"]=canonical
+            record("observable_contract.presentation","canonical_plugin_presentation")
     if scene.get("modality_route") == GENERATIVE:
         labels = scene.get("diagram_labels", [])
         if isinstance(labels, list) and labels:
@@ -799,7 +818,12 @@ def compute_max_generative_scenes(budget_config, total_scenes):
                       limits["wan_i2v_limit"] - 1))
 
 
-def validate_plan(value, facts, total_duration, backend="auto", scene_max_duration=10, *, budget_config=None, duration_range=None, reviewed_fallbacks=()):
+def validate_plan(value, facts, total_duration, backend="auto", scene_max_duration=None, *, budget_config=None, duration_range=None, reviewed_fallbacks=()):
+    if scene_max_duration is None:
+        shots=value.get("scenes") if isinstance(value,dict) else None
+        mixed=(isinstance(shots,list) and len(shots) in (2,3) and all(isinstance(s,dict) for s in shots)
+               and shots[0].get("archetype")=="natural_motion" and all(s.get("modality_route")==DIAGRAM for s in shots[1:]))
+        scene_max_duration=11 if mixed else 10
     normalized, normalizations = _normalize_plan(value, duration_range, scene_max_duration)
     return _validate_normalized_plan(normalized, normalizations, facts, total_duration, backend, scene_max_duration,
                                      budget_config=budget_config, duration_range=duration_range, reviewed_fallbacks=reviewed_fallbacks)
@@ -857,6 +881,8 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             continue
         route = scene.get("modality_route")
         archetype = scene.get("archetype")
+        if archetype=="natural_motion" and scene.get("visual_scale")==MICRO:
+            report("archetype",archetype,f"microscopic mechanism needs a compiled plugin: {sorted(registered-{'natural_motion'})}")
         if route == DIAGRAM:
             if not isinstance(archetype,str) or archetype not in (registered-{"natural_motion"}) | {"unsupported"}:
                 report("archetype", archetype, f"one of {sorted(registered-{'natural_motion'})} or unsupported with unsupported_reason")
@@ -1055,7 +1081,9 @@ def validate_teaching_route(shots,primary,mixed_observation):
     routes=[s["modality_route"] for s in shots]
     if mixed_observation:
         valid=(len(shots) in (2,3) and routes==[GENERATIVE]+[DIAGRAM]*(len(shots)-1)
-               and shots[0].get("archetype")=="natural_motion" and 4<=shots[0]["duration"]<=5)
+               and shots[0].get("archetype")=="natural_motion" )
+        if valid and not 4<=shots[0]["duration"]<=5:
+            raise PlanStructureError([dict(scene_id=shots[0]["scene_id"],field="duration",got=shots[0]["duration"],expected="4-5 seconds for the opening observation")])
         expected="one 4-5 second external observation followed by one or two internal diagrams"
     else:
         route=GENERATIVE if primary=="natural_motion" else DIAGRAM
@@ -1214,6 +1242,7 @@ multiple causes only when needed. An upstream cause connected via an intermediat
 no duplicate direct edge to the final outcome. Write captions, action and end_state from this
 timeline, placing outcomes only after their prerequisites. For a comparison without causation
 no dependency is needed."""
+    prompt+="\n"+REGISTERED_SCOPE
     limits = _wan_limits(task.get("budget_overrides"))
     ceiling = task.get("scene_max_duration", 10)
     require_mixed = task.get("require_mixed", False)
@@ -1241,7 +1270,11 @@ no dependency is needed."""
         primary = selected.get("archetype")
         mixed_observation=primary=="observation_then_mechanism"
         if mixed_observation:
+            if "scene_max_duration" not in task:
+                ceiling=max(ceiling,11)
+                timing["max_scene_duration"]=ceiling
             primary=None
+            prompt+=" The selected route is observation_then_mechanism. Start with the external observation."
         if primary is not None and primary not in manifest:
             raise ValueError("Unknown primary lesson archetype")
         strategy=task.get("render_strategy","auto")
@@ -1480,7 +1513,7 @@ coherent, explain the dependency in replan_reason.""",
         maximum = storyboard["max_generative_scenes"]
         quota = {"current_generative_scenes": current, "max_generative_scenes": maximum,
                  "remaining_generative_slots": max(0, maximum - current)}
-        audit_context = {"capability_manifest":manifest, "task": audit_task, "fact_sheet": facts, "current_proposal": storyboard, **quota}
+        audit_context = {"mixed_observation":mixed_observation, "capability_manifest":manifest, "task": audit_task, "fact_sheet": facts, "current_proposal": storyboard, **quota}
         if primary:
             audit_context["primary_archetype"] = primary
         if morphology_reference:

@@ -26,8 +26,8 @@ def test_compiled_route_requires_single_panel(presentation):
     shot=board["scenes"][0]
     shot["archetype"]="flow_chain"
     shot["observable_contract"]["presentation"]=presentation
-    with pytest.raises(ValueError,match="presentation"):
-        validate_plan(board,FACTS,18)
+    checked=validate_plan(board,FACTS,18)
+    assert checked["scenes"][0]["observable_contract"]["presentation"]==dict(simultaneous_panels=1,renderer="compiled",spanning_entities=[])
 
 
 def test_gap_stops_before_services(tmp_path):

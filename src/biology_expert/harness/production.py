@@ -109,7 +109,7 @@ class LessonServices:
 
     def validate_board(self,board):
         validate_plan(board,self.facts,self.lesson.task["duration"],self.lesson.task["backend"],
-                      self.lesson.task.get("scene_max_duration",10),budget_config=self.lesson.task.get("budget_overrides"))
+                      self.lesson.task.get("scene_max_duration"),budget_config=self.lesson.task.get("budget_overrides"))
 
     def continuity(self,candidates):
         replacements = {}

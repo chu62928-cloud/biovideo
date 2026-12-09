@@ -40,7 +40,7 @@ def field(mode):
     return dict(archetype=gradient.NAME,field_mode=mode,regions=regions,barrier=dict(id="barrier",label="Boundary",
                 style="semi_permeable" if len(sides)==2 else "none"),species=species,phases=[
                 dict(id="move",start_frac=0,end_frac=1,process=process,active_species_ids=["mobile"],
-                     net_flux_direction=direction)],label_events=[dict(target_id=s["id"],text=s["label"],start_frac=.1) for s in species])
+                     net_flux_direction=direction)],label_events=[dict(target_id=s["id"],text=s["label"],start_frac=.1) for s in species+(regions if len(regions)==2 else [])])
 
 
 def compile_case(mode,folder):

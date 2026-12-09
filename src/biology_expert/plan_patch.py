@@ -45,7 +45,7 @@ def structure_scope(errors, proposal):
     if not isinstance(scenes, list) or not all(isinstance(scene, dict) for scene in scenes):
         return []
     shots = {f"scene_{index:02}": scene for index, scene in enumerate(scenes, 1)}
-    allowed = FIELDS | {"observable_contract." + name for name in CONTRACT}
+    allowed = FIELDS | {"duration"} | {"observable_contract." + name for name in CONTRACT}
     scope = set()
     for error in errors:
         sid = error.get("scene_id")
@@ -56,6 +56,10 @@ def structure_scope(errors, proposal):
         if field.startswith("observable_contract.") and not isinstance(shots[sid].get("observable_contract"), dict):
             return []
         scope.add((sid, field))
+        if field in ("archetype","modality_route"):
+            scope.update((sid,key) for key in ("archetype","modality_route","view_mode"))
+        if field=="duration":
+            scope.update((shot_id,key) for shot_id in shots for key in ("duration","states","captions"))
         scope.update((sid, related) for related in error.get("related_fields", ()) if related in allowed)
     return include_scene_dependencies(scope)
 
