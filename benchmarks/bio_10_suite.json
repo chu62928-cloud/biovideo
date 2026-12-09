@@ -7,19 +7,22 @@
       "request": "Show how energy transfers from grass to a rabbit and then to a hawk in a food chain."
     },
     {
-      "id": "reflex-signal",
+      "id": "pollination-transfer",
       "coverage": "flow_chain",
-      "request": "Explain the direction of nerve signals from a skin receptor through the spinal cord to a muscle during a withdrawal reflex."
+      "request": "Show how a bee transfers pollen from the anther of one flower to the stigma of another flower of the same species.",
+      "holdout": true
     },
     {
-      "id": "free-diffusion",
+      "id": "alveolar-co2",
       "coverage": "spatial_gradient",
-      "request": "Show particles spreading from a region of higher concentration to a region of lower concentration without a membrane."
+      "request": "Use a two-compartment particle diagram to explain why carbon dioxide diffuses from capillary blood into alveolar air.",
+      "holdout": true
     },
     {
-      "id": "dynamic-equilibrium",
+      "id": "dialysis-membrane",
       "coverage": "spatial_gradient",
-      "request": "Show how particles continue moving in both directions at dynamic equilibrium, with no net transfer."
+      "request": "Use two fluid compartments to explain how a dialysis membrane lets urea diffuse into dialysate while retaining large proteins on the blood side.",
+      "holdout": true
     },
     {
       "id": "venous-valve",
@@ -42,9 +45,10 @@
       "request": "Show how the upper eyelid covers and uncovers the cornea during one blink."
     },
     {
-      "id": "leaf-folding",
+      "id": "snail-tentacle",
       "coverage": "natural_motion",
-      "request": "Show the visible leaflets of a sensitive plant folding after touch."
+      "request": "Show the visible action of a land snail retracting one upper tentacle after a gentle touch.",
+      "holdout": true
     },
     {
       "id": "osmosis-wilt",
