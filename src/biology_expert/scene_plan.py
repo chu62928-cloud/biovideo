@@ -11,6 +11,7 @@ from .video_continuity import transition_problem
 from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation, plugin_presentation
 from .canvas_geometry import luminance
 from .overlay_composer import condition_label_fits
+from .spatial_gradient import FIELD_MODE_RULES
 from .state import digest
 from .relative_width import contract_error as width_error
 from .visible_relations import CAPABILITIES as VISIBLE_CAPABILITIES, contract_error as visible_relation_error
@@ -1115,7 +1116,10 @@ PLUGIN_PLAN_PROMPT = """Plan a lesson from the frozen facts and requested scope.
 view_mode,visual_scale,diagram_labels,states:[{state_id,start,end,condition_label,visual_state}],
 captions:[{state_id,text}],observable_contract:{claim_ids,subject_ids,initial_state,visible_action,end_state,forbidden_errors,transition?}}]}.
 
-Choose only the selected route and registered primitives in capability_manifest. For every visible element and action
+Choose only the selected route and registered primitives in capability_manifest. For a combination of compiled
+plugins, select each shot's archetype from the manifest (flow_chain, hinge_valve_aperture or spatial_gradient).
+natural_motion is reserved for authorized external footage. Never invent another archetype.
+For every visible element and action
 in the style guide, design and contract, identify exactly one primitive that can draw it. Use short stable English
 entity names, distinct hex colors and exact subject IDs. Specify the mode in design. In PROGRAMMATIC_DIAGRAM
 shots use a single compiled panel. Keep the camera, reference, moving structure and mechanism mode consistent
@@ -1123,6 +1127,8 @@ across adjacent shots of the same mechanism. Use schematic view for compiled dia
 
 For spatial_gradient draw two fixed compartments, an optional barrier and one or two particle species. Label both
 compartments and every species. Show transport by motion of those particles. Keep the compartment geometry fixed.
+""" + FIELD_MODE_RULES + """
+Describe whether a net-flow arrow is visible and its relative size in visual_state prose.
 For hinge_valve_aperture use one fixed reference, one moving mechanism and optional labeled peripheral dots.
 In hinged_valve show flow_cue tracers only during fully open or fully closed stable holds, outside leaflet rotation.
 Any text-labeled flow or pressure cue must be a labeled auxiliary structure. Keep flow_cue itself unlabeled.
@@ -1144,6 +1150,12 @@ PLUGIN_AUDIT_PROMPT = """Review the current proposal against the frozen claims, 
 Every promised graphic and motion must map to a supported primitive. Supporting claims can be taught in captions,
 condition strips, labeled peripheral dots or the paired observation. Preserve that distinction in repairs. Check
 claim coverage, labels, state windows and caption timing, inherited poses, stable flow holds and declared view changes.
+""" + FIELD_MODE_RULES + """
+Never request selective_membrane as an archetype. For PROGRAMMATIC_DIAGRAM, continuity_from_scene_id is null.
+Never return REVISE because continuity_from_scene_id is null on a compiled diagram. Assess continuity using
+entity_states, inherited descriptions and the previous ending pose. Use each state's visual_state prose to assess
+arrow presence and strength. Never require show_arrow or arrow_scale as structured storyboard state fields;
+the producer maps visual descriptions to the plugin parameters.
 Return {decision:PASS|REVISE,blocker_issues:[string],minor_notes:[string],repair_targets:[{issue,scene_id,field}]}.
 Give one-based blocker indices and actual editable fields for local repairs. Use [] for global redesign or PASS."""
 
@@ -1307,7 +1319,8 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
     prompt = ""
     primary = None
     mixed_observation=False
-    if task.get("engine") == "v6" and not require_mixed:
+    fastpath = task.get("engine") == "v6" and not require_mixed
+    if fastpath:
         capabilities = {key: value["summary"] for key, value in manifest.items()}
         selection_context = {"request": task["request"], "capabilities": capabilities,
                              "render_strategy": task.get("render_strategy", "auto")}
@@ -1347,10 +1360,14 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
         if primary=="natural_motion":
             timing["max_generative_scenes"]={n:min(n,limits["wan_i2v_limit"]-1,limits["wan_t2i_limit"]) for n in allowed_counts}
     auto_route=task.get("render_strategy","auto")=="auto" and task.get("engine")=="v6"
-    fastpath = primary in manifest or mixed_observation
     if fastpath:
-        chosen = manifest if mixed_observation else {primary: manifest[primary]}
-        plugin_context = {"selected_route": "observation_then_mechanism" if mixed_observation else primary,
+        if primary:
+            chosen = {primary: manifest[primary]}
+        else:
+            chosen = {key: value for key, value in manifest.items()
+                      if mixed_observation or key != "natural_motion"}
+        selected_route = "observation_then_mechanism" if mixed_observation else primary or "compiled_plugins"
+        plugin_context = {"selected_route": selected_route,
                           "capability_manifest": {k:v["summary"] for k,v in chosen.items()}}
         prompt = PLUGIN_PLAN_PROMPT
     else:
@@ -1510,7 +1527,12 @@ coherent, explain the dependency in replan_reason.""",
             storyboard = _validate_normalized_plan(normalized, normalizations, facts, task["duration"],
                                                   task["backend"], ceiling, require_mixed=require_mixed, budget_config=limits,
                                                   duration_range=duration_range)
-            if auto_route and not require_mixed:
+            if fastpath:
+                unknown = [dict(scene_id=shot["scene_id"],field="archetype",got=shot.get("archetype"),
+                                expected=f"one of {sorted(chosen)}")
+                           for shot in storyboard["scenes"] if shot.get("archetype") not in chosen]
+                if unknown:
+                    raise PlanStructureError(unknown)
                 validate_teaching_route(storyboard["scenes"],primary,mixed_observation)
             if auto_route:
                 for left,right in zip(storyboard["scenes"],storyboard["scenes"][1:]):

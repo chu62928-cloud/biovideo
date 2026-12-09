@@ -84,6 +84,10 @@ At a cut, the continuity reviewer sees the last outgoing and first incoming fram
 
 ### Registered lesson planning and review
 
-The director records whether the request explicitly asks for an external, naked-eye observation. Automatic natural and mixed routes require that boolean decision. A missing or false decision triggers a second selection restricted to compiled plugins. A registered route uses compact planning and audit instructions with capability summaries. Unselected legacy routes retain the original schema guidance. Supporting facts outside a plugin's drawable vocabulary are taught through captions or the paired observation shot.
+The director records whether the request explicitly asks for an external, naked-eye observation. Automatic natural and mixed routes require that boolean decision. A missing or false decision triggers a second selection restricted to compiled plugins. All V6 courses use compact plugin planning and audit instructions with capability summaries unless require_mixed is explicitly set. A null primary selects a combination of compiled plugins. Legacy and explicit require_mixed courses retain the original guidance. Supporting facts outside a plugin's drawable vocabulary are taught through captions or the paired observation shot.
 
 Adjacent hinge shots inherit the approved mechanism mode. Every auxiliary marker needs a label. A moving shot requires a change of at least 0.15 between successive values, and flow cues occupy stable holds. The L1 reviewer accepts the system transition cue on the first condition strip. Its 512-token thinking allowance shares a 4096-token response window. Up to two format corrections belong to one scene review, with each provider call charged to the global budget.
+
+V6 取证先查教材。独立审核确认声明覆盖请求后立即冻结；只有教材无可用来源或审核指出核心证据缺口时才开放期刊检索。若审核仅发现越界声明，允许基于同一批段落缩减一次并重新审核。
+
+程序绘图镜头的生成参考帧指针为 null，跨镜连续性由实体状态与上镜末态检查。分镜使用自然语言描述箭头，由制作代理填入编译参数。空间梯度的三个模式共用 spatial_gradient 原型；存在不可透过物种时使用半透膜。方向错误与越过均衡点分别报告。

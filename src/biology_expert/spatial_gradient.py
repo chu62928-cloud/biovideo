@@ -13,7 +13,12 @@ from .parametric_scene import Samples, check, compile_scene, identities, mask, p
 
 NAME = "spatial_gradient"
 MODES = ("open_medium","selective_membrane","equilibrium_exchange")
-MODE_GUIDE = ("Use only circle, square or diamond for particle shape throughout design, entity_style_guide and observable_contract. Use open_medium only for one center region spreading radially outward. "
+FIELD_MODE_RULES = (
+    'The archetype is always "spatial_gradient". open_medium, selective_membrane and equilibrium_exchange are '
+    'field_mode values. For a continuous medium without a membrane use barrier.style="none" and permeant=true '
+    'for all species. If any species has permeant=false, use barrier.style="semi_permeable".'
+)
+MODE_GUIDE = FIELD_MODE_RULES + " " + ("Use only circle, square or diamond for particle shape throughout design, entity_style_guide and observable_contract. Use open_medium only for one center region spreading radially outward. "
               "For all left/right net migration use selective_membrane, including continuous media with style none. "
               "For dynamic equilibrium use equilibrium_exchange with equal bidirectional exchange in left and right regions. "
               "Both two-region modes with style none paint one continuous field. Label this Continuous medium or omit its label. The macro net-flux arrow above the field is on by default; set show_arrow: false in phases where the storyboard forbids direction arrows. Use arrow_scale: small for a shorter, thinner arrow when net flux weakens while keeping its direction. Label every species and both region IDs in two-compartment label_events.")
@@ -74,8 +79,9 @@ def validate(ir):
         c.structure(row,path,ids)
         c.check_choice(row,path,"shape",("circle","square","diamond"))
         c.add(type(row.get("permeant")) is bool,f"{path}.permeant: expected boolean")
-        if mode=="selective_membrane" and isinstance(barrier,dict) and barrier.get("style")=="none":
-            c.add(row.get("permeant") is True,f"{path}.permeant must be true for free diffusion")
+        if row.get("permeant") is False and isinstance(barrier,dict):
+            c.add(barrier.get("style") == "semi_permeable",
+                  f'{path}.permeant=false requires barrier.style="semi_permeable"')
         a,b=row.get("initial_counts"),row.get("final_counts")
         valid=True
         for key,counts in (("initial_counts",a),("final_counts",b)):
@@ -97,9 +103,23 @@ def validate(ir):
             active=[(p,r) for p,r in phases if isinstance(r.get("active_species_ids"),list) and row.get("id") in r["active_species_ids"]]
             if before!=after or (row.get("permeant") and active):
                 direction="left_to_right" if before>after else "right_to_left"
-                c.add(active and before!=after and all(r.get("net_flux_direction")==direction for _,r in active)
-                      and abs(2*after-start)<abs(2*before-start),
-                      f"{path}: left count went {before}->{after}; net_flux_direction={[r.get('net_flux_direction') for _,r in active]}")
+                if before == after:
+                    c.add(False, f"{path}: left count did not change ({before}); remove this species from net-flow phases or specify a transfer")
+                else:
+                    c.add(active and all(r.get("net_flux_direction")==direction for _,r in active),
+                          f"{path}: left count {before}->{after} requires net_flux_direction={direction!r} "
+                          f"in every active phase; got {[r.get('net_flux_direction') for _,r in active]}")
+                initial_offset, final_offset = 2*before-start, 2*after-start
+                if before != after and (abs(final_offset) >= abs(initial_offset) or initial_offset*final_offset < 0):
+                    lo = min(before, start-before)+1
+                    hi = max(before, start-before)-1
+                    midpoint = start/2
+                    reason = "overshoots equilibrium" if initial_offset*final_offset < 0 else "does not reduce the gradient"
+                    bounds = (lo, min(hi, start//2)) if before < midpoint else (max(lo, (start+1)//2), hi)
+                    target = (f"choose final left count in {bounds[0]}..{bounds[1]} without crossing the midpoint"
+                              if bounds[0] <= bounds[1] else "no integer target reduces this starting gradient without crossing the midpoint")
+                    c.add(False, f"{path}: final left count {after} {reason} (total={start}, midpoint={midpoint:g}) "
+                          f"from initial left={before}; convergence requires the range {lo}..{hi}; {target}")
     for path, row in species:
         for region_path, region in regions:
             colors = [row.get("color"), region.get("tint_color")]

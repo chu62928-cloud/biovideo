@@ -34,15 +34,12 @@ def test_director_and_plan_prompt(choice, flag, route):
                 return {"archetype": hinge.NAME}
             return {"archetype": choice, "explicit_external_macro_observation": flag}
         assert purpose == "scene_plan"
-        if route is None:
-            assert scene_plan.MICROSCOPIC_STRUCTURE in prompt
-        else:
-            assert prompt == scene_plan.PLUGIN_PLAN_PROMPT
-            assert context["selected_route"] == route
-            assert all(token not in prompt for token in (
-                "conduit_flow", "relative_width", "allowed_projection", "visible_relations",
-                scene_plan.MICROSCOPIC_STRUCTURE, scene_plan.DIAGRAM_CAPABILITIES))
-            assert len(prompt) < len(scene_plan._legacy_plan_prompt({}))/3
+        assert prompt == scene_plan.PLUGIN_PLAN_PROMPT
+        assert context["selected_route"] == (route or "compiled_plugins")
+        assert all(token not in prompt for token in (
+            "conduit_flow", "relative_width", "allowed_projection", "visible_relations",
+            scene_plan.MICROSCOPIC_STRUCTURE, scene_plan.DIAGRAM_CAPABILITIES))
+        assert len(prompt) < len(scene_plan._legacy_plan_prompt({}))/3
         raise Captured
 
     task = dict(engine="v6", backend="code2video", duration=15, request="Explain the change.")
