@@ -1,9 +1,5 @@
 """Opening and closing relative to a fixed anatomical reference."""
 import math
-from functools import partial
-import cv2
-from PIL import Image, ImageDraw
-from .baseplate import place
 import numpy as np
 
 from .ir_fields import ValidationCollector
@@ -95,6 +91,12 @@ def compile_ir(ir,scene,folder,ctx):
                dict(**moving,role="moving",slot=[890,350,1215,420],leader=[890,385,752,365])]
     if ir["mechanism_mode"] == "curtain_cover":
         objects[1].update(slot=[890,205,1215,275],leader=[890,240,690,250],preserve_anchor=True)
+    if ir["mechanism_mode"] == "paired_pore":
+        objects[0]["leader"][-2:] = [515,310]
+        objects[1]["leader"][-2:] = [640,266]
+    if ir["mechanism_mode"] == "hinged_valve":
+        objects[0]["leader"][-2:] = [516,310]
+        objects[1]["leader"][-2:] = [761,360]
     slots = {"left":[65,425,390,500],"right":[890,185,1215,260],"top":[450,110,830,172]}
     for a in ir.get("auxiliary_structures",[]):
         anchors = {"left":[390,462,406,460],"right":[890,222,877,225],"top":[640,172,640,188]}
@@ -105,28 +107,7 @@ def compile_ir(ir,scene,folder,ctx):
     geom = dict(objects=objects, ir=ir, mechanism_mode=ir["mechanism_mode"],ref_box=[510,235,770,485],
                 moving_box=[515,240,765,480],transitions=[tr | {"start_s":tr["start_frac"]*scene["duration"],"end_s":tr["end_frac"]*scene["duration"],
                     "direction":int(np.sign(tr["to_value"]-state(ir,tr["start_frac"])))} for tr in ir["transitions"]])
-    frame=draw_frame
-    plate=getattr(ctx,"bound_sprites",{}).get(ref["id"],{})
-    if plate.get("kind")=="baseplate":
-        image,origin,box=place(plate)
-        x,y,u,v=box
-        geom.update(has_baseplate=True,ref_box=box,baseplate=plate)
-        objects[0]["leader"][-2:]=[x,(y+v)//2]
-        objects[1].update(leader=[890,240,round(x+.62*(u-x)),y+1],preserve_anchor=True)
-        frame=partial(draw_grounded,image=image,origin=origin)
-    result = compile_scene(ir,scene,folder,ctx,geom,frame)
-    return result
-
-
-def draw_grounded(draw,r,t,*,image,origin):
-    draw._image.paste(image,origin)
-    x,y,u,v=r["ref_box"]
-    layer=Image.new("RGBA",(1280,720))
-    canonical=r | {"ref_box":[510,235,770,485],"moving_box":[510,235,770,485]}
-    draw_mechanism(ImageDraw.Draw(layer),canonical,t)
-    patch=layer.crop((510,235,770,485)).resize((u-x,v-y),Image.Resampling.LANCZOS)
-    draw._image.paste(patch,(x,y),patch)
-    draw_auxiliary(draw,r,t)
+    return compile_scene(ir,scene,folder,ctx,geom,draw_frame)
 
 
 def draw_frame(draw,r,t):
@@ -140,8 +121,7 @@ def draw_mechanism(draw,r,t):
     ref, moving = ir["reference_structure"]["color"], ir["moving_structure"]["color"]
     box = r["ref_box"]
     if mode in ("curtain_cover","radial_aperture"):
-        if not r.get("has_baseplate"):
-            draw.ellipse(box,fill=ref,outline="#F9E7A5",width=5)
+        draw.ellipse(box,fill=ref,outline="#F9E7A5",width=5)
         if mode=="curtain_cover":
             # Clip each vertical span to the ellipse and bend the leading margin.
             left, top, right, bottom = r["moving_box"]
@@ -162,32 +142,59 @@ def draw_mechanism(draw,r,t):
             if len(edge)>1:
                 draw.line(edge,fill="#DDD5BD",width=2)
         else:
+            for angle in range(0,360,12):
+                theta=math.radians(angle)
+                dx,dy=math.cos(theta),math.sin(theta)
+                draw.line((640+103*dx,360+99*dy,640+123*dx,360+117*dy),fill="#778F99",width=2)
             radius = 16+80*value
             draw.ellipse((640-radius,360-radius,640+radius,360+radius),fill=moving)
     elif mode=="paired_pore":
-        if not r.get("has_baseplate"):
-            draw.ellipse(box,fill=ref,outline="#F9E7A5",width=5)
+        draw.rounded_rectangle(box,radius=26,fill=ref,outline="#F9E7A5",width=4)
+        draw.rounded_rectangle((519,244,761,476),radius=22,outline="#829492",width=1)
+        throat=[]
         for side in (-1,1):
-            pts = []
-            for y in range(-94,95,3):
-                arc = math.sqrt(max(0,1-(y/94)**2))
-                pts.append((640+side*(2+45*value*arc),360+y))
-            for y in range(94,-95,-3):
-                arc = math.sqrt(max(0,1-(y/94)**2))
-                pts.append((640+side*(2+(45*value+45)*arc),360+y))
-            draw.polygon(pts,fill=moving)
+            inner,outer=[],[]
+            for y in range(-94,95,2):
+                arc=math.sqrt(max(0,1-(y/94)**2))
+                offset=45*value*arc
+                inner.append((640+side*offset,360+y))
+                outer.append((640+side*(offset+45*arc),360+y))
+            throat.extend(inner if side==-1 else reversed(inner))
+            draw.polygon(inner+list(reversed(outer)),fill=moving)
+            draw.line(outer,fill="#CCCFBB",width=2)
+            draw.line(inner,fill="#344952",width=3)
+        if value>.02:
+            draw.polygon(throat,fill="#182C36")
     else:
-        for x in (() if r.get("has_baseplate") else (510,763)):
-            draw.rectangle((x,235,x+7,485),fill=ref,outline="#F9E7A5",width=2)
-        theta = value*1.39
+        draw.rectangle(box,fill="#263F4C")
+        for x in (510,756):
+            draw.rounded_rectangle((x,235,x+14,485),radius=7,fill=ref,outline="#F9E7A5",width=3)
+        theta=value*1.39
         for x,sign in ((517,1),(763,-1)):
-            draw.line((x,360,x+sign*123*math.cos(theta),360-123*math.sin(theta)),fill=moving,width=9)
-        cue = ir.get("flow_cue")
+            upper,lower=[],[]
+            for i in range(25):
+                u=i/24
+                cx=x+sign*123*math.cos(theta)*u
+                cy=360-123*math.sin(theta)*u+7*math.sin(math.pi*u)
+                width=7*(1-u)
+                upper.append((cx-sign*math.sin(theta)*width,cy-math.cos(theta)*width))
+                lower.append((cx+sign*math.sin(theta)*width,cy+math.cos(theta)*width))
+            draw.polygon(upper+list(reversed(lower)),fill=moving)
+            draw.line(upper,fill=moving,width=3)
+            tx,ty=upper[-1]
+            draw.ellipse((tx-2,ty-2,tx+2,ty+2),fill=moving)
+            draw.ellipse((x-6,354,x+6,366),fill=moving,outline="#E2D9BF",width=2)
+        cue=ir.get("flow_cue")
         if cue and cue["start_frac"]<=t<=cue["end_frac"]:
-            p=(t-cue["start_frac"])/(cue["end_frac"]-cue["start_frac"])
-            y=456-192*p if cue["direction"]=="forward" else 257+96*(1-abs(2*p-1))
-            draw.ellipse((632,y-8,648,y+8),fill="#FF39E2")
-
+            progress=(t-cue["start_frac"])/(cue["end_frac"]-cue["start_frac"])
+            for x,lag in ((612,.08),(640,0),(668,-.08)):
+                p=max(0,min(1,progress+lag))
+                forward=cue["direction"]=="forward"
+                y=456-192*p if forward else 257+94*(1-abs(2*p-1))
+                direction=-1 if forward or p>=.5 else 1
+                draw.line((x,y-direction*15,x,y),fill="#B797BA",width=2)
+                draw.polygon([(x,y+direction*8),(x-4,y+direction*3),(x+4,y+direction*3)],fill="#FF39E2")
+                draw.ellipse((x-5,y-5,x+5,y+5),fill="#FF39E2")
 
 
 def draw_auxiliary(draw,r,t):
@@ -216,25 +223,10 @@ def audit(video,r):
     samples=Samples(video)
     ir=r["ir"]
     mode=ir["mechanism_mode"]
-    grounded=r.get("has_baseplate",False)
-    if grounded:
-        plate,(px,py),box=place(r["baseplate"])
-        template=np.asarray(plate)[:,:,::-1].astype(float)
-        stable=np.max(abs(template-[21,13,8]),axis=2)>30
-        l,a,b,d=box
-        stable[max(0,a-py-4):d-py+4,max(0,l-px-4):b-px+4]=False
-    def canonical_frame(t):
-        frame=samples.frame(t)
-        if not grounded:
-            return frame
-        x,y,u,v=r["ref_box"]
-        normalized=np.zeros_like(frame)
-        normalized[235:485,510:770]=cv2.resize(frame[y:v,x:u],(260,250))
-        return normalized
     def measure(t):
-        left,top,right,bottom=(510,235,770,485) if grounded else r["ref_box"]
+        left,top,right,bottom=r["ref_box"]
         pad_x,pad_y=15,10
-        img=canonical_frame(t)[top-pad_y:bottom+pad_y,left-pad_x:right+pad_x]
+        img=samples.frame(t)[top-pad_y:bottom+pad_y,left-pad_x:right+pad_x]
         width,height=right-left,bottom-top
         mid_y=height//2+pad_y
         ref=mask(img,"#F9E7A5",28)
@@ -242,18 +234,10 @@ def audit(video,r):
         fixed=bool(len(xs) and abs(np.ptp(xs)-width)<=width*.1
                    and abs(int(xs.max())+int(xs.min())-width-2*pad_x)<width*.1
                    and abs(int(ys.max())+int(ys.min())-height-2*pad_y)<height*.1)
-        if grounded:
-            frame=samples.frame(t)[py:py+plate.height,px:px+plate.width]
-            fixed=stable.sum()>80 and np.abs(frame-template)[stable].mean()<14
-        # A textured baseplate may contain skin tones near the motion overlay.
-        # Match the flat overlay more specifically on decoded grounded frames.
-        moving=mask(img,ir["moving_structure"]["color"],12 if grounded else 44)
+        moving=mask(img,ir["moving_structure"]["color"])
         if mode=="curtain_cover":
             open_area = 0.041 * math.pi * 123 * 118
             full_area = math.pi * 123 * 118
-            if grounded:
-                full_area=math.pi*130*125
-                open_area=.041*full_area
             val = (moving.sum()-open_area)/(full_area-open_area)
         elif mode=="radial_aperture":
             val=(moving[mid_y].sum()-32)/160
@@ -289,13 +273,25 @@ def audit(video,r):
         cue=ir.get("flow_cue")
         if cue:
             positions=[]
+            lanes=[]
             for p in (.1,.5,.9):
-                img=canonical_frame(cue["start_frac"]+p*(cue["end_frac"]-cue["start_frac"]))
-                ys=np.where(mask(img[:,625:655],"#FF39E2"))[0]
-                positions.append(float(np.median(ys)) if len(ys) else 999)
+                img=samples.frame(cue["start_frac"]+p*(cue["end_frac"]-cue["start_frac"]))
+                centers=[]
+                for x in (612,640,668):
+                    ys=np.where(mask(img[235:485,x-8:x+9],"#FF39E2"))[0]
+                    centers.append(float(np.median(ys))+235 if len(ys)>10 else None)
+                lanes.append(centers)
+                positions.append(float(np.median(centers)) if None not in centers else 999)
             a,b,c=positions
             passed=(a>395 and a>b>c and c<320) if cue["direction"]=="forward" else (a<b and c<b<=360 and abs(a-c)<25)
-            rows.append(dict(id="valve_flow",passed=bool(passed),positions=positions))
+            for start,middle,end in zip(*lanes):
+                if None in (start,middle,end):
+                    passed=False
+                elif cue["direction"]=="forward":
+                    passed &= start>middle>end and start>375 and end<325
+                else:
+                    passed &= start<middle and end<middle<=360
+            rows.append(dict(id="valve_flow",passed=bool(passed),positions=positions,lane_positions=lanes))
         return dict(passed=all(row["passed"] for row in rows),events=rows)
     finally:
         samples.cap.release()

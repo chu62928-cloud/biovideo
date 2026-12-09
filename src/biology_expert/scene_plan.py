@@ -1044,6 +1044,13 @@ def _grade_plan_audit(response):
             "minor_notes": notes}
 
 
+AUTO_TEACHING_ROUTE = """For a goal that asks for both a visible phenomenon and its internal cause,
+select no single primary archetype. Start with one 4-5 second contextual natural_motion observation,
+then use one or two registered diagrams to explain the causal mechanism. For a purely internal
+mechanism use deterministic diagrams throughout. Choose a natural-only lesson only when the goal
+is solely an external observation. For each change of modality or biological scale, declare
+observable_contract.transition with kind=view_change, the specific allowed change and a brief cue
+visible at the cut. Show the same biological condition across the change of representation."""
 NATURAL_PLAN_PROMPT="""Direct a continuous natural-video lesson grounded in the supplied frozen facts and their scope.
 Use natural_motion for every shot with modality_route GENERATIVE_VISUAL, view_mode natural and visual_scale macro_organism.
 Return JSON {entity_style_guide:[{entity,geometry,color}],scenes:[{title,design,duration,modality_route,archetype,
@@ -1214,22 +1221,29 @@ no dependency is needed."""
     if duration_range is not None:
         timing["duration_range"] = duration_range
     primary = None
+    mixed_observation=False
     if task.get("engine") == "v6" and not require_mixed:
-        selected = ask("lesson_archetype", "Choose ONE registered archetype if it can show the requested observable goal throughout the lesson. Consider timed auxiliary cues and explanatory captions for supporting facts. Return {archetype:name_or_null,reason:string}. Select natural_motion for a natural observation and null for mixed mechanisms. Honor the requested render_strategy. For grounded_schematic prefer a parameterized mechanism on a recognizable anatomical baseplate; plan geometry and colors around the actual anatomy. For natural_motion plan continuous physical action without drawn labels or added indicators.", {"request":task["request"],"capabilities":manifest,"render_strategy":task.get("render_strategy","auto")})
+        selected = ask("lesson_archetype", "Choose ONE registered archetype if it can show the requested observable goal throughout the lesson. Consider timed auxiliary cues and explanatory captions for supporting facts. Return {archetype:name_or_null,observation_plus_internal_mechanism:boolean,reason:string}. Select null for mixed mechanisms, including when the observation alone fits natural_motion. Honor the requested render_strategy. For grounded_schematic prefer a parameterized mechanism in a pure 2D textbook cross-section. For natural_motion plan continuous physical action without drawn labels or added indicators." + (AUTO_TEACHING_ROUTE if task.get("render_strategy","auto")=="auto" else ""), {"request":task["request"],"capabilities":manifest,"render_strategy":task.get("render_strategy","auto")})
         primary = selected.get("archetype")
         if primary is not None and primary not in manifest:
             raise ValueError("Unknown primary lesson archetype")
         strategy=task.get("render_strategy","auto")
+        mixed_observation=(strategy=="auto" and selected.get("observation_plus_internal_mechanism") is True)
+        if mixed_observation:
+            primary=None
         if strategy=="natural_motion":
             primary="natural_motion"
         elif strategy=="grounded_schematic" and primary in (None,"natural_motion"):
             primary=None
-            prompt+=" Use a registered schematic plugin with a grounded anatomical baseplate when available."
+            prompt+=" Use a registered schematic plugin with a 2D textbook cross-section."
         if primary=="natural_motion":
             timing["max_generative_scenes"]={n:min(n,limits["wan_i2v_limit"]-1,limits["wan_t2i_limit"]) for n in allowed_counts}
             prompt=NATURAL_PLAN_PROMPT
         elif primary:
             prompt+=f" The director selected {primary}. Prefer this registered diagram for the lesson. Keep framing, materials and geometry consistent."
+    auto_route=task.get("render_strategy","auto")=="auto" and task.get("engine")=="v6"
+    if auto_route:
+        prompt+="\n"+AUTO_TEACHING_ROUTE
     feedback, last_valid_proposal, last_invalid_proposal, previous_hash = None, None, None, None
     scoped = []
     semantic_feedback = None
@@ -1380,6 +1394,19 @@ coherent, explain the dependency in replan_reason.""",
             storyboard = _validate_normalized_plan(normalized, normalizations, facts, task["duration"],
                                                   task["backend"], ceiling, require_mixed=require_mixed, budget_config=limits,
                                                   duration_range=duration_range)
+            if mixed_observation:
+                shots=storyboard["scenes"]
+                if (len(shots) not in (2,3) or shots[0].get("archetype")!="natural_motion"
+                    or not 4<=shots[0]["duration"]<=5 or any(s["modality_route"]!=DIAGRAM for s in shots[1:])):
+                    raise PlanStructureError([dict(scene_id=shots[0]["scene_id"],field="modality_route",
+                        got=[s["modality_route"] for s in shots],expected=AUTO_TEACHING_ROUTE)])
+            if auto_route:
+                for left,right in zip(storyboard["scenes"],storyboard["scenes"][1:]):
+                    if left["modality_route"]!=right["modality_route"]:
+                        transition=right["observable_contract"].get("transition") or {}
+                        if transition.get("kind")!="view_change" or not all(transition.get(k) for k in ("allowed_change","cue")):
+                            raise PlanStructureError([dict(scene_id=right["scene_id"],field="observable_contract.transition",
+                                got=transition,expected="view_change with allowed_change and visible cue at the modality cut")])
             if primary and (primary=="natural_motion" or all(s["modality_route"]==DIAGRAM for s in storyboard["scenes"])):
                 mismatch = [s for s in storyboard["scenes"] if s.get("archetype") != primary]
                 if mismatch:
@@ -1448,7 +1475,7 @@ coherent, explain the dependency in replan_reason.""",
             audit_context["primary_archetype"] = primary
         if morphology_reference:
             audit_context["visual_morphology_reference"] = morphology_reference
-        raw_audit = ask("scene_plan_review", PLAN_AUDIT + "\nCheck each shot against the request spans in fact_sheet.lesson_scope. Check that any depicted onset was requested and the final outcome stays within the endpoint.\n" + SPECIMEN_GUIDANCE + "\n" + VISIBLE_CAPABILITIES + "\nThe continuity_from_scene_id field is a generated-video input frame pointer. An adjacent diagram inherits subject states via entity_states. Evaluate diagram cuts using the prior ending and next opening only. A null generated-video pointer on diagrams is required. When blockers can be fixed locally, include repair_targets:[{issue:1-based blocker index,scene_id,field}] covering each blocker. Choose field exclusively from " + ", ".join(sorted(FIELDS | {"observable_contract." + k for k in CONTRACT})) + ". Only cite frozen claims. Include each dependent field that needs correction. For global replanning omit targets.\nReject unsupported allowed_projection exceptions. Use renderer_evidence when present. Relative width is measured directly on rendered pixels for either backend; it does not require compiler-bound contours.  If a diagram depends on visible branch entry or a shared interface that fits the visible_relations schema, require its declaration; do not accept a visual claim with no measurable relation. A required contact or separation measurement needs compiler-bound contours; flag a conflicting freeform or generated route. Distinguish required scientific relationships from an arbitrary drafting choice. The subject must be recognizable from its identifying landmarks without reading the labels. Flag a route mismatch that prevents the stated teaching goal; request a feasible representation or split complementary goals across shots while retaining every fact. For separately narrated cause and effect, compare causal_links with the claims, captions and actual entity-state times. Flag missing drivers or omitted links for causal steps that need to be visibly distinguished. Evaluate whether recognizable geometry or measurable precision is the teaching objective; require a feasible renderer and explicit route reason." + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
+        raw_audit = ask("scene_plan_review", PLAN_AUDIT + (AUTO_TEACHING_ROUTE if auto_route else "") + "\nCheck each shot against the request spans in fact_sheet.lesson_scope. Check that any depicted onset was requested and the final outcome stays within the endpoint.\n" + SPECIMEN_GUIDANCE + "\n" + VISIBLE_CAPABILITIES + "\nThe continuity_from_scene_id field is a generated-video input frame pointer. An adjacent diagram inherits subject states via entity_states. Evaluate diagram cuts using the prior ending and next opening only. A null generated-video pointer on diagrams is required. When blockers can be fixed locally, include repair_targets:[{issue:1-based blocker index,scene_id,field}] covering each blocker. Choose field exclusively from " + ", ".join(sorted(FIELDS | {"observable_contract." + k for k in CONTRACT})) + ". Only cite frozen claims. Include each dependent field that needs correction. For global replanning omit targets.\nReject unsupported allowed_projection exceptions. Use renderer_evidence when present. Relative width is measured directly on rendered pixels for either backend; it does not require compiler-bound contours.  If a diagram depends on visible branch entry or a shared interface that fits the visible_relations schema, require its declaration; do not accept a visual claim with no measurable relation. A required contact or separation measurement needs compiler-bound contours; flag a conflicting freeform or generated route. Distinguish required scientific relationships from an arbitrary drafting choice. The subject must be recognizable from its identifying landmarks without reading the labels. Flag a route mismatch that prevents the stated teaching goal; request a feasible representation or split complementary goals across shots while retaining every fact. For separately narrated cause and effect, compare causal_links with the claims, captions and actual entity-state times. Flag missing drivers or omitted links for causal steps that need to be visibly distinguished. Evaluate whether recognizable geometry or measurable precision is the teaching objective; require a feasible renderer and explicit route reason." + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
         audit = _grade_plan_audit(raw_audit)
         conflicts = renderer_measurement_conflicts(storyboard)
         if conflicts:

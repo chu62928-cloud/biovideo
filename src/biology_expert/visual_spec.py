@@ -35,6 +35,10 @@ declared shape of actual biological structures."""
 WAN_COLOR_GUIDANCE = """Translate the reference palette into accurate natural color names in
 every positive and negative generation field. Keep the reference hue and relative
 brightness. Do not reproduce literal color codes in generation text."""
+NATURAL_CONTEXT = ("Show the movement in its normal living or environmental context, with visible "
+                   "attachment and surrounding tissue or habitat. Keep the moving boundaries visible. "
+                   "No isolated floating specimen, lettering, arrows or split screen.")
+LOCKED_CAMERA = "Static locked camera, no zoom, no pan, no camera movement."
 MACRO_FRAMING = ("Full-subject medium-wide eye-level view, subject occupying roughly 60% of frame height, "
                  "entire top apex and bottom base well above the lower edge with generous dark margins on all four sides")
 MACRO_EXCLUSIONS = ("camera", "tripod", "photography equipment", "cropped base",
@@ -183,6 +187,9 @@ def visual_prompt_parts(spec, moving, scene=None):
             established += " Locked layers from outside inward: " + layers + "."
         established = material_description(established, True)
     action = " ".join(material_description(spec["single_motion_action"], microscopic).split()) if moving else ""
+    if (scene or {}).get("archetype") == "natural_motion":
+        return ("Naturalistic observational footage.",description,established,action,camera,
+                LOCKED_CAMERA+" "+NATURAL_CONTEXT)
     camera = camera_without_backdrop(camera)
     camera = ". ".join(filter(None, (camera, "Pure dark scientific studio background")))
     style = MICRO_STYLE if microscopic else CLEAN_VISUAL
@@ -200,6 +207,8 @@ def negative_prompt(spec, scene):
                                   for text in spec.get("negative_constraints", [])]
     if microscopic_render(spec, scene):
         clauses[1:1] = MICRO_TEXTURE_EXCLUSIONS
+    elif (scene or {}).get("archetype")=="natural_motion":
+        clauses[1:1]=["floating isolated subject","studio cutout","split screen","arrows"]
     elif macroscopic_render(scene):
         clauses[1:1] = MACRO_EXCLUSIONS
     return ", ".join(clauses)

@@ -9,7 +9,7 @@ from ..code2video_adapter import probe
 from ..diagram_renderer import render_diagram
 from ..parametric_scene import RasterScene
 from ..overlay_composer import ffmpeg
-from .. import natural_motion, baseplate
+from .. import natural_motion
 from ..rigid_sprite import fetch_or_generate_sprite
 from ..scene_critic import critic, l0_check, review_seconds, sample_sheet
 from ..scene_plan import validate_plan
@@ -39,12 +39,6 @@ class LessonServices:
                                ask=lesson.ask,bound_sprites=state["sprites"])
 
     def sprite(self,state,entity,mode,reason):
-        draft=state["draft"]
-        if draft.get("archetype")=="hinge_valve_aperture":
-            ref=draft["spec"]["reference_structure"]
-            if entity!=ref["id"]:
-                raise ValueError("Baseplate entity must match the reference structure ID")
-            return baseplate.fetch(self.lesson,state,ref,mode,reason)
         node = next((n for n in state["draft"].get("spec",{}).get("nodes",[]) if n["id"]==entity),None)
         if not node:
             raise ValueError(f"Unknown draft entity {entity!r}; valid entities are {[n['id'] for n in state['draft'].get('spec',{}).get('nodes',[])]}")
@@ -95,8 +89,6 @@ class LessonServices:
                                         end_s=round(end*scene["duration"],3)))
             measured=review_seconds(measured,scene["duration"]) | {"scheduled_windows_seconds":windows}
         conventions=ArchetypeRegistry().capability_manifest().get(scene.get("archetype"),{}).get("visual_conventions","")
-        if measured and registry.get("has_baseplate"):
-            conventions="Grounded anatomical illustration: the organ must be recognizable without labels. Verify that the moving layer follows the aperture and the reference anatomy stays fixed."
         try:
             report = critic(self.lesson.models,scene,self.facts,sheet,movie,
                             supplement={"visual_conventions":conventions,"decoded_event_measurements":measured},
@@ -177,7 +169,7 @@ def dispatch(lesson,board,facts):
     preflight_env_check(root, lesson.task)
     services = LessonServices(lesson,facts)
     modules = [Path(__file__).with_name("archetypes.py"), *[Path(__file__).parents[1]/name for name in
-               ("natural_motion.py","baseplate.py","flow_chain.py","flow_scene.py","rigid_sprite.py","overlay_composer.py","parametric_scene.py","hinge_valve_aperture.py","spatial_gradient.py","flow_audit.py","scene_critic.py")]]
+               ("natural_motion.py","wan_visual_engine.py","visual_spec.py","flow_chain.py","flow_scene.py","rigid_sprite.py","overlay_composer.py","parametric_scene.py","hinge_valve_aperture.py","spatial_gradient.py","flow_audit.py","scene_critic.py")]]
     runner = LessonHarnessRunner(root,services,lesson.models,registry=registry,
                                  compiler_version=digest([digest(p) for p in modules]))
     result = runner.run()

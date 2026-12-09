@@ -326,7 +326,7 @@ class PhaseModels:
                 raise ValueError("Expected a structured image review")
             return value
 
-        reviewed = purpose in {"sprite_review", "l1_review"}
+        reviewed = purpose in {"sprite_review", "l1_review", "keyframe_review"}
         attempts = 2 if reviewed else 1
         for attempt in range(attempts):
             if attempt:
@@ -336,6 +336,10 @@ class PhaseModels:
                 "reference_sha256": [digest(path) for path in references]}, send)
             try:
                 value = decode(raw)
+                if purpose == "keyframe_review":
+                    flags=("morphology_pass","initial_state_pass","no_embedded_text_pass","spatial_topology_pass")
+                    if any(type(value.get(k)) is not bool for k in flags):
+                        raise ValueError("Return boolean keyframe review fields: "+", ".join(flags))
                 if purpose == "sprite_review":
                     if type(value.get("approved")) is not bool or not isinstance(value.get("reason"),str):
                         raise ValueError("Missing sprite review decision or reason")

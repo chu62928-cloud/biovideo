@@ -70,12 +70,12 @@ The critic receives registered event windows in seconds relative to the scene. C
 
 Particle phases accept a boolean show_arrow, enabled by default. Each species requires a legend event. A labeled aperture shot identifies both its reference and its moving structure. Labeled auxiliary markers appear at the label onset.
 
-## Grounded baseplates and natural motion
+## 二维机制剖面与自然现象镜
 
-A reference structure can bind a Wan-generated baseline illustration. A single independent image review checks recognizability and extracts a normalized aperture rectangle. Reviewed pixels, anchor coordinates and scene contracts bind the candidate identity. The renderer places the illustration in the safe area and transforms the moving layer into that rectangle. L0 compares the outer anatomical band to the source image and measures the moving layer in the aperture. Vector-only historical specifications retain their original canvas.
+开合插件直接绘制组织、固定参照和可动结构。管腔模式在双壁间绘制有厚度的铰链瓣叶，并从成片分别测量三条错时流迹。成对孔隙使用两片弯曲结构围成中央通道，径向孔径使用有放射纹理的外环。遮挡模式保留二维示意。旧的 grounded_schematic 参数仍可选择程序化示意。刚体剪影由 flow_chain 的素材工具管理。
 
-The natural_motion plugin compiles a single movement specification. Its first frame comes from Wan T2I or the verified, clean final frame of the preceding approved natural shot. The opening review binds the image hash for Wan I2V. The generated clip is standardized, captioned and checked for decoded movement before independent L1 review. Natural and diagram shots share the SQLite tool ledger, cut review, assembly and publication gates. The CLI render strategy supports auto, grounded_schematic and natural_motion.
+自然镜从经过审核的文生图首帧或相邻获批自然镜的干净末帧开始。生成与审核共享自然环境、连接关系和固定机位要求。L0 在解码帧的首、中、末三个时间点匹配分布在画面不同位置的特征，估算全局尺度；足够的跨区域内点支持超过 22% 的尺度变化时退回，保留三组比值。特征不足记录为空，逐镜视觉审核继续检查构图和动作。
 
-For a grounded overlay, decoded motion measurement uses a 12-level RGB tolerance around the declared moving-layer color. A similar color on the underlying anatomical illustration otherwise biases the opening measurement. Vector-only shots use their existing palette tolerance. The coverage, direction and background-stability gates still apply.
+自动编排根据教学目标选择路线。对同时要求外部现象和内部成因的课程，导演先安排一个 4–5 秒的自然观察镜，再用一至两个机制图解释成因。切换模态的入镜声明 view_change、允许变化和可见提示。纯内部机制使用程序化示意。两类镜头经过相同的候选、逐镜和跨镜发布门禁。
 
 At a cut, the continuity reviewer sees the last outgoing and first incoming frames in order. The supplementary incoming contact sheet includes the midpoint of each declared state so the reviewer can locate movement within the shot and distinguish it from a jump at the cut.

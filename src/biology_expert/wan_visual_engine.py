@@ -382,7 +382,7 @@ class WanVisualEngine:
 
 def review_keyframe(models, scene, spec, keyframe, *, references=()):
     from .scene_plan import MICRO, infer_visual_scale, locked_layer_palette, scope_entity_style_guide
-    from .visual_spec import MACRO_GUIDANCE, MICRO_GUIDANCE, MORPHOLOGY_FIDELITY
+    from .visual_spec import MACRO_GUIDANCE, MICRO_GUIDANCE, MORPHOLOGY_FIDELITY, NATURAL_CONTEXT
 
     contract = scene["observable_contract"]
     guide = scope_entity_style_guide(scene, scene.get("entity_style_guide", []))
@@ -419,7 +419,8 @@ Context: """ + json.dumps(context, ensure_ascii=False)
     prompt += "\n" + MORPHOLOGY_FIDELITY + (
         " Set morphology_pass = false if the actual image violates that geometry, topology or appearance."
     )
-    prompt += "\n" + FULL_SUBJECT_FRAMING + (
+    natural=scene.get("archetype")=="natural_motion"
+    prompt += "\n" + (NATURAL_CONTEXT if natural else FULL_SUBJECT_FRAMING) + (
         " If an external subject is clipped at the tip, apex, base or a key moving end, "
         "set spatial_topology_pass = false and ask for wider framing."
     )
@@ -430,7 +431,7 @@ Context: """ + json.dumps(context, ensure_ascii=False)
             "alone must not fail morphology when layer boundaries and color identities are clear."
         )
     else:
-        prompt += "\n" + MACRO_GUIDANCE
+        prompt += "\n" + (NATURAL_CONTEXT if natural else MACRO_GUIDANCE)
     if references or getattr(references, "assignments", None):
         from .textbook_figures import reference_guidance
 

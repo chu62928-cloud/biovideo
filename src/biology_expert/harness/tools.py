@@ -132,9 +132,6 @@ class SceneTools:
             code = plugin.compile(draft["spec"],state["contract"],folder,self.runner.services.context(state))
         except LayoutConflict as error:
             return {"ok":False,"error":f"LAYOUT_CONFLICT: {error.details}. Shorten the overflowing label text via update_scene_spec and retry."}
-        if (getattr(getattr(self.runner.services,"lesson",None),"task",{}).get("render_strategy")=="grounded_schematic"
-                and draft["archetype"]=="hinge_valve_aperture" and state["sprites"].get(draft["spec"]["reference_structure"]["id"],{}).get("kind")!="baseplate"):
-            return {"ok":False,"error":"Use manage_sprite with the reference structure ID to bind an approved baseplate."}
         video,report = self.runner.services.render(code,state,folder,plugin)
         cid = self.ledger.bind(sid,fp,Path(video),report)
         return {"ok":bool(report.get("passed")),"candidate_id":cid,"ready_for_l1":bool(report.get("passed")),"report":report}

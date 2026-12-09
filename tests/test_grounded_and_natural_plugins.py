@@ -10,29 +10,22 @@ from biology_expert.harness.production import LessonServices,dispatch
 from biology_expert.overlay_composer import OverlayComposer, ffmpeg
 from biology_expert.state import digest
 from biology_expert.v6_state import save,load
-from test_phase2b_plugins import aperture
+from test_phase2b_plugins import aperture, field
 
 
-def grounded(folder,mode="curtain_cover"):
-    image=Image.new("RGB",(440,320),"#080D15")
-    draw=ImageDraw.Draw(image)
-    draw.ellipse((18,18,422,302),fill="#D49B7D",outline="#EBD091",width=12)
-    for x in range(30,410,12):
-        draw.line((x,80,x+5,240),fill="#855838",width=5)
-    path=folder/"reference.png"
-    image.save(path)
-    asset=dict(kind="baseplate",path=str(path),anchor_box=[.25,.24,.75,.76],sha256=digest(path))
+def cross_section(folder,mode="curtain_cover"):
     ir=aperture(mode)
     ir["transitions"]=ir["transitions"][:1]
     scene=dict(scene_id="demo",duration=2,diagram_labels=[],captions=[],title="Closure")
-    code=hinge.compile_ir(ir,scene,folder,SimpleNamespace(relative=str,bound_sprites={"ref":asset}))
+    code=hinge.compile_ir(ir,scene,folder,SimpleNamespace(relative=str,bound_sprites={}))
     return scene,code
 
 
+@pytest.mark.parametrize("mode",["curtain_cover","radial_aperture","paired_pore"])
 @pytest.mark.parametrize("fault",[None,"reverse","freeze","drift"])
-def test_grounded_end_to_end(tmp_path,fault):
-    scene,code=grounded(tmp_path)
-    assert code.registry["ref_box"]==[530,272,750,438]
+def test_cross_section_end_to_end(tmp_path,fault,mode):
+    scene,code=cross_section(tmp_path,mode)
+    assert code.registry["ref_box"]==[510,235,770,485]
     original=code.image
     if fault=="reverse":
         code.image=lambda t:original(1-t)
@@ -91,11 +84,13 @@ def test_managed_natural_course(tmp_path,monkeypatch,mixed):
             if scene["draft"]:
                 return dict(tool="render_and_check_l0",arguments=dict(scene_id=sid))
             name=scene["contract"]["archetype"]
-            ir=aperture("curtain_cover") if name==hinge.NAME else natural_motion.EXAMPLE | {"continuity_from_previous":not mixed and sid=="b"}
+            ir=field("selective_membrane") if name=="spatial_gradient" else natural_motion.EXAMPLE | {"continuity_from_previous":not mixed and sid=="b"}
             return dict(tool="update_scene_spec",arguments=dict(scene_id=sid,archetype=name,spec=ir))
-    scenes=[dict(scene_id=sid,title="Observation",duration=2,captions=[],archetype=name,
-                 modality_route="PROGRAMMATIC_DIAGRAM" if name==hinge.NAME else "GENERATIVE_VISUAL")
-            for sid,name in (("a",hinge.NAME if mixed else natural_motion.NAME),("b",natural_motion.NAME))]
+    scenes=[dict(scene_id=sid,title="Observation",duration=(5 if sid=="a" else 10) if mixed else 2,captions=[],archetype=name,
+                 modality_route="PROGRAMMATIC_DIAGRAM" if name=="spatial_gradient" else "GENERATIVE_VISUAL")
+            for sid,name in (("a",natural_motion.NAME),("b","spatial_gradient" if mixed else natural_motion.NAME))]
+    if mixed:
+        scenes[1]["observable_contract"]={"transition":dict(kind="view_change",allowed_change="Show the microscopic mechanism",cue="Inside the tissue")}
     board=dict(scenes=scenes)
     save(tmp_path/"storyboard.json",board)
     def stitch(scenes,replacements,assembly):
@@ -103,6 +98,21 @@ def test_managed_natural_course(tmp_path,monkeypatch,mixed):
         paths=[tmp_path/replacements[s["scene_id"]]["video"] for s in scenes]
         out=assembly/"combined.mp4"
         ffmpeg("-y","-i",paths[0],"-i",paths[1],"-filter_complex","[0:v][1:v]concat=n=2:v=1:a=0",out)
+        if mixed:
+            from biology_expert.video_continuity import review_cuts, DIMENSIONS
+            class CutReviewer:
+                def vision(self,purpose,prompt,board,sid,references=()):
+                    assert "Inside the tissue" in prompt and references
+                    from biology_expert.video_continuity import cut_board
+                    # Use the same printed frame identifiers as the physical evidence board.
+                    evidence=sorted(board.parent.glob("frame_*.png"))
+                    numbers=[int(p.stem.split("_")[-1]) for p in evidence]
+                    tags=cut_board(evidence,board.parent/"mock_reader.png",numbers)
+                    return dict(frame_tags=tags,checks={k:dict(status="PASS",before="external observation",
+                                after="declared mechanism view") for k in DIMENSIONS})
+            checked=review_cuts(out,scenes,paths,assembly/"cut",CutReviewer())
+            assert checked["passed"],checked
+            return out,dict(continuity=checked)
         return out,dict(continuity=dict(passed=True))
     lesson=SimpleNamespace(root=tmp_path,task={},ask=None,relative=lambda p:str(p.relative_to(tmp_path)),
                            overlay=OverlayComposer(),wan=Wan(),models=Models(),stitch=stitch)
@@ -117,8 +127,8 @@ def test_managed_natural_course(tmp_path,monkeypatch,mixed):
 
 
 @pytest.mark.parametrize("mode",["radial_aperture","paired_pore","hinged_valve"])
-def test_grounded_modes(tmp_path,mode):
-    scene,code=grounded(tmp_path,mode)
+def test_cross_section_modes(tmp_path,mode):
+    scene,code=cross_section(tmp_path,mode)
     report=hinge.audit(code.render(tmp_path),code.registry)
     assert report["passed"],report
 
@@ -152,13 +162,11 @@ def test_independent_movements_rejected():
         natural_motion.validate(natural_motion.EXAMPLE | {"motion_prompt":"One part bends; meanwhile a second part detaches."})
 
 
-def test_changed_baseplate_rejected(tmp_path):
-    from biology_expert.baseplate import place
-    _,code=grounded(tmp_path)
-    asset=code.registry["baseplate"]
-    Path(asset["path"]).write_bytes(b"changed")
-    with pytest.raises(ValueError,match="bytes changed"):
-        place(asset)
+def test_retired_baseplate_does_not_affect_new_section(tmp_path):
+    scene,code=cross_section(tmp_path)
+    legacy=SimpleNamespace(relative=str,bound_sprites={"ref":{"kind":"baseplate","path":"missing"}})
+    current=hinge.compile_ir(code.registry["ir"],scene,tmp_path,legacy)
+    assert current.image(.5).tobytes()==code.image(.5).tobytes()
 
 
 def test_natural_plugin_controls_route_before_validation():

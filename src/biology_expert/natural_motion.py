@@ -11,6 +11,7 @@ from .ir_fields import ValidationCollector
 from .overlay_composer import ffmpeg
 from .state import digest
 from .v6_state import load, save
+from .visual_spec import NATURAL_CONTEXT, LOCKED_CAMERA
 from .wan_visual_engine import review_keyframe
 
 NAME = "natural_motion"
@@ -18,7 +19,7 @@ EXPECTATIONS = ("cover_and_uncover","cover","uncover","constrict","dilate","bend
 PROMPT = """One continuous, locked-view natural observation, no overlays in source frames.
 Return archetype, subject, view_mode:natural, keyframe_prompt, motion_prompt, opening_state, ending_state,
 continuity_from_previous:boolean, motion_expectation:cover_and_uncover|cover|uncover|constrict|dilate|bend|general_motion.
-Describe one dominant movement in one short sentence. Set continuity_from_previous true to continue an approved shot."""
+Describe one dominant movement in one short sentence. Set continuity_from_previous true to continue an approved natural shot.""" + " " + NATURAL_CONTEXT + " " + LOCKED_CAMERA
 EXAMPLE = dict(archetype=NAME,subject="Flexible stem",view_mode="natural",keyframe_prompt="An upright stem.",
                motion_prompt="The stem slowly bends to one side.",opening_state="Upright",ending_state="Bent",
                continuity_from_previous=False,motion_expectation="bend")
@@ -59,13 +60,15 @@ def compile_ir(ir,scene,folder,ctx):
 
 
 def render(code,state,folder,lesson):
-    scene=state["contract"]
+    scene=state["contract"] | {"archetype":NAME}
     ir=code.ir
     spec=dict(entity_morphology=ir["keyframe_prompt"],single_motion_action=ir["motion_prompt"]+" End in this state: "+ir["ending_state"],
               camera_and_lighting="Fixed viewpoint and even natural light",negative_constraints=["embedded lettering"])
     if not scene.get("observable_contract",{}).get("initial_state"):
         scene=scene | {"observable_contract":scene.get("observable_contract",{}) | {"initial_state":ir["opening_state"]}}
     inherited=ir["continuity_from_previous"]
+    if scene.get("continuity_from_scene_id") and not inherited:
+        raise ValueError("The storyboard requires the adjacent approved final frame; enable continuity_from_previous.")
     previous=state.get("previous_scene_closing_state") or {}
     if inherited:
         if scene.get("continuity_from_scene_id") not in (None,previous.get("scene_id")):
@@ -98,9 +101,33 @@ def render(code,state,folder,lesson):
     return normalized
 
 
+def global_scale(before,after):
+    """Estimate camera scale from features distributed across the field of view."""
+    sift=cv2.SIFT_create(nfeatures=600)
+    a,da=sift.detectAndCompute(before,None)
+    b,db=sift.detectAndCompute(after,None)
+    if da is None or db is None or min(len(da),len(db))<8:
+        return None
+    pairs=cv2.BFMatcher().knnMatch(da,db,k=2)
+    matches=[m for m,n in pairs if m.distance<.72*n.distance]
+    if len(matches)<8:
+        return None
+    src=np.float32([a[m.queryIdx].pt for m in matches])
+    dst=np.float32([b[m.trainIdx].pt for m in matches])
+    matrix,inliers=cv2.estimateAffinePartial2D(src,dst,method=cv2.RANSAC,ransacReprojThreshold=3)
+    if matrix is None:
+        return None
+    support=src[inliers.ravel().astype(bool)]
+    h,w=before.shape
+    if len(support)<8 or len(support)<len(src)*.5 or np.any(np.ptp(support,axis=0)<[w*.45,h*.4]):
+        return None
+    return float(np.hypot(matrix[0,0],matrix[1,0]))
+
+
 def audit(video,registry):
     cap=cv2.VideoCapture(str(video))
     frames=[]
+    camera_samples=[]
     try:
         n=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         for idx in np.linspace(0,max(0,n-1),13).astype(int):
@@ -108,6 +135,11 @@ def audit(video,registry):
             ok,image=cap.read()
             if not ok:
                 return {"passed":False,"reason":"undecodable sample"}
+            if len(frames) in (0,6,12):
+                # The composed natural image occupies the stage between the title and captions.
+                h,w=image.shape[:2]
+                roi=image[int(h*.20):int(h*.83),int(w*.15):int(w*.85)]
+                camera_samples.append(cv2.resize(cv2.cvtColor(roi,cv2.COLOR_BGR2GRAY),(480,240)))
             # Only measure the central subject. Exclude title, state and caption tracks.
             frames.append(cv2.resize(image[190:530,320:960],(160,85)).astype(float)/255)
     finally:
@@ -115,5 +147,12 @@ def audit(video,registry):
     changes=np.abs(np.diff(frames,axis=0)).mean(axis=(1,2,3))
     endpoint=float(np.abs(frames[-1]-frames[0]).mean())
     returns=registry["motion_expectation"]=="cover_and_uncover"
-    return dict(passed=bool(np.sum(changes>.001)>=2 and (returns or endpoint>.001)),
+    estimates=[global_scale(camera_samples[i],camera_samples[j]) for i,j in ((0,1),(1,2),(0,2))]
+    stable=all(scale is None or .78<=scale<=1.22 for scale in estimates)
+    movement=bool(np.sum(changes>.001)>=2 and (returns or endpoint>.001))
+    return dict(passed=stable and movement,
+                events=[dict(id="observable_subject_movement",passed=movement),
+                        dict(id="fixed_camera_scale",passed=stable)],
+                global_scale_ratios=estimates,camera_scale_pass=stable,
+                camera_diagnostic="Global scale drift exceeds 22%; lock camera distance and background." if not stable else None,
                 endpoint_difference=endpoint,adjacent_changes=changes.tolist())
