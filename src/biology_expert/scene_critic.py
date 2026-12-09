@@ -331,6 +331,22 @@ def evidence_conflict(review, tiles, measured):
     return None
 
 
+def review_seconds(value,duration):
+    """Translate registered timing fields, preserving coordinates and measured values."""
+    if isinstance(value,list):
+        return [review_seconds(row,duration) for row in value]
+    if not isinstance(value,dict):
+        return value
+    fields={"start":"start_s","start_frac":"start_s","stop":"end_s","end_frac":"end_s"}
+    result={}
+    for key,item in value.items():
+        if key in fields and type(item) in (float,int):
+            result[fields[key]]=round(item*duration,3)
+        else:
+            result[key]=review_seconds(item,duration)
+    return result
+
+
 def critic(models, scene, facts, sheet, video, purpose="l1_review", supplement=None, *, references=(),
            measurements=None):
     diagram = scene.get("modality_route") == DIAGRAM
@@ -436,7 +452,7 @@ visual encodings do not imply invented measurements. For uncertainty use a local
                    "Use relationships for independently measured painted contour contact/separation; do not infer "
                    "contact from centerline box gaps. A measured pass does not certify readability or timing outside "
                    "the sampled window. Empty or absent observations are unmeasured. "
-                   + json.dumps(measurements, ensure_ascii=False))
+                   + json.dumps(review_seconds(measurements,scene["duration"]), ensure_ascii=False))
     prompt += """
 Inspect morphology, temporal mechanism and cause, annotations, captions and layout in one pass.
 Include findings:[{issue:string,status:open|persistent|introduced|resolved|uncertain,
@@ -447,7 +463,7 @@ requires REVISE. A missing comparison is uncertain. Primary visual_finding is st
     if (Path(video).parent / "object_registry.json").exists():
         registry = json.loads((Path(video).parent / "object_registry.json").read_text())
         route = Path(video).parent / "diagram_pipeline.json"
-        prompt += "\nUse target_ids from the compiled objects and events: " + json.dumps({"archetype":json.loads(route.read_text()).get("pipeline") if route.exists() else None, "objects":registry.get("objects",[]),"events":registry.get("events",[])})
+        prompt += "\nUse target_ids from the compiled objects and events: " + json.dumps({"archetype":json.loads(route.read_text()).get("pipeline") if route.exists() else None, **review_seconds({k:registry.get(k,[]) for k in ("objects","events")},scene["duration"])})
         prompt += (" For rigid subjects, pose, facing, minor leaf shape and shared colors for equivalent edges "
                    "are WARNING only when the teaching relationship remains clear. Set blocking=false. "
                    "Pass if only warnings remain. Unrecognizable subjects, stray background strokes, reversed "

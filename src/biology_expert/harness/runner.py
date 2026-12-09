@@ -144,15 +144,15 @@ class LessonHarnessRunner:
                 return {"ok":False,"error":"STALE_CANDIDATE_IGNORED"}
             if not c["l0_passed"] or not self.intact(c):
                 raise ValueError("Review requires current L0-passed bytes")
-            prior = ledger.db.execute("SELECT * FROM reviews WHERE scene_id=? AND video_sha256=? AND review_stage=?",
-                                      (scene_id,video_sha256,review_stage)).fetchone()
+            prior = ledger.db.execute("SELECT * FROM reviews WHERE scene_id=? AND storyboard_scene_sha256=? AND video_sha256=? AND review_stage=?",
+                                      (scene_id,c["storyboard_scene_sha256"],video_sha256,review_stage)).fetchone()
             if prior and prior["verdict"] not in {verdict,"SERVICE_INTERRUPTED"}:
                 raise ValueError("Conflicting final verdict")
             if prior and prior["verdict"]==verdict and c["l1_verdict"]==verdict:
                 return {"ok":True,"verdict":verdict,"report":json.loads(prior["payload_json"])}
             body = json.dumps(payload)
-            ledger.db.execute("INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,unixepoch())",
-                              (scene_id,video_sha256,review_stage,verdict,body))
+            ledger.db.execute("INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,unixepoch())",
+                              (scene_id,c["storyboard_scene_sha256"],video_sha256,review_stage,verdict,body))
             ledger.db.execute("UPDATE candidates SET l1_verdict=?,l1_report_json=? WHERE candidate_id=?",
                               (verdict,body,c["candidate_id"]))
             status = {"PASS":"APPROVED","REVISE":"REVISE","SERVICE_INTERRUPTED":"PENDING_L1_REVIEW"}[verdict]

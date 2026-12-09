@@ -50,6 +50,10 @@ def test_defaults():
         ir=example(name)
         for k in keys:
             ir.pop(k,None)
+        if name=="spatial_gradient":
+            with pytest.raises(ValueError,match="missing required target"):
+                plugins[name].validate(ir)
+            continue
         normalized=plugins[name].validate(ir)
         for k in keys:
             assert normalized[k]==(None if k=="flow_cue" else [])

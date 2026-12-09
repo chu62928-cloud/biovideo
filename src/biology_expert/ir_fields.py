@@ -65,14 +65,19 @@ class ValidationCollector:
             if key in row:
                 self.add(isinstance(row[key],str) and re.fullmatch("#[0-9a-fA-F]{6}",row[key]),f"{path}.{key}: expected hex RGB")
 
-    def labels(self,ir,ids):
+    def labels(self,ir,ids,required=()):
+        observed=set()
         for path,row in self.rows(ir,"label_events"):
             self.check_fields(row,path,"target_id text start_frac")
             self.check_choice(row,path,"target_id",sorted(ids))
+            if isinstance(row.get("target_id"),str):
+                observed.add(row["target_id"])
             text=row.get("text")
             self.add(isinstance(text,str) and 0<len(text)<=120,f"{path}.text: expected 1-120 characters")
             start=row.get("start_frac")
             self.add(is_fraction(start) and start<1,f"{path}.start_frac={start!r}; expected [0,1)")
+        for target in sorted(set(required)-observed):
+            self.add(False,f"label_events: missing required target {target!r}")
         if isinstance(ir.get("label_events"),list):
             self.add(len(ir["label_events"])<=len(ids),"Too many labels")
 

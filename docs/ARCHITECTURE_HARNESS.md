@@ -63,3 +63,9 @@ The continuous-cover primitive retains an upper rim with a fixed attachment poin
 ## 跨镜继承与返修
 
 制作代理按分镜顺序读取紧邻上镜的获批草稿及末态摘要。存在已声明的新视角、重播或条件切换时按转场契约处理。跨镜审核独立读取实际成片。审核失败记录相邻镜头、目标镜头、检查结果及修订意见，默认修订入镜。SQLite 在同一事务中保存目标候选指纹、切点意见并撤销该镜头的批准；其它镜头保留批准。制作代理选择工具，修订候选重新通过 L0 和 L1 后，系统再次审核全片切点。每个任务默认最多两轮切点返工，重启共享原计数。无膜双区室共享一块连续背景，左右区域用于计数；单区径向扩散、双区净迁移和双向平衡交换各有独立的选择约束。
+
+## L1 review inputs and identity
+
+The critic receives registered event windows in seconds relative to the scene. Compiled registries retain their original normalized coordinates for rendering. Qwen L1 review requests enable thinking with a 512-token budget, including format retries. Sprite reviews keep thinking disabled. The SQLite review key includes the storyboard contract hash, video hash, scene and stage. A byte-identical candidate under the same contract inherits its final L1 report through the normal ingestion path. Interrupted calls remain retryable.
+
+Particle phases accept a boolean show_arrow, enabled by default. Each species requires a legend event. A labeled aperture shot identifies both its reference and its moving structure. Labeled auxiliary markers appear at the label onset.

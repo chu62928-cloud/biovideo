@@ -10,12 +10,12 @@ MODES = ("curtain_cover","radial_aperture","paired_pore","hinged_valve")
 PROMPT = """{archetype:hinge_valve_aperture,mechanism_mode:curtain_cover|radial_aperture|paired_pore|hinged_valve,
 reference_structure:{id,label,color}, moving_structure:{id,label,color}, auxiliary_structures:[{id,label,color,role:actuator|nerve|stimulus|context,side:left|right|top}],
 initial_value:0..1, transitions:[{id,start_frac,end_frac,to_value,active_auxiliary_ids:[]}],
-flow_cue:null or {start_frac,end_frac,direction:forward|reverse_blocked},label_events:[{target_id,text,start_frac}]}.
+flow_cue:null or {start_frac,end_frac,direction:forward|reverse_blocked},label_events:[{target_id,text,start_frac}]}. When labeling, include both the reference and moving structure.
 Use distinct high contrast colors. For curtain_cover 1 means covered; for other modes 1 means open.
 Use curtain_cover for covering/uncovering, radial_aperture for concentric resizing. Preserve reference and moving structure roles across neighboring shots. Place flow cues on an open (forward) or closed (reverse_blocked) hold. Optional static_contrast:true."""
 
 
-def validate(ir):
+def validate(ir,*,labels_required=False):
     c = ValidationCollector()
     ir = dict(auxiliary_structures=[], label_events=[], flow_cue=None) | ir if isinstance(ir,dict) else {}
     c.check_fields(ir,NAME,"archetype mechanism_mode reference_structure moving_structure initial_value transitions",
@@ -38,7 +38,7 @@ def validate(ir):
             side=row["side"]
             c.add(side not in sides,f"{path}.side={side!r} already occupied; available {sorted({'left','right','top'}-sides)}")
             sides.add(side)
-    c.labels(ir,ids)
+    c.labels(ir,ids,ids-aux_ids if labels_required or ir.get("label_events") else ())
     initial=ir.get("initial_value")
     valid_curve=c.add(fraction(initial),f"initial_value={initial!r}; expected [0,1]")
     previous=0
@@ -80,7 +80,7 @@ def state(ir,t):
 
 
 def compile_ir(ir,scene,folder,ctx):
-    validate(ir)
+    validate(ir,labels_required=bool(scene.get("diagram_labels")))
     ref, moving = ir["reference_structure"], ir["moving_structure"]
     objects = [dict(**ref,role="reference",slot=[65,205,390,275],leader=[390,240,520,310]),
                dict(**moving,role="moving",slot=[890,350,1215,420],leader=[890,385,752,365])]
@@ -152,6 +152,10 @@ def draw_frame(draw,r,t):
             y=456-192*p if cue["direction"]=="forward" else 257+96*(1-abs(2*p-1))
             draw.ellipse((632,y-8,648,y+8),fill="#FF39E2")
     for a in ir.get("auxiliary_structures",[]):
+        onset=min((event["start_frac"] for event in ir.get("label_events",[])
+                   if event["target_id"]==a["id"]),default=0)
+        if t<onset:
+            continue
         x,y={"left":(418,460),"right":(865,225),"top":(640,200)}[a["side"]]
         if mode=="curtain_cover" and a["side"]=="right":
             y=385

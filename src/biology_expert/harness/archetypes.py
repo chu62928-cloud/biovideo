@@ -26,6 +26,7 @@ def gradient_example(mode):
                 species=[dict(id="mobile",label="Particles",shape="circle",color="#F3A452",permeant=True,
                               initial_counts=dict(left=8 if exchange else 12,right=8 if exchange else 4),
                               final_counts=dict(left=8,right=8))],
+                label_events=[dict(target_id="mobile",text="Particles",start_frac=0)],
                 phases=[dict(id="motion",start_frac=0,end_frac=1,active_species_ids=["mobile"],
                              process="dynamic_equilibrium" if exchange else "diffuse",
                              net_flux_direction="balanced_zero" if exchange else "left_to_right")])

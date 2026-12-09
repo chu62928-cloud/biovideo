@@ -275,7 +275,10 @@ class PhaseModels:
 
         _require(("DASHSCOPE_API_KEY", "QWEN_BASE_URL", "QWEN_MODEL"))
         model = os.environ["QWEN_MODEL"]
-        identity = digest({"model": model, "enable_thinking": False, "image_sha256": digest(image), "prompt": prompt, "purpose": purpose})
+        thinking = {"enable_thinking":purpose=="l1_review"}
+        if thinking["enable_thinking"]:
+            thinking["thinking_budget"]=512
+        identity = digest({"model": model, **thinking, "image_sha256": digest(image), "prompt": prompt, "purpose": purpose})
         if references:
             identity = digest({"request": identity, "ordered_references": [digest(path) for path in references]})
         cached = self.root / f"vision_{identity}.json"
@@ -295,8 +298,8 @@ class PhaseModels:
                             max_retries=0, timeout=180)
             response = client.chat.completions.create(
                 model=model, messages=[{"role": "user", "content": content}],
-                max_completion_tokens=4096 if purpose == "visual_morphology_reference" else 1600, response_format={"type": "json_object"},
-                extra_body={"enable_thinking": False},
+                max_completion_tokens=4096 if purpose == "visual_morphology_reference" else 1600+thinking.get("thinking_budget",0), response_format={"type": "json_object"},
+                extra_body=thinking,
             )
             (self.root / f"{call_id}_response.json").write_text(
                 response.model_dump_json(indent=2), encoding="utf-8"
@@ -328,7 +331,7 @@ class PhaseModels:
         for attempt in range(attempts):
             if attempt:
                 prompt += "\nCorrect the response fields: " + format_error + ". Return ONLY one valid JSON object matching the required schema, with no prose or markdown fences."
-            raw = self.ledger.call("qwen", purpose, scene, {"requested_model": model, "enable_thinking": False,
+            raw = self.ledger.call("qwen", purpose, scene, {"requested_model": model, **thinking,
                 "request_sha256": identity if not attempt else digest([identity,prompt]), "format_retry": bool(attempt),
                 "reference_sha256": [digest(path) for path in references]}, send)
             try:

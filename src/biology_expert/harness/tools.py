@@ -142,6 +142,13 @@ class SceneTools:
             return {"ok":False,"error":"L0_OR_ARTIFACT_REQUIRED"}
         if candidate.get("l1_verdict") in {"PASS","REVISE"}:
             return {"ok":True,"verdict":candidate["l1_verdict"]}
+        prior=self.ledger.db.execute("""SELECT verdict,payload_json FROM reviews
+            WHERE scene_id=? AND storyboard_scene_sha256=? AND video_sha256=?
+            AND review_stage='l1' AND verdict IN ('PASS','REVISE')""",
+            (sid,candidate["storyboard_scene_sha256"],candidate["video_sha256"])).fetchone()
+        if prior:
+            return self.runner.ingest_review_result(sid,candidate["video_sha256"],"l1",
+                                                  prior["verdict"],json.loads(prior["payload_json"]))
         try:
             report = self.runner.services.review(self.runner.inspect(sid,full=True),candidate)
         except (ConnectionError,TimeoutError) as error:

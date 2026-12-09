@@ -7,11 +7,14 @@ from filelock import FileLock
 from ..state import digest
 from ..v6_state import save
 
-SCHEMA = """
+REVIEW_SCHEMA = """CREATE TABLE IF NOT EXISTS reviews(scene_id TEXT,storyboard_scene_sha256 TEXT,video_sha256 TEXT,review_stage TEXT,verdict TEXT,
+ payload_json TEXT,ingested_at INTEGER,PRIMARY KEY(scene_id,storyboard_scene_sha256,video_sha256,review_stage));"""
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS scenes(
  scene_id TEXT PRIMARY KEY, storyboard_scene_sha256 TEXT NOT NULL, contract TEXT NOT NULL,
  status TEXT NOT NULL, active_candidate_id TEXT, approved_candidate_id TEXT, best_candidate_id TEXT,
- draft TEXT NOT NULL DEFAULT '{}', sprites TEXT NOT NULL DEFAULT '{}', reason TEXT, updated_at INTEGER);
+ draft TEXT NOT NULL DEFAULT '{{}}', sprites TEXT NOT NULL DEFAULT '{{}}', reason TEXT, updated_at INTEGER);
 CREATE TABLE IF NOT EXISTS candidates(
  candidate_id TEXT PRIMARY KEY, scene_id TEXT, storyboard_scene_sha256 TEXT, candidate_fingerprint TEXT,
  attempt_dir TEXT, video_path TEXT, video_sha256 TEXT, l0_passed INTEGER, l0_report_json TEXT,
@@ -19,8 +22,7 @@ CREATE TABLE IF NOT EXISTS candidates(
 CREATE TABLE IF NOT EXISTS cut_repairs(
  scene_id TEXT, fingerprint TEXT, feedback TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(scene_id,fingerprint));
-CREATE TABLE IF NOT EXISTS reviews(scene_id TEXT,video_sha256 TEXT,review_stage TEXT,verdict TEXT,
- payload_json TEXT,ingested_at INTEGER,PRIMARY KEY(scene_id,video_sha256,review_stage));
+{REVIEW_SCHEMA}
 CREATE TABLE IF NOT EXISTS tool_invocations(idempotency_key TEXT PRIMARY KEY,status TEXT,
  result_json TEXT,created_at INTEGER);
 """
@@ -35,6 +37,17 @@ class Ledger:
         self.db.row_factory = sqlite3.Row
         with self.lock:
             self.db.executescript(SCHEMA)
+            if "storyboard_scene_sha256" not in {r["name"] for r in self.db.execute("PRAGMA table_info(reviews)")}:
+                with self.db:
+                    self.db.execute("BEGIN")
+                    self.db.execute("ALTER TABLE reviews RENAME TO legacy_reviews")
+                    self.db.execute(REVIEW_SCHEMA)
+                    self.db.execute("""INSERT OR IGNORE INTO reviews
+                        SELECT r.scene_id,c.storyboard_scene_sha256,r.video_sha256,r.review_stage,
+                               r.verdict,r.payload_json,r.ingested_at FROM legacy_reviews r JOIN candidates c
+                        ON c.scene_id=r.scene_id AND c.video_sha256=r.video_sha256
+                        AND c.l1_verdict=r.verdict AND c.l1_report_json=r.payload_json""")
+                    self.db.execute("DROP TABLE legacy_reviews")
 
     def scene(self, sid):
         row = self.db.execute("SELECT * FROM scenes WHERE scene_id=?", (sid,)).fetchone()

@@ -21,7 +21,7 @@ def aperture(mode):
                 reference_structure=dict(id="ref",label="Reference",color="#408FD0"),
                 moving_structure=dict(id="part",label="Moving part",color="#F29372"),
                 flow_cue=dict(direction="forward",start_frac=.36,end_frac=.64) if mode=="hinged_valve" else None,
-                label_events=[dict(target_id="part",text="Moving part",start_frac=.4)])
+                label_events=[dict(target_id="ref",text="Reference",start_frac=0),dict(target_id="part",text="Moving part",start_frac=.4)])
 
 
 def field(mode):
@@ -40,7 +40,7 @@ def field(mode):
     return dict(archetype=gradient.NAME,field_mode=mode,regions=regions,barrier=dict(id="barrier",label="Boundary",
                 style="semi_permeable" if len(sides)==2 else "none"),species=species,phases=[
                 dict(id="move",start_frac=0,end_frac=1,process=process,active_species_ids=["mobile"],
-                     net_flux_direction=direction)],label_events=[dict(target_id="mobile",text="Mobile",start_frac=.1)])
+                     net_flux_direction=direction)],label_events=[dict(target_id=s["id"],text=s["label"],start_frac=.1) for s in species])
 
 
 def compile_case(mode,folder):

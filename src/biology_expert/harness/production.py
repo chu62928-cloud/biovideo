@@ -10,7 +10,7 @@ from ..diagram_renderer import render_diagram
 from ..parametric_scene import RasterScene
 from ..overlay_composer import ffmpeg
 from ..rigid_sprite import fetch_or_generate_sprite
-from ..scene_critic import critic, l0_check, sample_sheet
+from ..scene_critic import critic, l0_check, review_seconds, sample_sheet
 from ..scene_plan import validate_plan
 from ..state import digest
 from ..textbook_figures import scoped_references
@@ -77,7 +77,7 @@ class LessonServices:
                 if start is not None:
                     windows.append(dict(id=event.get("id"),start_s=round(start*scene["duration"],3),
                                         end_s=round(end*scene["duration"],3)))
-            measured=measured | {"scheduled_windows_seconds":windows}
+            measured=review_seconds(measured,scene["duration"]) | {"scheduled_windows_seconds":windows}
         try:
             report = critic(self.lesson.models,scene,self.facts,sheet,movie,
                             supplement={"visual_conventions":ArchetypeRegistry().capability_manifest().get(scene.get("archetype"),{}).get("visual_conventions",""),"decoded_event_measurements":measured},

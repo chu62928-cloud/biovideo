@@ -19,6 +19,7 @@ def test_format_retry(tmp_path, monkeypatch):
     valid = dict(verdict="PASS", morphology_pass=True, mechanism_pass=True,
                  visual_clarity_pass=True, findings=[], actionable_fix="")
     def call(provider, purpose, scene, metadata, send):
+        assert metadata["enable_thinking"] and metadata["thinking_budget"]==512
         attempts.append(metadata["format_retry"])
         if len(attempts)==2:
             prompt=dict(zip(send.__code__.co_freevars,(cell.cell_contents for cell in send.__closure__)))["prompt"]
@@ -58,6 +59,7 @@ def test_no_membrane_gradient(tmp_path):
     ir = field("selective_membrane")
     ir["barrier"]["style"]="none"
     ir["species"]=ir["species"][:1]
+    ir["label_events"]=ir["label_events"][:1]
     ir["phases"][0]["process"]="diffuse"
     scene=dict(scene_id="free", duration=2,title="Observation",captions=[])
     code=spatial_gradient.compile_ir(ir,scene,tmp_path,SimpleNamespace(relative=str))
@@ -99,7 +101,7 @@ def test_producer_view_preserves_execution_contract(tmp_path):
 
 def test_gradient_long_barrier_label(tmp_path):
     ir=field("selective_membrane")
-    ir["label_events"]=[dict(target_id=ir["barrier"]["id"],text="Selectively permeable membrane",start_frac=0)]
+    ir["label_events"]+=[dict(target_id=ir["barrier"]["id"],text="Selectively permeable membrane",start_frac=0)]
     scene=dict(scene_id="barrier",duration=2,title="Transport",captions=[])
     code=spatial_gradient.compile_ir(ir,scene,tmp_path,SimpleNamespace(relative=str))
     services=LessonServices(SimpleNamespace(root=tmp_path,overlay=OverlayComposer()),{})
@@ -129,6 +131,7 @@ def test_dense_transfer_counted_in_decoded_frames(tmp_path):
     solute=ir["species"][0]
     solute.update(initial_counts={"left":28,"right":4},final_counts={"left":18,"right":14})
     ir["species"]=[solute]
+    ir["label_events"]=ir["label_events"][:1]
     scene=dict(scene_id="dense",duration=2,title="Transfer",captions=[])
     code=spatial_gradient.compile_ir(ir,scene,tmp_path,SimpleNamespace(relative=str))
     report=spatial_gradient.audit(code.render(tmp_path),code.registry)

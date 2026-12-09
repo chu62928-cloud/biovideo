@@ -16,11 +16,11 @@ MODES = ("open_medium","selective_membrane","equilibrium_exchange")
 MODE_GUIDE = ("Use open_medium only for one center region spreading radially outward. "
               "For all left/right net migration use selective_membrane, including continuous media with style none. "
               "For dynamic equilibrium use equilibrium_exchange with equal bidirectional exchange in left and right regions. "
-              "Both two-region modes with style none paint one continuous field. Label this Continuous medium or omit its label.")
+              "Both two-region modes with style none paint one continuous field. Label this Continuous medium or omit its label. The macro net-flux arrow above the field is on by default; set show_arrow: false in phases where the storyboard forbids direction arrows. Label every species in label_events.")
 PROMPT = MODE_GUIDE + "\n" + """{archetype:spatial_gradient,field_mode:open_medium|selective_membrane|equilibrium_exchange,
 regions:[{id,label,side:left|right|center,tint_color}],barrier:{id,label,style:none|permeable|semi_permeable},
 species:[{id,label,color,shape:circle|square|diamond,permeant:boolean,initial_counts:{region_id:int},final_counts:{region_id:int}}],
-phases:[{id,start_frac,end_frac,process:diffuse|osmosis_net_flow|dynamic_equilibrium,active_species_ids:[id],net_flux_direction:left_to_right|right_to_left|outward|balanced_zero}],
+phases:[{id,start_frac,end_frac,show_arrow?:boolean,process:diffuse|osmosis_net_flow|dynamic_equilibrium,active_species_ids:[id],net_flux_direction:left_to_right|right_to_left|outward|balanced_zero}],
 label_events:[{target_id,text,start_frac}]}. open_medium is radial diffusion in one center region. Use selective_membrane for left/right net migration, with barrier style none for a continuous medium and all species permeant. Use equilibrium_exchange for balanced exchange. Particle shapes: circle, square, diamond.
 Use 12-36 particles per species and distinct colors. Transfer then equilibrate in separate shots."""
 
@@ -58,7 +58,8 @@ def validate(ir):
     c.add(0<len(phases)<=12,"phases: expected 1-12 entries")
     previous=0
     for path,row in phases:
-        c.check_fields(row,path,"id start_frac end_frac process active_species_ids net_flux_direction")
+        c.check_fields(row,path,"id start_frac end_frac process active_species_ids net_flux_direction","show_arrow")
+        c.add(type(row.get("show_arrow",True)) is bool,f"{path}.show_arrow: expected boolean")
         previous=c.window(row,path,previous)
         active=row.get("active_species_ids")
         c.add(isinstance(active,list) and active and all(k in species_ids for k in active),f"{path}.active_species_ids={active!r}; expected nonempty IDs from {species_ids}")
@@ -104,7 +105,7 @@ def validate(ir):
                 rgb, background = (bytes.fromhex(color[1:]) for color in colors)
                 contrast = max(abs(a-b) for a,b in zip(rgb,background))
                 c.add(contrast>=75, f"{path}.color and {region_path}.tint_color need channel difference >=75; got {contrast}")
-    c.labels(ir,ids)
+    c.labels(ir,ids,species_ids)
     c.raise_if_any(NAME)
     return ir
 
@@ -125,10 +126,26 @@ def compile_ir(ir,scene,folder,ctx):
     # Reserve both endpoints of every crossing before allocating stationary slots.
     grid=[(32+32*column,244+32*row) for column in range(13) for row in range(8)]
     used={-1:set(),1:set()}
-    rng.shuffle(grid)
-    # Short, separated lanes keep adjacent decoded samples within tracking distance.
-    crossing_slots=sorted(grid,key=lambda slot:slot[0])
-    crossings=iter(crossing_slots)
+    def shuffled_slots(slots):
+        # Deal one slot per column each round to spread sparse populations.
+        columns={}
+        for x,y in slots:
+            columns.setdefault(x,[]).append((x,y))
+        for column in columns.values():
+            rng.shuffle(column)
+        ordered=[]
+        while any(columns.values()):
+            xs=[x for x,column in columns.items() if column]
+            rng.shuffle(xs)
+            # Separate the first pair for sparse populations.
+            if len(xs)>1:
+                low,high=min(xs),max(xs)
+                edges=[low,high]
+                rng.shuffle(edges)
+                xs=edges+[x for x in xs if x not in edges]
+            ordered.extend(columns[x].pop() for x in xs)
+        return iter(ordered)
+    crossings={side:shuffled_slots(grid) for side in (-1,1)}
     exchange_lane=0
     core=sorted(((x,y) for x in range(-5,6) for y in range(-3,4)),
                 key=lambda xy:(xy[0]**2+xy[1]**2,xy))
@@ -157,12 +174,14 @@ def compile_ir(ir,scene,folder,ctx):
                     lane=exchange_lane+(i if side<0 else i-left)*2+(side>0)
                     distance=32+32*(lane//8)
                     y=244+32*(lane%8)
+                    source=target=(distance,y)
                 else:
-                    distance,y=next(crossings)
-                used[side].add((distance,y))
-                used[dest].add((distance,y))
-                start=[640+side*distance,y]
-                end=[640+dest*distance,y]
+                    source=next(crossings[side])
+                    target=next(crossings[dest])
+                used[side].add(source)
+                used[dest].add(target)
+                start=[640+side*source[0],source[1]]
+                end=[640+dest*target[0],target[1]]
             else:
                 start=end=None
             tracks.append(dict(species=s["id"],start=start,end=end,side=side,phase=rng.uniform(0,2*math.pi)))
@@ -170,15 +189,18 @@ def compile_ir(ir,scene,folder,ctx):
     available={}
     for side,occupied in used.items():
         free=[slot for slot in grid if slot not in occupied]
-        # Stratify the first two positions when sparse populations need full-width coverage.
-        outer=next(slot for slot in free if slot[0]>=352)
-        inner=next(slot for slot in free if slot[0]==min(x for x,_ in free))
-        available[side]=iter([outer,inner]+[slot for slot in free if slot not in (outer,inner)])
+        available[side]=shuffled_slots(free)
     for track in tracks:
         if track["start"] is None:
             side=track["side"]
             distance,y=next(available[side])
             track["start"]=track["end"]=[640+side*distance,y]
+    if mode=="selective_membrane":
+        for species in ir["species"]:
+            movers=[tr for tr in tracks if tr["species"]==species["id"] and tr["start"]!=tr["end"]]
+            rng.shuffle(movers)
+            for index,track in enumerate(movers):
+                track.update(transfer_index=index,transfer_count=len(movers))
     geometry=dict(objects=objects,ir=ir,field_mode=mode,tracks=tracks,barrier_x=640,
                   phases=ir["phases"],expected_counts={s["id"]:{"start":s["initial_counts"],"end":s["final_counts"]} for s in ir["species"]},
                   paired_crossings=sum(t["start"][0]<640<t["end"][0] for t in tracks) if mode=="equilibrium_exchange" else 0)
@@ -205,7 +227,7 @@ def draw_frame(draw,r,t):
         for y in range(220,496,24):
             draw.line((640,y,640,y+13),fill="#C6CED6",width=4)
     for p in ir["phases"]:
-        if p["start_frac"]<=t<=p["end_frac"]:
+        if p.get("show_arrow",True) and p["start_frac"]<=t<=p["end_frac"]:
             direction=p["net_flux_direction"]
             active = [s for s in ir["species"] if s["id"] in p["active_species_ids"]]
             if ir["field_mode"]=="selective_membrane" and all(
@@ -232,14 +254,16 @@ def draw_frame(draw,r,t):
                 y=a[1]
             elif ir["field_mode"]!="open_medium" and a==b:
                 envelope=math.sin(math.pi*t)
-                x=a[0]+22*envelope*math.sin(2*math.pi*t+phase)
-                y=a[1]+22*envelope*math.cos(3*math.pi*t+phase)
+                amplitude=7 if ir["field_mode"]=="selective_membrane" else 22
+                x=a[0]+amplitude*envelope*math.sin(2*math.pi*t+phase)
+                y=a[1]+amplitude*envelope*math.cos(3*math.pi*t+phase)
                 x=float(np.clip(x,209 if a[0]<640 else 654,626 if a[0]<640 else 1071))
                 y=float(np.clip(y,234,481))
             else:
                 envelope=math.sin(math.pi*t)
-                x=a[0]+(b[0]-a[0])*p+4*envelope*math.sin(2*math.pi*t+phase)
-                y=a[1]+(b[1]-a[1])*p+4*envelope*math.cos(4*math.pi*t+phase)
+                local=np.clip(p*track["transfer_count"]-track["transfer_index"],0,1) if "transfer_index" in track else p
+                x=a[0]+(b[0]-a[0])*local+4*envelope*math.sin(2*math.pi*t+phase)
+                y=a[1]+(b[1]-a[1])*local+4*envelope*math.cos(4*math.pi*t+phase)
             particle(draw,x,y,s)
 
 
