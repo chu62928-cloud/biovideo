@@ -123,21 +123,18 @@ class LessonServices:
         if outcome["passed"]:
             return outcome
         report = load(self.root/outcome["report"])
-        pairs=list(zip(scenes,scenes[1:]))
+        pairs=[[a["scene_id"],b["scene_id"]] for a,b in zip(scenes,scenes[1:])]
         defects=[]
         for cut in report.get("cuts",[]):
-            if cut.get("status")=="PASS":
+            pair = cut.get("scenes")
+            if cut.get("status") != "REVISE" or pair not in pairs:
                 continue
-            pair=cut.get("scenes")
-            if pair not in [[a["scene_id"],b["scene_id"]] for a,b in pairs]:
-                continue
-            review=cut.get("review") or {}
-            target=review.get("target_scene_id",cut.get("target_scene_id",pair[1]))
-            if target not in pair:
-                continue
-            defects.append(dict(target_scene_id=target,cut_between=pair,
-                                findings=review.get("findings",review.get("checks",{})),
-                                actionable_fix=review.get("fix",review.get("actionable_fix",""))))
+            review = cut.get("review") or {}
+            target = review.get("target_scene_id",cut.get("target_scene_id",pair[1]))
+            fix = (cut.get("indicator_reset") or {}).get("fix") or review.get("fix") or review.get("actionable_fix")
+            if target in pair and isinstance(fix, str) and fix.strip():
+                defects.append(dict(target_scene_id=target,cut_between=pair,
+                                    findings=review.get("findings",review.get("checks",{})),actionable_fix=fix))
         return outcome | {"defects":defects}
 
     def stitch(self,candidates):

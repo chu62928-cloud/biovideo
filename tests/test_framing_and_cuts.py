@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -103,6 +104,49 @@ def test_encoded_boundary_and_fail_closed(cut_media, tmp_path, mode, expected):
     report = review_cuts(movie, scenes, clips, tmp_path/"cuts", Reviewer(), indicators=indicators)
     assert report["cuts"][0]["frames"] == [3, 4]
     assert report["cuts"][0]["status"] == expected and report["passed"] == (expected == "PASS")
+
+
+@pytest.mark.parametrize("bad_attempts", [1, 2, 3])
+def test_cut_format_retry_preserves_candidate_and_repair_budget(cut_media,tmp_path,monkeypatch,bad_attempts):
+    from types import SimpleNamespace
+    from biology_expert.harness.production import LessonServices
+    from biology_expert.state import digest
+    from test_cross_scene_loop_and_gradient import approved_pair
+
+    movie, _, clips = cut_media
+    folder = tmp_path/"cut_review"
+    root = tmp_path/"harness"
+    root.mkdir()
+    fx = approved_pair(root)
+    scenes = [{"scene_id": sid} for sid in ("a","b")]
+    calls = []
+    def vision(purpose,prompt,board,scene,*,references):
+        assert purpose == "cut_continuity"
+        calls.append((digest(board),tuple(references)))
+        if len(calls) > 1:
+            assert "complete JSON cut review" in prompt
+        if len(calls) <= bad_attempts:
+            if len(calls) == 1:
+                raise ValueError("Non-JSON response")
+            return "Unstructured text"
+        tags = [f"{role}-{n}-{digest(folder / f'frame_{n:06}.png')[:5]}"
+                for role,n in (("BEFORE",3),("AFTER",4))]
+        return reviewed() | {"frame_tags":tags,"fix":""}
+
+    def stitch(*args,**kwargs):
+        outcome = review_cuts(movie,scenes,clips,folder,SimpleNamespace(vision=vision))
+        path = root/"cut.json"
+        path.write_text(json.dumps(outcome))
+        return movie, {"continuity":{"passed":outcome["passed"],"report":"cut.json"}}
+
+    services = LessonServices(SimpleNamespace(root=root,stitch=stitch,relative=str),{})
+    monkeypatch.setattr(services,"prepare",lambda _:{"scenes":scenes})
+    fx.continuity = services.continuity
+    result = fx.runner.run()
+    assert result["release_status"] == ("CUT_REVIEW_REQUIRED" if bad_attempts == 3 else "VIDEO_APPROVED")
+    assert len(calls) == min(bad_attempts+1,3) and len(set(calls)) == 1
+    assert fx.runner.ledger.db.execute("SELECT COUNT(*) FROM cut_repairs").fetchone()[0] == 0
+    assert all(fx.runner.ledger.scene(sid)["status"] == "APPROVED" for sid in ("a","b"))
 
 
 def test_symbol_style_persists_without_a_scoped_guide():

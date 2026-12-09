@@ -11,6 +11,7 @@ from .video_continuity import transition_problem
 from .diagram_ir import DIAGRAM_CAPABILITIES, diagram_presentation, plugin_presentation
 from .canvas_geometry import luminance
 from .overlay_composer import condition_label_fits
+from .hinge_valve_aperture import APERTURE_LIMITS
 from .spatial_gradient import FIELD_MODE_RULES
 from .state import digest
 from .relative_width import contract_error as width_error
@@ -1129,9 +1130,7 @@ For spatial_gradient draw two fixed compartments, an optional barrier and one or
 compartments and every species. Show transport by motion of those particles. Keep the compartment geometry fixed.
 """ + FIELD_MODE_RULES + """
 Describe whether a net-flow arrow is visible and its relative size in visual_state prose.
-For hinge_valve_aperture use one fixed reference, one moving mechanism and optional labeled peripheral dots.
-In hinged_valve show flow_cue tracers only during fully open or fully closed stable holds, outside leaflet rotation.
-Any text-labeled flow or pressure cue must be a labeled auxiliary structure. Keep flow_cue itself unlabeled.
+""" + APERTURE_LIMITS + """
 Explain additional physiological causes or consequences through captions,
 condition labels, peripheral cues or the paired natural observation. Preserve every frozen claim ID without promising
 extra nested shapes, deformations or independent moving structures in the compiled panel.
@@ -1150,6 +1149,10 @@ PLUGIN_AUDIT_PROMPT = """Review the current proposal against the frozen claims, 
 Every promised graphic and motion must map to a supported primitive. Supporting claims can be taught in captions,
 condition strips, labeled peripheral dots or the paired observation. Preserve that distinction in repairs. Check
 claim coverage, labels, state windows and caption timing, inherited poses, stable flow holds and declared view changes.
+""" + APERTURE_LIMITS + """
+For hinge_valve_aperture, return REVISE when design, entity_style_guide, visual_state or visible_action promises
+a graphic outside these limits. Keep the supported shapes and move the explanation into captions. Do not ask
+for those graphics in a repair.
 """ + FIELD_MODE_RULES + """
 Never request selective_membrane as an archetype. For PROGRAMMATIC_DIAGRAM, continuity_from_scene_id is null.
 Never return REVISE because continuity_from_scene_id is null on a compiled diagram. Assess continuity using

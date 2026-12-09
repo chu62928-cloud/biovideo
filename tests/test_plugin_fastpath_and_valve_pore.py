@@ -81,6 +81,49 @@ def test_composed_geometry(tmp_path, mode):
     assert report["passed"] and plugin.audit_l0(movie, code.registry)["passed"]
 
 
+@pytest.mark.parametrize("tracer_color", [None, "#C0392B"])
+def test_hinged_valve_tracers_preserve_decoded_open_gap(tmp_path, tracer_color):
+    ir = aperture("hinged_valve")
+    ir["moving_structure"]["color"] = "#8E44AD"
+    ir["transitions"] = [dict(id="open",start_frac=0,end_frac=.5,to_value=1)]
+    ir["flow_cue"].update(start_frac=.5,end_frac=1)
+    if tracer_color:
+        ir["flow_cue"]["color"] = tracer_color
+    hinge.validate(ir)
+    scene = dict(scene_id="valve",duration=3,title="Valve opening",captions=[])
+    code = hinge.compile_ir(ir,scene,tmp_path,SimpleNamespace(relative=str))
+    frame = code.image(.5)
+    assert frame.getpixel((640,456)) == ImageColor.getrgb(tracer_color or hinge.DEFAULT_TRACER_COLOR)
+    assert frame.getpixel((640,446)) == frame.getpixel((639,446))
+    assert frame.getpixel((640,446)) != frame.getpixel((640,444))
+    services = LessonServices(SimpleNamespace(root=tmp_path,overlay=OverlayComposer()),{})
+    movie, report = services.render(code,{"contract":scene},tmp_path,None)
+    measured = hinge.audit(movie,code.registry)
+    opening = next(row for row in measured["events"] if row["id"] == "open")
+    assert opening["measured"][-1] > .90
+    assert report["passed"] and measured["passed"], (report, measured)
+
+
+@pytest.mark.parametrize("color,reason", [("red","#RRGGBB"), ("#8f45ae","channel difference")])
+def test_tracer_color_validation(color, reason):
+    ir = aperture("hinged_valve")
+    ir["moving_structure"]["color"] = "#8E44AD"
+    ir["flow_cue"]["color"] = color
+    with pytest.raises(ValueError, match=reason):
+        hinge.validate(ir)
+
+
+def test_director_auditor_and_registry_agree_on_aperture_limits():
+    plugin = ArchetypeRegistry().plugins[hinge.NAME]
+    for prompt in (plugin.visual_conventions, scene_plan.PLUGIN_PLAN_PROMPT, scene_plan.PLUGIN_AUDIT_PROMPT):
+        assert "Do not promise nested organelles" in prompt
+        assert "particle migration across a wall" in prompt
+        assert "macroscopic net-flow arrow" in prompt
+        assert "Do not add an auxiliary dot as a tracer legend" in prompt
+        assert "paired_pore has a dark opening" in prompt
+    assert "return REVISE when design" in scene_plan.PLUGIN_AUDIT_PROMPT
+
+
 def test_paired_pore_decoded_endpoints(tmp_path):
     ir = aperture("paired_pore")
     ir["reference_structure"]["color"] = "#3E7D4C"

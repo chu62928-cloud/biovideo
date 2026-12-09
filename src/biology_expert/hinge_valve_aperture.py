@@ -1,5 +1,8 @@
 """Opening and closing relative to a fixed anatomical reference."""
 import math
+import re
+
+import cv2
 import numpy as np
 
 from .ir_fields import ValidationCollector
@@ -7,12 +10,24 @@ from .parametric_scene import Samples, check, compile_scene, fraction, identitie
 
 NAME = "hinge_valve_aperture"
 MODES = ("curtain_cover","radial_aperture","paired_pore","hinged_valve")
+DEFAULT_TRACER_COLOR = "#FF39E2"
+TRACER_TRAIL_COLOR = "#B797BA"
+TRACER_LANES = ((612, .08), (640, 0), (668, -.08))
+APERTURE_LIMITS = """hinge_valve_aperture draws one fixed container or pair of walls, one moving assembly in a single
+color and up to three labeled peripheral status dots outside the main frame. Only a white ring signals activation.
+Do not promise nested organelles (including resizing internal compartments), particle migration across a wall,
+or a macroscopic net-flow arrow. Net-flow arrows and arrow_scale belong only to spatial_gradient. Teach upstream
+drivers through captions, the condition strip or labeled peripheral status dots. Keep those drivers out of
+entity_style_guide and visible_action as internal graphics. paired_pore has a dark opening and both curved
+cells share one moving_structure color. hinged_valve flow_cue draws exactly three circular in-lumen tracers
+during a stable hold. Do not add an auxiliary dot as a tracer legend. If the style guide specifies a tracer
+color, carry it into flow_cue.color."""
 PROMPT = """{archetype:hinge_valve_aperture,mechanism_mode:curtain_cover|radial_aperture|paired_pore|hinged_valve,
 reference_structure:{id,label,color}, moving_structure:{id,label,color}, auxiliary_structures:[{id,label,color,role:actuator|nerve|stimulus|context,side:left|right|top}],
 initial_value:0..1, transitions:[{id,start_frac,end_frac,to_value,active_auxiliary_ids:[]}],
-flow_cue:null or {start_frac,end_frac,direction:forward|reverse_blocked},label_events:[{target_id,text,start_frac}]}. When labeling, include both the reference and moving structure.
+flow_cue:null or {start_frac,end_frac,direction:forward|reverse_blocked,color?:#RRGGBB},label_events:[{target_id,text,start_frac}]}. When labeling, include both the reference and moving structure.
 Use active_auxiliary_ids only for active contraction or neural firing, never for a relaxing or resting actuator. Use distinct high contrast colors. For curtain_cover 1 means covered; for other modes 1 means open.
-Use curtain_cover for covering/uncovering, radial_aperture for concentric resizing. Preserve reference and moving structure roles across neighboring shots. Place flow cues on an open (forward) or closed (reverse_blocked) hold. Keep mechanism_mode identical across adjacent shots of this mechanism. In paired_pore use background tissue or pore region as the reference and paired moving cells as the moving structure. Label every auxiliary dot. Use static_contrast:true only with empty transitions."""
+Use curtain_cover for covering/uncovering, radial_aperture for concentric resizing. Preserve reference and moving structure roles across neighboring shots. Place flow cues on an open (forward) or closed (reverse_blocked) hold. Keep mechanism_mode identical across adjacent shots of this mechanism. In paired_pore use background tissue or pore region as the reference and paired moving cells as the moving structure. Label every auxiliary dot. Use static_contrast:true only with empty transitions. flow_cue.color defaults to #FF39E2 and must differ from the moving structure by at least 75 in one RGB channel.""" + "\n" + APERTURE_LIMITS
 
 
 def validate(ir,*,labels_required=False):
@@ -67,10 +82,18 @@ def validate(ir,*,labels_required=False):
     c.add(changed or ir.get("static_contrast") is True,"Missing observable change")
     cue=ir.get("flow_cue")
     if cue is not None:
-        c.check_fields(cue,"flow_cue","start_frac end_frac direction")
+        c.check_fields(cue,"flow_cue","start_frac end_frac direction","color")
         if isinstance(cue,dict):
             c.add(ir.get("mechanism_mode")=="hinged_valve","flow_cue requires hinged_valve")
             c.check_choice(cue,"flow_cue","direction",("forward","reverse_blocked"))
+            tracer_color = cue.get("color", DEFAULT_TRACER_COLOR)
+            moving = ir.get("moving_structure")
+            moving_color = moving.get("color") if isinstance(moving, dict) else None
+            valid_color = isinstance(tracer_color, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", tracer_color)
+            c.add(valid_color, "flow_cue.color: expected #RRGGBB")
+            if valid_color and isinstance(moving_color, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", moving_color):
+                contrast = max(abs(a-b) for a,b in zip(bytes.fromhex(tracer_color[1:]), bytes.fromhex(moving_color[1:])))
+                c.add(contrast >= 75, f"flow_cue.color: maximum RGB channel difference from moving_structure.color must be >=75; got {contrast}")
             c.window(cue,"flow_cue")
             if valid_curve and isinstance(ir.get("transitions"),list) and len(transitions)==len(ir["transitions"]) and fraction(cue.get("start_frac")) and fraction(cue.get("end_frac")):
                 a,b=cue["start_frac"],cue["end_frac"]
@@ -196,14 +219,15 @@ def draw_mechanism(draw,r,t):
         cue=ir.get("flow_cue")
         if cue and cue["start_frac"]<=t<=cue["end_frac"]:
             progress=(t-cue["start_frac"])/(cue["end_frac"]-cue["start_frac"])
-            for x,lag in ((612,.08),(640,0),(668,-.08)):
+            tracer_color = cue.get("color", DEFAULT_TRACER_COLOR)
+            for x,lag in TRACER_LANES:
                 p=max(0,min(1,progress+lag))
                 forward=cue["direction"]=="forward"
-                y=456-192*p if forward else 257+94*(1-abs(2*p-1))
+                y=456-192*p if forward else 257+80*(1-abs(2*p-1))
                 direction=-1 if forward or p>=.5 else 1
-                draw.line((x,y-direction*20,x,y),fill="#B797BA",width=2)
-                draw.polygon([(x,y+direction*16),(x-6,y+direction*7),(x+6,y+direction*7)],fill="#FF39E2")
-                draw.ellipse((x-8,y-8,x+8,y+8),fill="#FF39E2",outline="white",width=1)
+                draw.line((x,y-direction*20,x,y),fill=TRACER_TRAIL_COLOR,width=2)
+                draw.polygon([(x,y+direction*20),(x-6,y+direction*12),(x+6,y+direction*12)],fill=tracer_color)
+                draw.ellipse((x-8,y-8,x+8,y+8),fill=tracer_color,outline="white",width=1)
 
 
 def draw_auxiliary(draw,r,t):
@@ -232,6 +256,8 @@ def audit(video,r):
     samples=Samples(video)
     ir=r["ir"]
     mode=ir["mechanism_mode"]
+    cue = ir.get("flow_cue")
+    tracer_color = cue.get("color", DEFAULT_TRACER_COLOR) if cue else DEFAULT_TRACER_COLOR
     def measure(t):
         left,top,right,bottom=r["ref_box"]
         pad_x,pad_y=15,10
@@ -261,6 +287,15 @@ def audit(video,r):
             else:
                 val = -1
         else:
+            frame_frac = round(t*(samples.count-1)) / max(1,samples.count-1)
+            if cue and cue["start_frac"] <= frame_frac <= cue["end_frac"]:
+                # Restrict exclusion to the tracer lanes and include blended edge pixels.
+                for x,_ in TRACER_LANES:
+                    col = x-left+pad_x
+                    lane = slice(col-10,col+11)
+                    band = img[:,lane]
+                    traces = mask(band,tracer_color,30) | mask(band,TRACER_TRAIL_COLOR,30)
+                    moving[:,lane] &= ~cv2.dilate(traces.astype(np.uint8), np.ones((5,5),np.uint8)).astype(bool)
             _,ix=np.where(moving)
             mid_x=width//2+pad_x
             left_tip=ix[ix<mid_x]
@@ -286,15 +321,17 @@ def audit(video,r):
             if sign:
                 passed &= (values[-1]-values[0])*sign >= abs(expected[-1]-expected[0])*.55
             rows.append(dict(id=tr["id"],passed=bool(passed),measured=values.tolist()))
-        cue=ir.get("flow_cue")
         if cue:
             positions=[]
             lanes=[]
             for p in (.1,.5,.9):
                 img=samples.frame(cue["start_frac"]+p*(cue["end_frac"]-cue["start_frac"]))
                 centers=[]
-                for x in (612,640,668):
-                    ys=np.where(mask(img[235:485,x-8:x+9],"#FF39E2"))[0]
+                for x,_ in TRACER_LANES:
+                    paint = mask(img[235:485,x-8:x+9],tracer_color)
+                    # The direction marker is shorter vertically than the circle.
+                    circles = cv2.morphologyEx(paint.astype(np.uint8),cv2.MORPH_OPEN,np.ones((10,5),np.uint8))
+                    ys=np.where(circles)[0]
                     centers.append(float(np.median(ys))+235 if len(ys)>10 else None)
                 lanes.append(centers)
                 positions.append(float(np.median(centers)) if None not in centers else 999)

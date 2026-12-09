@@ -44,18 +44,25 @@ def cut_context(scene, side):
             "entities": contract.get("entity_states", {}), "scale": scene.get("visual_scale")}
 
 
-def verdict(review):
+def _check_statuses(review):
     checks = review.get("checks") if isinstance(review, dict) else None
     if not isinstance(checks, dict):
-        return "UNMEASURED"
+        return None
     statuses = []
     for name in DIMENSIONS:
         item = checks.get(name)
-        if not isinstance(item, dict) or item.get("status") not in {"PASS", "FAIL", "ABSENT", "UNCERTAIN"}:
-            return "UNMEASURED"
+        if not isinstance(item, dict) or item.get("status") not in ("PASS", "FAIL", "ABSENT", "UNCERTAIN"):
+            return None
         if not all(isinstance(item.get(k), str) and item[k].strip() for k in ("before", "after")):
-            return "UNMEASURED"
+            return None
         statuses.append(item["status"])
+    return statuses
+
+
+def verdict(review):
+    statuses = _check_statuses(review)
+    if statuses is None:
+        return "UNMEASURED"
     if "FAIL" in statuses:
         return "REVISE" if isinstance(review.get("fix"), str) and review["fix"].strip() else "UNMEASURED"
     if "UNCERTAIN" in statuses or all(s == "ABSENT" for s in statuses):
@@ -93,6 +100,29 @@ def cut_board(images, path, frames):
         draw.text((column*width+4, 6), tag, fill="white", font=font(24))
     board.save(path)
     return tags
+
+
+def _review_cut(models, prompt, board, tags, references):
+    for attempt in range(3):
+        instruction = prompt
+        if attempt:
+            instruction += (
+                f"\nFormat retry {attempt}. Return only the complete JSON cut review: "
+                "{frame_tags:[leftTag,rightTag],checks:{distribution,structure,indicator,transition_cue},fix:string}. "
+                "Each check requires status, before and after. Include a concrete fix for any FAIL. "
+                "Transcribe the two tags in image order and reassess the same cut."
+            )
+        try:
+            review = models.vision("cut_continuity", instruction, board, None, references=references)
+            if not isinstance(review, dict) or review.get("frame_tags") != tags:
+                raise ValueError("Evidence order not verified")
+            statuses = _check_statuses(review)
+            if statuses is None or ("FAIL" in statuses and verdict(review) == "UNMEASURED"):
+                raise ValueError("Incomplete structured cut review")
+            return review
+        except ValueError:
+            if attempt == 2:
+                raise
 
 
 def review_cuts(movie, scenes, clips, folder, models, *, indicators=None):
@@ -163,14 +193,7 @@ needed in the incoming scene. Context: """ + json.dumps(context, ensure_ascii=Fa
                                "disappearing annotation is explained by the visible new lesson cue and its "
                                "subsequent progression. A reset of an unexplained physical state still fails. "
                                "Cite the exact adjacent frames for a discontinuity. Later changes inside a shot are assessed against their corresponding state times and do not by themselves establish a reset at the cut. Report the actual evidence for the transition.")
-                review = models.vision("cut_continuity", prompt, board, None, references=references)
-                if isinstance(review, dict) and "frame_tags" not in review:
-                    review = models.vision("cut_continuity", prompt + "\nThe prior response omitted frame_tags. "
-                                          "Transcribe both tags as the first field, then independently reassess.",
-                                          board, None, references=references)
-                if review.get("frame_tags") != tags:
-                    row.update(review=review, error="Evidence order not verified")
-                    continue
+                review = _review_cut(models, prompt, board, tags, references)
                 row.update(review=review, status=verdict(review))
                 if comparable and transition is None and abs(markers[0]["y"]-markers[1]["y"]) > max(
                         m["height"] for m in markers):
