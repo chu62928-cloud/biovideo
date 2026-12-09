@@ -443,3 +443,10 @@ Three fresh lessons, two scenes each, all scenes reached L0 PASS. Food chain sce
 ## 2026-12-09 — Four closure fixes
 
 Full regression: 470 passed across four shards after updating the previous quota assertion. Runner unchanged. Fresh batch closure-validation-vypi4cd7. Food chain and blink each passed L0 and L1 on both scenes; both cuts require review. The food-chain labels reset at the incoming cut, and the closing indicators disappear as the blink switches to opening. Diffusion produced two L0-pass/L1-revise candidates per scene; review flagged spatial distribution, boundary depiction, visible exchange and labels. All six scenes reached L0; four received L1 approval. No complete release. Known tokens and DeepSeek/Qwen/Wan calls: food 88984 (20/8/0), blink 96925 (14/6/0), diffusion 196396 (31/7/0).
+
+
+## 2026-12-09 — 前向状态继承、跨镜返修与连续介质
+
+基线 c27ab9d，离线并行回归 475 项通过。切点退回只重开报告指向的镜头，持久化失效指纹和返修轮次，重新通过逐镜双审后再审核切点。断点测试验证 L0 后重启只补审、未指责镜头复用。两种无膜双区室共享同一底色和外边框。
+
+空目录批次 cut-validation-db3i2p2j。食物链两镜均双审通过、首次切点审核通过，发布 final_video.mp4，SHA-256 93db91cae3b57b753b75fc950fb418a7af730ffe8528af191ca328451ac8b43d。眨眼与扩散各两镜，均为首镜两次 L0 通过而 L1 退回、次镜双审通过。前者连续无进展停止，后者由代理声明能力缺口。两题发布状态 RESUMABLE。三题实际切点返修次数均为 0。DeepSeek/Qwen/Wan 及已知 Token 分别为食物链 17/8/1 71015、眨眼 25/7/0 175681、扩散 20/5/0 124487。本轮真实运行成片 1/3。

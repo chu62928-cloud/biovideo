@@ -8,9 +8,7 @@ from openai import APIConnectionError, APIStatusError
 from ..code2video_adapter import probe
 from ..diagram_renderer import render_diagram
 from ..parametric_scene import RasterScene
-from ..overlay_composer import ffmpeg, encode_args, font
-from PIL import Image, ImageDraw
-from ..video_continuity import transition_problem
+from ..overlay_composer import ffmpeg
 from ..rigid_sprite import fetch_or_generate_sprite
 from ..scene_critic import critic, l0_check, sample_sheet
 from ..scene_plan import validate_plan
@@ -114,49 +112,22 @@ class LessonServices:
         if outcome["passed"]:
             return outcome
         report = load(self.root/outcome["report"])
-        # Director may add a short narrative cue to the assembly. Source clips stay immutable.
-        revised = list(scenes)
-        changed = False
-        for index,cut in enumerate(report["cuts"],1):
-            if cut.get("status") != "REVISE":
+        pairs=list(zip(scenes,scenes[1:]))
+        defects=[]
+        for cut in report.get("cuts",[]):
+            if cut.get("status")=="PASS":
                 continue
-            scene = scenes[index]
-            proposal = self.lesson.ask("assembly_transition",
-                "Determine whether an explicit English replay, time, condition or view-change cue can "
-                "truthfully explain this cut while keeping the scene content intact. Return "
-                "{transition:{kind,cue,allowed_change}}. kind must be replay, time_jump, condition_change or view_change. cue is viewer-facing English, at most 60 characters. Return {transition:null} if underlying biology "
-                "or subject geometry must change. Cue must be short, explaining what restarts or changes.",
-                {"cut":cut,"outgoing":scenes[index-1],"incoming":scene})
-            cue = proposal.get("transition")
-            if not isinstance(cue,dict) or transition_problem(cue):
-                return outcome
-            sid = scene["scene_id"]
-            directory = folder / ("cue_"+digest([candidates[index]["video_sha256"],cue])[:18])
-            directory.mkdir(exist_ok=True)
-            image = Image.new("RGBA",(1280,720))
-            draw = ImageDraw.Draw(image)
-            face = font(27,True,cue["cue"])
-            box = draw.textbbox((0,0),cue["cue"],font=face)
-            if box[2]>1180:
-                return outcome
-            # Replace only the compact title for the establishing interval. All content stays visible.
-            draw.rectangle((0,0,1280,52),fill=(8,13,21,255))
-            draw.text((640,26),cue["cue"],font=face,anchor="mm",fill="white")
-            image.save(directory/"cue.png")
-            target = directory/"scene.mp4"
-            if not target.exists():
-                ffmpeg("-y","-i",candidates[index]["video_path"],"-i",directory/"cue.png","-filter_complex",
-                       "[0:v][1:v]overlay=enable='lt(t,2)'",*encode_args(),target)
-            if abs(probe(target)["duration"]-scene["duration"])>.12:
-                raise ValueError("Assembly cue altered scene duration")
-            changed = True
-            revised[index] = scene | {"observable_contract":scene["observable_contract"] | {"transition":cue}}
-            replacements[sid] = replacements[sid] | {"video":self.lesson.relative(target),"video_sha256":digest(target)}
-            save(directory/"transition.json",{"source_sha256":candidates[index]["video_sha256"],"transition":cue})
-        if not changed:
-            return outcome
-        self.assembly, info = self.lesson.stitch(revised,replacements=replacements,assembly=folder/"revised")
-        return info["continuity"]
+            pair=cut.get("scenes")
+            if pair not in [[a["scene_id"],b["scene_id"]] for a,b in pairs]:
+                continue
+            review=cut.get("review") or {}
+            target=review.get("target_scene_id",cut.get("target_scene_id",pair[1]))
+            if target not in pair:
+                continue
+            defects.append(dict(target_scene_id=target,cut_between=pair,
+                                findings=review.get("findings",review.get("checks",{})),
+                                actionable_fix=review.get("fix",review.get("actionable_fix",""))))
+        return outcome | {"defects":defects}
 
     def stitch(self,candidates):
         target = self.root/"final_video.mp4"

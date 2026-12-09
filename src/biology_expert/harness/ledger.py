@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS candidates(
  candidate_id TEXT PRIMARY KEY, scene_id TEXT, storyboard_scene_sha256 TEXT, candidate_fingerprint TEXT,
  attempt_dir TEXT, video_path TEXT, video_sha256 TEXT, l0_passed INTEGER, l0_report_json TEXT,
  l1_verdict TEXT, l1_report_json TEXT, created_at INTEGER);
+CREATE TABLE IF NOT EXISTS cut_repairs(
+ scene_id TEXT, fingerprint TEXT, feedback TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(scene_id,fingerprint));
 CREATE TABLE IF NOT EXISTS reviews(scene_id TEXT,video_sha256 TEXT,review_stage TEXT,verdict TEXT,
  payload_json TEXT,ingested_at INTEGER,PRIMARY KEY(scene_id,video_sha256,review_stage));
 CREATE TABLE IF NOT EXISTS tool_invocations(idempotency_key TEXT PRIMARY KEY,status TEXT,
@@ -56,7 +59,24 @@ class Ledger:
 
     def rejected(self,sid):
         return [r[0] for r in self.db.execute("""SELECT DISTINCT candidate_fingerprint FROM candidates
-            WHERE scene_id=? AND (l0_passed=0 OR l1_verdict='REVISE')""",(sid,))]
+            WHERE scene_id=? AND (l0_passed=0 OR l1_verdict='REVISE') UNION SELECT fingerprint FROM cut_repairs WHERE scene_id=?""",(sid,sid))]
+
+    def cut_feedback(self,sid):
+        row=self.db.execute("SELECT feedback FROM cut_repairs WHERE scene_id=? AND resolved=0 ORDER BY rowid DESC LIMIT 1",(sid,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def reopen_cut(self,sid,feedback,limit):
+        with self.lock,self.db:
+            rounds=self.db.execute("SELECT count(*) FROM cut_repairs").fetchone()[0]
+            scene=self.scene(sid)
+            candidate=self.candidate(sid)
+            if rounds>=limit or scene["status"]!="APPROVED" or candidate.get("candidate_id")!=scene["approved_candidate_id"]:
+                return False
+            inserted=self.db.execute("INSERT OR IGNORE INTO cut_repairs(scene_id,fingerprint,feedback) VALUES(?,?,?)",
+                                     (sid,candidate["candidate_fingerprint"],json.dumps(feedback))).rowcount
+            if inserted:
+                self.db.execute("UPDATE scenes SET status='REVISE',approved_candidate_id=NULL,active_candidate_id=NULL WHERE scene_id=?",(sid,))
+            return bool(inserted)
 
     def is_rejected_fingerprint(self,sid,fingerprint):
         return fingerprint in self.rejected(sid)

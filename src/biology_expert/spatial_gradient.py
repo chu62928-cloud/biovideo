@@ -13,7 +13,11 @@ from .parametric_scene import Samples, check, compile_scene, identities, mask, p
 
 NAME = "spatial_gradient"
 MODES = ("open_medium","selective_membrane","equilibrium_exchange")
-PROMPT = """{archetype:spatial_gradient,field_mode:open_medium|selective_membrane|equilibrium_exchange,
+MODE_GUIDE = ("Use open_medium only for one center region spreading radially outward. "
+              "For all left/right net migration use selective_membrane, including continuous media with style none. "
+              "For dynamic equilibrium use equilibrium_exchange with equal bidirectional exchange in left and right regions. "
+              "Both two-region modes with style none paint one continuous field. Label this Continuous medium or omit its label.")
+PROMPT = MODE_GUIDE + "\n" + """{archetype:spatial_gradient,field_mode:open_medium|selective_membrane|equilibrium_exchange,
 regions:[{id,label,side:left|right|center,tint_color}],barrier:{id,label,style:none|permeable|semi_permeable},
 species:[{id,label,color,shape:circle|square|diamond,permeant:boolean,initial_counts:{region_id:int},final_counts:{region_id:int}}],
 phases:[{id,start_frac,end_frac,process:diffuse|osmosis_net_flow|dynamic_equilibrium,active_species_ids:[id],net_flux_direction:left_to_right|right_to_left|outward|balanced_zero}],
@@ -190,13 +194,13 @@ def progress(ir,sid,t):
 def draw_frame(draw,r,t):
     ir=r["ir"]
     free = ir["field_mode"] != "open_medium" and ir["barrier"]["style"] == "none"
-    for obj in r["objects"]:
-        if obj["role"]=="region":
-            draw.rectangle(obj["box"],fill=obj["tint_color"],outline=None if free else "#ACB7C1",width=2)
     if free:
-        draw.rectangle((195,220,1085,495),outline="#ACB7C1",width=2)
-        for y in range(220,496,16):
-            draw.line((640,y,640,y+5),fill="#667380",width=1)
+        left=next(obj for obj in r["objects"] if obj["role"]=="region" and obj["side"]=="left")
+        draw.rectangle((195,220,1085,495),fill=left["tint_color"],outline="#ACB7C1",width=2)
+    else:
+        for obj in r["objects"]:
+            if obj["role"]=="region":
+                draw.rectangle(obj["box"],fill=obj["tint_color"],outline="#ACB7C1",width=2)
     if ir["barrier"]["style"]!="none":
         for y in range(220,496,24):
             draw.line((640,y,640,y+13),fill="#C6CED6",width=4)

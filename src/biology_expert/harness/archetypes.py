@@ -22,7 +22,7 @@ def gradient_example(mode):
     exchange = mode=="equilibrium_exchange"
     return dict(archetype="spatial_gradient",field_mode=mode,
                 regions=[dict(id=k,label=k.title(),side=k,tint_color="#28394A") for k in ("left","right")],
-                barrier=dict(id="divider",label="Boundary",style="none"),
+                barrier=dict(id="divider",label="Continuous medium",style="none"),
                 species=[dict(id="mobile",label="Particles",shape="circle",color="#F3A452",permeant=True,
                               initial_counts=dict(left=8 if exchange else 12,right=8 if exchange else 4),
                               final_counts=dict(left=8,right=8))],
@@ -50,11 +50,11 @@ class ArchetypeRegistry:
 
         conventions = {
             hinge_valve_aperture.NAME: "The curtain canvas has two main layers: a fixed central reference circle and a curved cover. Up to three peripheral indicator dots are supported. Plan and assess these layers; an additional nested anatomical background is outside this canvas. At value=0 the cover retains a visible rim 8-10% of the reference height, attached to the top; its leader stays attached. Radial apertures stay concentric; paired pores and paired valve leaflets remain symmetric about the fixed reference.",
-            spatial_gradient.NAME: "An open_medium has one center region. Choose selective_membrane with left and right regions for individually labeled concentrations or net migration; use barrier style none for free diffusion.",
+            spatial_gradient.NAME: spatial_gradient.MODE_GUIDE,
         }
         for module, summary in (
             (hinge_valve_aperture, "curtain_cover extends a curved cover down from a persistent upper rim and retracts it over a fixed dome. It does not rotate in 3D. radial_aperture scales a concentric opening in a fixed outer ring. paired_pore opens a central gap between symmetric curved sides. hinged_valve rotates paired leaflets inside a two-wall channel for one-way flow."),
-            (spatial_gradient, "open_medium is radial diffusion in one center region. Use selective_membrane for left/right net migration, with barrier style none for a continuous medium and all species permeant. Use equilibrium_exchange for balanced exchange. Particle shapes: circle, square, diamond."),
+            (spatial_gradient, spatial_gradient.MODE_GUIDE),
         ):
             self.register(ArchetypePlugin(module.NAME, summary, module.PROMPT, module.validate, module.compile_ir, module.audit, conventions[module.NAME],examples[module.NAME]))
 

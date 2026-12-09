@@ -13,9 +13,10 @@ from .tools import SceneTools
 
 
 class LessonHarnessRunner:
-    def __init__(self,root,services,models,*,registry=None,compiler_version,max_steps=12):
+    def __init__(self,root,services,models,*,registry=None,compiler_version,max_steps=12,max_cut_repairs=2):
         self.ledger = Ledger(root)
         self.registry = registry or ArchetypeRegistry()
+        self.max_cut_repairs = max_cut_repairs
         self.services = services
         self.compiler_version = compiler_version
         self.tools = SceneTools(self)
@@ -23,6 +24,8 @@ class LessonHarnessRunner:
 
     def inspect(self,sid,*,full=False):
         state = self._execution_state(sid)
+        state["previous_scene_closing_state"]=self.previous_closing_state(sid)
+        state["cut_feedback"]=self.ledger.cut_feedback(sid)
         if full:
             return state
         contract = state["contract"]
@@ -40,6 +43,32 @@ class LessonHarnessRunner:
         state["last_rejected_reports"] = {k:{f:r[f] for f in fields if f in r}
                                           for k,r in state["last_rejected_reports"].items()}
         return state
+
+    def previous_closing_state(self,sid):
+        scenes=load(self.ledger.root/"storyboard.json",{}).get("scenes",[])
+        for previous,current in zip(scenes,scenes[1:]):
+            if current["scene_id"]!=sid:
+                continue
+            prev=previous["scene_id"]
+            candidate=self.ledger.candidate(prev)
+            if not candidate:
+                return None
+            row=self.ledger.scene(prev)
+            if (row["status"]!="APPROVED" or candidate["candidate_id"]!=row["approved_candidate_id"]
+                or row["storyboard_scene_sha256"]!=digest(previous) or not self.intact(candidate)):
+                return None
+            draft=json.loads(row["draft"])
+            spec=draft["spec"]
+            visible={k:spec[k] for k in ("nodes","edges","reference_structure","moving_structure",
+                     "auxiliary_structures","regions","barrier","label_events") if k in spec}
+            if "node_events" in spec:
+                visible["role_labels"]={n["id"]:n["role_label"] for n in spec["nodes"] if n.get("role_label")}
+            if "transitions" in spec:
+                visible["closing_value"]=(spec["transitions"][-1]["to_value"] if spec["transitions"] else spec["initial_value"])
+            if "species" in spec:
+                visible["final_counts"]={v["id"]:v["final_counts"] for v in spec["species"]}
+            return dict(scene_id=prev,archetype=draft["archetype"],approved_spec=spec,visible=visible)
+        return None
 
     def _execution_state(self,sid):
         row = self.ledger.scene(sid)
@@ -128,6 +157,8 @@ class LessonHarnessRunner:
                               (verdict,body,c["candidate_id"]))
             status = {"PASS":"APPROVED","REVISE":"REVISE","SERVICE_INTERRUPTED":"PENDING_L1_REVIEW"}[verdict]
             approved = c["candidate_id"] if verdict=="PASS" else None
+            if approved:
+                ledger.db.execute("UPDATE cut_repairs SET resolved=1 WHERE scene_id=? AND resolved=0",(scene_id,))
             ledger.db.execute("""UPDATE scenes SET status=?,approved_candidate_id=?,
                 best_candidate_id=coalesce(?,best_candidate_id),updated_at=unixepoch() WHERE scene_id=?""",
                 (status,approved,approved,scene_id))
@@ -148,22 +179,34 @@ class LessonHarnessRunner:
             scenes = board["scenes"]
             if not scenes or len({s["scene_id"] for s in scenes})!=len(scenes):
                 raise ValueError("Expected nonempty unique scene sequence")
-            approved = []
-            for scene in scenes:
-                self.ledger.sync(scene)
-                sid = scene["scene_id"]
-                status = self.ledger.scene(sid)["status"]
-                if status in {"PENDING_L1_REVIEW","RENDERED_L0_PASS"}:
-                    self.invoke(sid,"request_l1_review",{"scene_id":sid})
-                if self.ledger.scene(sid)["status"] not in TERMINAL:
-                    self.producer.run(self,sid)
-                candidate = self.ledger.candidate(sid)
-                if self.ledger.scene(sid)["status"]=="APPROVED" and self.intact(candidate):
-                    approved.append(candidate)
-            if len(approved)!=len(scenes):
-                result = {"release_status":"RESUMABLE","release_approved":False}
-            else:
-                result = self.publish(approved)
+            ids=[s["scene_id"] for s in scenes]
+            while True:
+                approved = []
+                for scene in self.services.prepare(self.registry.capability_manifest())["scenes"]:
+                    self.ledger.sync(scene)
+                    sid = scene["scene_id"]
+                    status = self.ledger.scene(sid)["status"]
+                    if status in {"PENDING_L1_REVIEW","RENDERED_L0_PASS"}:
+                        self.invoke(sid,"request_l1_review",{"scene_id":sid})
+                    if self.ledger.scene(sid)["status"] not in TERMINAL:
+                        self.producer.run(self,sid)
+                    candidate = self.ledger.candidate(sid)
+                    if self.ledger.scene(sid)["status"]=="APPROVED" and self.intact(candidate):
+                        approved.append(candidate)
+                if len(approved)!=len(scenes):
+                    result = {"release_status":"RESUMABLE","release_approved":False}
+                    pending={sid:self.ledger.cut_feedback(sid) for sid in ids if self.ledger.cut_feedback(sid)}
+                    if pending:
+                        result["cut_feedback"]=pending
+                    break
+                result=self.publish(approved)
+                cuts=result.get("continuity",{})
+                if result["release_status"]!="CUT_REVIEW_REQUIRED":
+                    break
+                feedback=next(iter(cuts.get("defects",[])),cuts)
+                sid=feedback.get("target_scene_id")
+                if sid not in ids or not self.ledger.reopen_cut(sid,feedback,self.max_cut_repairs):
+                    break
             save(self.ledger.root/"result.json",result)
             return result
 
