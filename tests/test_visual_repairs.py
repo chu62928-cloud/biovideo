@@ -20,7 +20,11 @@ def test_format_retry(tmp_path, monkeypatch):
                  visual_clarity_pass=True, findings=[], actionable_fix="")
     def call(provider, purpose, scene, metadata, send):
         attempts.append(metadata["format_retry"])
-        return json.dumps(valid) if len(attempts)==2 else "invalid"
+        if len(attempts)==2:
+            prompt=dict(zip(send.__code__.co_freevars,(cell.cell_contents for cell in send.__closure__)))["prompt"]
+            assert "actionable_fix" in prompt and "findings" in prompt
+            return json.dumps(valid)
+        return json.dumps({"verdict":"PASS","mechanism_pass":True})
     monkeypatch.setattr(model.ledger, "call", call)
     image = tmp_path/"image.png"
     image.write_bytes(b"mock")
@@ -70,7 +74,17 @@ def test_open_cover_anchor(tmp_path):
     r=code.registry
     moving=r["ir"]["moving_structure"]
     obj=next(o for o in r["objects"] if o["id"]==moving["id"])
-    assert code.image(0).getpixel(tuple(obj["leader"][-2:]))==ImageColor.getrgb(moving["color"])
+    from PIL import Image,ImageDraw
+    line=obj["leader"]
+    assert line==[890,240,690,250]
+    for t in (0,1):
+        canvas=Image.new("RGB",(1280,720))
+        code.frame(ImageDraw.Draw(canvas),r,t)
+        assert code.image(t).getpixel(tuple(line[-2:]))==ImageColor.getrgb(moving["color"])
+        assert canvas.getpixel(tuple(line[-2:]))==ImageColor.getrgb(moving["color"])
+        for x in range(line[2],line[0]+1):
+            y=round(line[3]+(line[1]-line[3])*(x-line[2])/(line[0]-line[2]))
+            assert canvas.getpixel((x,y))!=ImageColor.getrgb(r["ir"]["reference_structure"]["color"])
 
 
 def test_producer_view_preserves_execution_contract(tmp_path):
@@ -98,6 +112,7 @@ def test_conventions_reach_independent_review(tmp_path,monkeypatch):
     from biology_expert.harness.archetypes import ArchetypeRegistry
     captured={}
     def critic(*args,supplement,**kwargs):
+        assert "evidence_checklist" not in args[1]
         captured.update(supplement)
         return {"verdict":"PASS"}
     monkeypatch.setattr(production,"critic",critic)
@@ -105,7 +120,7 @@ def test_conventions_reach_independent_review(tmp_path,monkeypatch):
     monkeypatch.setattr(production,"scoped_references",lambda *_:[])
     services=LessonServices(SimpleNamespace(root=tmp_path,models=None,morphology_report={}),{})
     for name,plugin in ArchetypeRegistry().capability_manifest().items():
-        services.review({"contract":{"archetype":name}},{"video_path":str(tmp_path/"v.mp4"),"l0_report_json":'{"metrics":{}}'})
+        services.review({"contract":{"archetype":name,"evidence_checklist":["long quotation"]}},{"video_path":str(tmp_path/"v.mp4"),"l0_report_json":'{"metrics":{}}'})
         assert captured["visual_conventions"]==plugin["visual_conventions"] and plugin["visual_conventions"]
 
 
@@ -121,3 +136,27 @@ def test_dense_transfer_counted_in_decoded_frames(tmp_path):
     solute["color"]=ir["regions"][0]["tint_color"]
     with pytest.raises(ValueError,match="difference"):
         spatial_gradient.validate(ir)
+
+
+def test_equilibrium_coverage_and_motion(tmp_path):
+    import numpy as np
+    from scipy.optimize import linear_sum_assignment
+    import cv2
+    from biology_expert.parametric_scene import mask
+    plugin,_,code=compile_case("equilibrium_exchange",tmp_path)
+    r=code.registry
+    assert r["paired_crossings"]==2
+    frames=[]
+    for t in (0,.33,.66,1):
+        img=np.asarray(code.image(t))[:,:,::-1].copy()[220:496,195:1086]
+        binary=mask(img,r["ir"]["species"][0]["color"]).astype("uint8")
+        _,_,stats,centers=cv2.connectedComponentsWithStats(binary)
+        points=centers[1:][stats[1:,cv2.CC_STAT_AREA]>=35]
+        if t in (0,1):
+            for chamber in (points[points[:,0]<445],points[points[:,0]>=445]):
+                assert np.ptp(chamber[:,0])>=.6*445
+        frames.append(points)
+    for a,b in zip(frames,frames[1:]):
+        dist=np.linalg.norm(a[:,None]-b,axis=2)
+        assert dist[linear_sum_assignment(dist)].mean()>=10
+    assert plugin.audit_l0(code.render(tmp_path),r)["passed"]

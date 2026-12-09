@@ -78,7 +78,14 @@ class RasterScene:
                 continue
             obj = next(row for row in self.registry["objects"] if row["id"] == event["target"])
             if "leader" in obj:
-                draw.line(obj["leader"], fill="#AABBCB", width=2)
+                line=list(obj["leader"])
+                if obj.get("preserve_anchor"):
+                    # Preserve the painted target pixel at the leader tip.
+                    dx,dy=line[0]-line[2],line[1]-line[3]
+                    length=(dx*dx+dy*dy)**.5
+                    line[2]+=round(2*dx/length)
+                    line[3]+=round(2*dy/length)
+                draw.line(line, fill="#AABBCB", width=2)
             if obj["role"] == "species":
                 x = event["box"][0]-12
                 y = event["center"][1]

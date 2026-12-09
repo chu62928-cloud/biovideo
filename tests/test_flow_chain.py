@@ -98,3 +98,27 @@ def test_inherited_pulse_render(tmp_path,monkeypatch):
         positions.append(np.median(xs))
     cap.release()
     assert positions[1]-positions[0]>80
+
+
+def test_context_node_in_rendered_graph(tmp_path,monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from manim import tempconfig
+    from biology_expert.flow_chain import compile_flow
+    from biology_expert.flow_scene import Lesson
+    from PIL import Image
+    monkeypatch.chdir(tmp_path)
+    asset=tmp_path/"fixture.png"
+    Image.new("RGBA",(40,40),"green").save(asset)
+    monkeypatch.setattr("biology_expert.rigid_sprite.fetch_or_generate_sprite",lambda *a,**kw:asset)
+    spec=dict(archetype="flow_chain",nodes=[dict(id=k,entity_name=k,role_label="",visual_kind="organism")
+              for k in ("grass","rabbit","fox")],edges=[{"from":"grass","to":"rabbit","edge_type":"energy",
+              "start_frac":0,"end_frac":1}],node_events=[])
+    code=compile_flow(spec,dict(scene_id="test",duration=2),tmp_path,SimpleNamespace(root=tmp_path,relative=str))
+    registry=json.loads((tmp_path/"object_registry.json").read_text())
+    assert {o["id"] for o in registry["objects"] if o["role"]=="subject"}=={"grass","rabbit","fox"}
+    with tempconfig(dict(media_dir=str(tmp_path),pixel_height=720,pixel_width=1280,frame_rate=24,
+                         disable_caching=True,write_to_movie=True)):
+        scene=Lesson()
+        scene.render()
+        assert audit_flow(scene.renderer.file_writer.movie_file_path,registry)["passed"]

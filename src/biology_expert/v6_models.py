@@ -12,8 +12,8 @@ from .state import digest
 from .transport import http_status, retry_transport
 from .v6_state import load, save
 
-CAPS = {"deepseek": 45, "wan_t2i": 6, "wan_i2v": 4, "qwen": 12}
-QWEN_SCENE_CAPS = {"sprite_review": 6, "width_landmarks": 6, "keyframe_review": 3, "l1_review": 2, "l2_review": 1, "renderer_suitability": 2}
+CAPS = {"deepseek": 45, "wan_t2i": 6, "wan_i2v": 4, "qwen": 16}
+QWEN_SCENE_CAPS = {"sprite_review": 6, "width_landmarks": 6, "keyframe_review": 3, "l1_review": 4, "l2_review": 1, "renderer_suitability": 2}
 
 
 LIMIT_OPTIONS = {
@@ -61,10 +61,10 @@ class CallLedger:
             self.caps[provider] = limits.get(provider + "_limit", self.caps[provider])
         self.qwen_caps = QWEN_SCENE_CAPS | {
             "keyframe_review": limits.get("keyframe_review_limit", 3),
-            "l1_review": limits.get("video_review_limit", 2),
+            "l1_review": limits.get("video_review_limit", QWEN_SCENE_CAPS["l1_review"]),
         }
         self.scene_caps = {"wan_t2i": self.qwen_caps["keyframe_review"],
-                           "wan_i2v": self.qwen_caps["l1_review"]}
+                           "wan_i2v": limits.get("video_review_limit", 2)}
 
     def remaining(self, provider, scene=None, purpose=None):
         rows = [row for row in self.rows if row["provider"] == provider]
@@ -327,7 +327,7 @@ class PhaseModels:
         attempts = 2 if reviewed else 1
         for attempt in range(attempts):
             if attempt:
-                prompt += "\nReturn ONLY one valid JSON object matching the required schema, with no prose or markdown fences."
+                prompt += "\nCorrect the response fields: " + format_error + ". Return ONLY one valid JSON object matching the required schema, with no prose or markdown fences."
             raw = self.ledger.call("qwen", purpose, scene, {"requested_model": model, "enable_thinking": False,
                 "request_sha256": identity if not attempt else digest([identity,prompt]), "format_retry": bool(attempt),
                 "reference_sha256": [digest(path) for path in references]}, send)
@@ -339,12 +339,18 @@ class PhaseModels:
                 if purpose == "l1_review":
                     flags = ("morphology_pass","mechanism_pass",
                              "visual_clarity_pass" if "visual_clarity_pass" in prompt else "no_embedded_text_pass")
-                    if (value.get("verdict") not in ("PASS","UNCERTAIN","REVISE")
-                        or any(type(value.get(k,value.get("return_"+k))) is not bool for k in flags)
-                        or not isinstance(value.get("findings"), list) or "actionable_fix" not in value):
-                        raise ValueError("Missing required visual review fields")
+                    invalid=[key for key in flags if type(value.get(key,value.get("return_"+key))) is not bool]
+                    if value.get("verdict") not in ("PASS","UNCERTAIN","REVISE"):
+                        invalid.append("verdict")
+                    if not isinstance(value.get("findings"),list):
+                        invalid.append("findings")
+                    if "actionable_fix" not in value:
+                        invalid.append("actionable_fix")
+                    if invalid:
+                        raise ValueError("Missing or invalid fields: "+", ".join(invalid))
                 break
-            except ValueError:
+            except ValueError as error:
+                format_error = str(error)
                 if attempt+1 == attempts:
                     raise
         if purpose == "cut_continuity":

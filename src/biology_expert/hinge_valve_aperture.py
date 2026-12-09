@@ -85,13 +85,16 @@ def compile_ir(ir,scene,folder,ctx):
     objects = [dict(**ref,role="reference",slot=[65,205,390,275],leader=[390,240,520,310]),
                dict(**moving,role="moving",slot=[890,350,1215,420],leader=[890,385,752,365])]
     if ir["mechanism_mode"] == "curtain_cover":
-        objects[1]["leader"] = [890,385,670,252]
+        objects[1].update(slot=[890,205,1215,275],leader=[890,240,690,250],preserve_anchor=True)
     slots = {"left":[65,425,390,500],"right":[890,185,1215,260],"top":[450,110,830,172]}
     for a in ir.get("auxiliary_structures",[]):
         anchors = {"left":[390,462,406,460],"right":[890,222,877,225],"top":[640,172,640,188]}
+        if ir["mechanism_mode"]=="curtain_cover":
+            slots["right"]=[890,350,1215,420]
+            anchors["right"]=[890,385,865,385]
         objects.append(a | {"slot":slots[a["side"]],"leader":anchors[a["side"]]})
     geom = dict(objects=objects, ir=ir, mechanism_mode=ir["mechanism_mode"],ref_box=[510,235,770,485],
-                moving_box=[517,242,763,478],transitions=[tr | {"start_s":tr["start_frac"]*scene["duration"],"end_s":tr["end_frac"]*scene["duration"],
+                moving_box=[515,240,765,480],transitions=[tr | {"start_s":tr["start_frac"]*scene["duration"],"end_s":tr["end_frac"]*scene["duration"],
                     "direction":int(np.sign(tr["to_value"]-state(ir,tr["start_frac"])))} for tr in ir["transitions"]])
     result = compile_scene(ir,scene,folder,ctx,geom,draw_frame)
     return result
@@ -150,6 +153,8 @@ def draw_frame(draw,r,t):
             draw.ellipse((632,y-8,648,y+8),fill="#FF39E2")
     for a in ir.get("auxiliary_structures",[]):
         x,y={"left":(418,460),"right":(865,225),"top":(640,200)}[a["side"]]
+        if mode=="curtain_cover" and a["side"]=="right":
+            y=385
         active=any(row["start_frac"]<=t<=row["end_frac"] and a["id"] in row.get("active_auxiliary_ids",[])
                    for row in ir["transitions"])
         draw.ellipse((x-12,y-12,x+12,y+12),fill=a["color"],outline="white" if active else a["color"],width=4)

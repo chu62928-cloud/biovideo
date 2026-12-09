@@ -151,7 +151,7 @@ def test_resume_inherits_configuration_and_preserves_budgets(tmp_path):
     ledger = CallLedger(tmp_path, task["budget"], task["budget_overrides"])
     assert ledger.caps == {"deepseek": 35, "wan_t2i": 6, "wan_i2v": 4, "qwen": 12}
     assert ledger.remaining("qwen", "scene_01", "keyframe_review") == 3
-    assert ledger.remaining("qwen", "scene_01", "l1_review") == 2
+    assert ledger.remaining("qwen", "scene_01", "l1_review") == 4
 
 
 def test_missing_scene_never_qualifies_for_release(tmp_path, monkeypatch):

@@ -32,11 +32,11 @@ def test_batch_errors():
     flow=example("flow_chain")
     flow["initial_state"]="visible"
     flow["edges"][0]["edge_type"]="unknown"
-    flow["nodes"].append(dict(flow["nodes"][0],id="extra"))
+    flow["edges"][0]["to"]="missing"
     cover=example("hinge_valve_aperture")
     cover["auxiliary_structures"]=[dict(id="aux",side="center",label="Cue",color="#123456",role="context")]
     cover["transitions"].append(dict(id="bad",start_frac=.5,end_frac=1,to_value=2))
-    for ir,expected in ((flow,("inside each edges[i]","edge_type","unconnected")),
+    for ir,expected in ((flow,("inside each edges[i]","edge_type","missing")),
                         (cover,("side","overlaps","to_value")),
                         (broken_gradient(),("regions[*].side","process","difference=-4"))):
         with pytest.raises(ValueError) as exc:

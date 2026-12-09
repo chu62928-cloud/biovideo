@@ -121,7 +121,11 @@ def compile_ir(ir,scene,folder,ctx):
     # Reserve both endpoints of every crossing before allocating stationary slots.
     grid=[(32+32*column,244+32*row) for column in range(13) for row in range(8)]
     used={-1:set(),1:set()}
-    crossings=iter(grid)
+    rng.shuffle(grid)
+    # Short, separated lanes keep adjacent decoded samples within tracking distance.
+    crossing_slots=sorted(grid,key=lambda slot:slot[0])
+    crossings=iter(crossing_slots)
+    exchange_lane=0
     core=sorted(((x,y) for x in range(-5,6) for y in range(-3,4)),
                 key=lambda xy:(xy[0]**2+xy[1]**2,xy))
     for k,s in enumerate(ir["species"]):
@@ -130,10 +134,11 @@ def compile_ir(ir,scene,folder,ctx):
         n=sum(counts.values())
         left=counts.get(regions[0]["id"],0)
         new_left=s["final_counts"].get(regions[0]["id"],0)
+        pairs=min(left,4,max(2,left//4)) if mode=="equilibrium_exchange" and s["permeant"] else 0
         for i in range(n):
             side=-1 if i<left else 1
             dest=-1 if i<new_left else 1
-            if mode=="equilibrium_exchange" and s["permeant"] and i in (0,left):
+            if i<pairs or left<=i<left+pairs:
                 dest=-side
             if mode=="open_medium":
                 # Interleave species near the origin and expand the field horizontally.
@@ -143,7 +148,13 @@ def compile_ir(ir,scene,folder,ctx):
                 start=[640+28*x,356+28*y]
                 end=[640+80*x,356+38*y]
             elif side!=dest:
-                distance,y=next(crossings)
+                if pairs:
+                    # Opposite flows use different rows. Offset each paired crossing in time.
+                    lane=exchange_lane+(i if side<0 else i-left)*2+(side>0)
+                    distance=32+32*(lane//8)
+                    y=244+32*(lane%8)
+                else:
+                    distance,y=next(crossings)
                 used[side].add((distance,y))
                 used[dest].add((distance,y))
                 start=[640+side*distance,y]
@@ -151,7 +162,14 @@ def compile_ir(ir,scene,folder,ctx):
             else:
                 start=end=None
             tracks.append(dict(species=s["id"],start=start,end=end,side=side,phase=rng.uniform(0,2*math.pi)))
-    available={side:iter([slot for slot in grid if slot not in occupied]) for side,occupied in used.items()}
+        exchange_lane+=2*pairs
+    available={}
+    for side,occupied in used.items():
+        free=[slot for slot in grid if slot not in occupied]
+        # Stratify the first two positions when sparse populations need full-width coverage.
+        outer=next(slot for slot in free if slot[0]>=352)
+        inner=next(slot for slot in free if slot[0]==min(x for x,_ in free))
+        available[side]=iter([outer,inner]+[slot for slot in free if slot not in (outer,inner)])
     for track in tracks:
         if track["start"] is None:
             side=track["side"]
@@ -202,8 +220,22 @@ def draw_frame(draw,r,t):
                 continue
             a,b=track["start"],track["end"]
             phase=track["phase"]
-            x=a[0]+(b[0]-a[0])*p+4*math.sin(2*math.pi*t+phase)
-            y=a[1]+(b[1]-a[1])*p+4*math.cos(4*math.pi*t+phase)
+            if ir["field_mode"]=="equilibrium_exchange" and a!=b:
+                # Symmetric offsets preserve paired flux; avoid coincident center samples.
+                pair_row=(a[1]-244)//64
+                progress_shifted=p+.12*math.sin(math.pi*p)*(pair_row-1.4)/2
+                x=a[0]+(b[0]-a[0])*progress_shifted
+                y=a[1]
+            elif ir["field_mode"]!="open_medium" and a==b:
+                envelope=math.sin(math.pi*t)
+                x=a[0]+22*envelope*math.sin(2*math.pi*t+phase)
+                y=a[1]+22*envelope*math.cos(3*math.pi*t+phase)
+                x=float(np.clip(x,209 if a[0]<640 else 654,626 if a[0]<640 else 1071))
+                y=float(np.clip(y,234,481))
+            else:
+                envelope=math.sin(math.pi*t)
+                x=a[0]+(b[0]-a[0])*p+4*envelope*math.sin(2*math.pi*t+phase)
+                y=a[1]+(b[1]-a[1])*p+4*envelope*math.cos(4*math.pi*t+phase)
             particle(draw,x,y,s)
 
 

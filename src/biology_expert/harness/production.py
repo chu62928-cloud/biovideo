@@ -63,13 +63,26 @@ class LessonServices:
         return movie,report
 
     def review(self,state,c):
-        scene = state["contract"]
+        scene = {k:v for k,v in state["contract"].items() if k!="evidence_checklist"}
         movie = Path(c["video_path"])
         sheet = movie.parent/"contact_sheet.jpg"
-        sample_sheet(movie,scene | {"review_tile_width":960},sheet)
+        sample_sheet(movie,scene | {"review_tile_width":640},sheet)
+        measured=json.loads(c["l0_report_json"])["metrics"].get("registered_motion")
+        if measured:
+            registry=load(movie.parent/"object_registry.json",{})
+            ir=registry.get("ir",{})
+            timing=[*registry.get("events",[]),*ir.get("transitions",[]),*ir.get("phases",[])]
+            windows=[]
+            for event in timing:
+                start=event.get("start_frac",event.get("start"))
+                end=event.get("end_frac",event.get("stop",1))
+                if start is not None:
+                    windows.append(dict(id=event.get("id"),start_s=round(start*scene["duration"],3),
+                                        end_s=round(end*scene["duration"],3)))
+            measured=measured | {"scheduled_windows_seconds":windows}
         try:
             report = critic(self.lesson.models,scene,self.facts,sheet,movie,
-                            supplement={"visual_conventions":ArchetypeRegistry().capability_manifest().get(scene.get("archetype"),{}).get("visual_conventions",""),"decoded_event_measurements":json.loads(c["l0_report_json"])["metrics"].get("registered_motion")},
+                            supplement={"visual_conventions":ArchetypeRegistry().capability_manifest().get(scene.get("archetype"),{}).get("visual_conventions",""),"decoded_event_measurements":measured},
                             references=scoped_references(scene,self.lesson.morphology_report,self.root))
         except (ValueError,APIConnectionError,APIStatusError) as error:
             return {"verdict":"SERVICE_INTERRUPTED","reason":str(error)[:600]}
