@@ -523,3 +523,15 @@ Final offline regression across four shards: 97 + 152 + 127 + 125 = 501 passed. 
 - 萎蔫与渗透 RESUMABLE。scene_01 5s natural_motion（L0 PASS / L1 PASS，最终 APPROVED）；scene_02 10s spatial_gradient（草稿的迁移方向与两侧计数变化未通过校验，无候选，最终 STOPPED_BUDGET）。跨镜报告 0 份（无切点结论），返修 0 次。deepseek 28 次/159360 Token, qwen 4 次/12502 Token, wan_t2i 1 次/0 Token, wan_i2v 1 次/0 Token/5.0 秒，总 Token 171862。
 
 完整验收记录见 `/root/autodl-tmp/code2biovideo/runs/plugin-aperture-4kyr5xtq/delivery/audit.json`。
+
+## 教材取证范围与 V6 插件规划复测
+
+代码 7b76f86，基线 83db936，批次 `scope-stability-m9_1ow3l`。四组离线回归 [149, 112, 165, 118]，共 544 项通过。runner.py 零改动。
+三题各从独立空目录以自动路由运行一次，时长 15 秒，文本调用上限 75，Qwen 使用 qwen3.8-omni-flash。
+
+- 静脉瓣 RESUMABLE。取证 1 轮动作、1 轮事实审核，冻结事实引用 2 个 OpenStax 章节。同批段落做了 1 次仅范围修订，共 2 次 fact_review。scene_01 8s hinged_valve（L0 FAIL / L1 未送审, L0 FAIL / L1 未送审, L0 FAIL / L1 未送审, L0 PASS / L1 REVISE，最终 STOPPED_BUDGET）；scene_02 7s hinged_valve（L0 PASS / L1 REVISE，最终 STOPPED_BUDGET）。跨镜报告 0 份（无切点结论），返修 0 次。deepseek 36 次/188428 Token, qwen 4 次/27081 Token，总 Token 215509。
+- 气孔 RESUMABLE。取证 1 轮动作、1 轮事实审核，冻结事实引用 2 个 OpenStax 章节和 1 篇随教材检索返回的预收录期刊摘录。scene_01 8s paired_pore（L0 PASS / L1 REVISE, L0 PASS / L1 REVISE, L0 PASS / L1 REVISE, L0 PASS / L1 REVISE，最终 STOPPED_BUDGET）；scene_02 7s paired_pore（L0 PASS / L1 REVISE, L0 PASS / L1 REVISE，最终 STOPPED_BUDGET）。跨镜报告 0 份（无切点结论），返修 0 次。deepseek 33 次/230378 Token, qwen 6 次/52219 Token，总 Token 282597。
+- 萎蔫与渗透 VIDEO_APPROVED。取证 1 轮动作、1 轮事实审核，冻结事实引用 3 个 OpenStax 章节。scene_01 5s natural_motion（L0 PASS / L1 PASS，最终 APPROVED）；scene_02 10s selective_membrane（L0 PASS / L1 PASS, L0 PASS / L1 PASS，最终 APPROVED）。跨镜报告 2 份（scene_01/scene_02:UNMEASURED, scene_01/scene_02:PASS），返修 1 次，首轮审片未返回结构化结果，系统重制入镜后复审通过。deepseek 20 次/79336 Token, qwen 8 次/41971 Token, wan_t2i 1 次/0 Token, wan_i2v 1 次/0 Token/5.0 秒，总 Token 121307。
+  成片 `/root/autodl-tmp/code2biovideo/runs/scope-stability-m9_1ow3l/osmosis/final_video.mp4`，SHA-256 `0c1fe5b26e1cd3b6a2fa2de5e4179a063402628f20c98a0bef4ebdd476a0328b`。
+
+三题均未调用 search_literature。静脉瓣 L1 仍退回示踪与标签呈现，气孔 L1 仍要求原型不具备的嵌套液泡与跨界水粒子。完整验收记录见 `/root/autodl-tmp/code2biovideo/runs/scope-stability-m9_1ow3l/delivery/audit.json`。
