@@ -1,5 +1,9 @@
 """Opening and closing relative to a fixed anatomical reference."""
 import math
+from functools import partial
+import cv2
+from PIL import Image, ImageDraw
+from .baseplate import place
 import numpy as np
 
 from .ir_fields import ValidationCollector
@@ -11,7 +15,7 @@ PROMPT = """{archetype:hinge_valve_aperture,mechanism_mode:curtain_cover|radial_
 reference_structure:{id,label,color}, moving_structure:{id,label,color}, auxiliary_structures:[{id,label,color,role:actuator|nerve|stimulus|context,side:left|right|top}],
 initial_value:0..1, transitions:[{id,start_frac,end_frac,to_value,active_auxiliary_ids:[]}],
 flow_cue:null or {start_frac,end_frac,direction:forward|reverse_blocked},label_events:[{target_id,text,start_frac}]}. When labeling, include both the reference and moving structure.
-Use distinct high contrast colors. For curtain_cover 1 means covered; for other modes 1 means open.
+Use active_auxiliary_ids only for active contraction or neural firing, never for a relaxing or resting actuator. Use distinct high contrast colors. For curtain_cover 1 means covered; for other modes 1 means open.
 Use curtain_cover for covering/uncovering, radial_aperture for concentric resizing. Preserve reference and moving structure roles across neighboring shots. Place flow cues on an open (forward) or closed (reverse_blocked) hold. Optional static_contrast:true."""
 
 
@@ -28,7 +32,12 @@ def validate(ir,*,labels_required=False):
         c.check_fields(row,path,"id label color")
         if isinstance(row,dict):
             c.structure(row,path,ids)
+    colors=set()
     for path,row in c.rows(ir,"auxiliary_structures"):
+        color=row.get("color")
+        if isinstance(color,str):
+            c.add(color.lower() not in colors,f"{path}.color: auxiliary colors must be distinct")
+            colors.add(color.lower())
         c.check_fields(row,path,"id label color role side")
         c.structure(row,path,ids)
         if isinstance(row.get("id"),str):
@@ -96,17 +105,43 @@ def compile_ir(ir,scene,folder,ctx):
     geom = dict(objects=objects, ir=ir, mechanism_mode=ir["mechanism_mode"],ref_box=[510,235,770,485],
                 moving_box=[515,240,765,480],transitions=[tr | {"start_s":tr["start_frac"]*scene["duration"],"end_s":tr["end_frac"]*scene["duration"],
                     "direction":int(np.sign(tr["to_value"]-state(ir,tr["start_frac"])))} for tr in ir["transitions"]])
-    result = compile_scene(ir,scene,folder,ctx,geom,draw_frame)
+    frame=draw_frame
+    plate=getattr(ctx,"bound_sprites",{}).get(ref["id"],{})
+    if plate.get("kind")=="baseplate":
+        image,origin,box=place(plate)
+        x,y,u,v=box
+        geom.update(has_baseplate=True,ref_box=box,baseplate=plate)
+        objects[0]["leader"][-2:]=[x,(y+v)//2]
+        objects[1].update(leader=[890,240,round(x+.62*(u-x)),y+1],preserve_anchor=True)
+        frame=partial(draw_grounded,image=image,origin=origin)
+    result = compile_scene(ir,scene,folder,ctx,geom,frame)
     return result
 
 
+def draw_grounded(draw,r,t,*,image,origin):
+    draw._image.paste(image,origin)
+    x,y,u,v=r["ref_box"]
+    layer=Image.new("RGBA",(1280,720))
+    canonical=r | {"ref_box":[510,235,770,485],"moving_box":[510,235,770,485]}
+    draw_mechanism(ImageDraw.Draw(layer),canonical,t)
+    patch=layer.crop((510,235,770,485)).resize((u-x,v-y),Image.Resampling.LANCZOS)
+    draw._image.paste(patch,(x,y),patch)
+    draw_auxiliary(draw,r,t)
+
+
 def draw_frame(draw,r,t):
+    draw_mechanism(draw,r,t)
+    draw_auxiliary(draw,r,t)
+
+
+def draw_mechanism(draw,r,t):
     ir = r["ir"]
     mode, value = ir["mechanism_mode"], state(ir,t)
     ref, moving = ir["reference_structure"]["color"], ir["moving_structure"]["color"]
     box = r["ref_box"]
     if mode in ("curtain_cover","radial_aperture"):
-        draw.ellipse(box,fill=ref,outline="#F9E7A5",width=5)
+        if not r.get("has_baseplate"):
+            draw.ellipse(box,fill=ref,outline="#F9E7A5",width=5)
         if mode=="curtain_cover":
             # Clip each vertical span to the ellipse and bend the leading margin.
             left, top, right, bottom = r["moving_box"]
@@ -130,7 +165,8 @@ def draw_frame(draw,r,t):
             radius = 16+80*value
             draw.ellipse((640-radius,360-radius,640+radius,360+radius),fill=moving)
     elif mode=="paired_pore":
-        draw.ellipse(box,fill=ref,outline="#F9E7A5",width=5)
+        if not r.get("has_baseplate"):
+            draw.ellipse(box,fill=ref,outline="#F9E7A5",width=5)
         for side in (-1,1):
             pts = []
             for y in range(-94,95,3):
@@ -141,7 +177,7 @@ def draw_frame(draw,r,t):
                 pts.append((640+side*(2+(45*value+45)*arc),360+y))
             draw.polygon(pts,fill=moving)
     else:
-        for x in (510,763):
+        for x in (() if r.get("has_baseplate") else (510,763)):
             draw.rectangle((x,235,x+7,485),fill=ref,outline="#F9E7A5",width=2)
         theta = value*1.39
         for x,sign in ((517,1),(763,-1)):
@@ -151,6 +187,13 @@ def draw_frame(draw,r,t):
             p=(t-cue["start_frac"])/(cue["end_frac"]-cue["start_frac"])
             y=456-192*p if cue["direction"]=="forward" else 257+96*(1-abs(2*p-1))
             draw.ellipse((632,y-8,648,y+8),fill="#FF39E2")
+
+
+
+def draw_auxiliary(draw,r,t):
+    ir=r["ir"]
+    mode=ir["mechanism_mode"]
+    left,top,right,bottom=r["ref_box"]
     for a in ir.get("auxiliary_structures",[]):
         onset=min((event["start_frac"] for event in ir.get("label_events",[])
                    if event["target_id"]==a["id"]),default=0)
@@ -159,6 +202,11 @@ def draw_frame(draw,r,t):
         x,y={"left":(418,460),"right":(865,225),"top":(640,200)}[a["side"]]
         if mode=="curtain_cover" and a["side"]=="right":
             y=385
+        target={"left":(left,(top+bottom)//2),"right":(right,(top+bottom)//2),"top":((left+right)//2,top)}[a["side"]]
+        dx,dy=target[0]-x,target[1]-y
+        length=max(1,math.hypot(dx,dy))
+        for offset in range(12,int(length)-3,10):
+            draw.line((x+dx*offset/length,y+dy*offset/length,x+dx*(offset+4)/length,y+dy*(offset+4)/length),fill="#667785",width=1)
         active=any(row["start_frac"]<=t<=row["end_frac"] and a["id"] in row.get("active_auxiliary_ids",[])
                    for row in ir["transitions"])
         draw.ellipse((x-12,y-12,x+12,y+12),fill=a["color"],outline="white" if active else a["color"],width=4)
@@ -168,10 +216,25 @@ def audit(video,r):
     samples=Samples(video)
     ir=r["ir"]
     mode=ir["mechanism_mode"]
+    grounded=r.get("has_baseplate",False)
+    if grounded:
+        plate,(px,py),box=place(r["baseplate"])
+        template=np.asarray(plate)[:,:,::-1].astype(float)
+        stable=np.max(abs(template-[21,13,8]),axis=2)>30
+        l,a,b,d=box
+        stable[max(0,a-py-4):d-py+4,max(0,l-px-4):b-px+4]=False
+    def canonical_frame(t):
+        frame=samples.frame(t)
+        if not grounded:
+            return frame
+        x,y,u,v=r["ref_box"]
+        normalized=np.zeros_like(frame)
+        normalized[235:485,510:770]=cv2.resize(frame[y:v,x:u],(260,250))
+        return normalized
     def measure(t):
-        left,top,right,bottom=r["ref_box"]
+        left,top,right,bottom=(510,235,770,485) if grounded else r["ref_box"]
         pad_x,pad_y=15,10
-        img=samples.frame(t)[top-pad_y:bottom+pad_y,left-pad_x:right+pad_x]
+        img=canonical_frame(t)[top-pad_y:bottom+pad_y,left-pad_x:right+pad_x]
         width,height=right-left,bottom-top
         mid_y=height//2+pad_y
         ref=mask(img,"#F9E7A5",28)
@@ -179,10 +242,16 @@ def audit(video,r):
         fixed=bool(len(xs) and abs(np.ptp(xs)-width)<=width*.1
                    and abs(int(xs.max())+int(xs.min())-width-2*pad_x)<width*.1
                    and abs(int(ys.max())+int(ys.min())-height-2*pad_y)<height*.1)
+        if grounded:
+            frame=samples.frame(t)[py:py+plate.height,px:px+plate.width]
+            fixed=stable.sum()>80 and np.abs(frame-template)[stable].mean()<14
         moving=mask(img,ir["moving_structure"]["color"])
         if mode=="curtain_cover":
             open_area = 0.041 * math.pi * 123 * 118
             full_area = math.pi * 123 * 118
+            if grounded:
+                full_area=math.pi*130*125
+                open_area=.041*full_area
             val = (moving.sum()-open_area)/(full_area-open_area)
         elif mode=="radial_aperture":
             val=(moving[mid_y].sum()-32)/160
@@ -219,7 +288,7 @@ def audit(video,r):
         if cue:
             positions=[]
             for p in (.1,.5,.9):
-                img=samples.frame(cue["start_frac"]+p*(cue["end_frac"]-cue["start_frac"]))
+                img=canonical_frame(cue["start_frac"]+p*(cue["end_frac"]-cue["start_frac"]))
                 ys=np.where(mask(img[:,625:655],"#FF39E2"))[0]
                 positions.append(float(np.median(ys)) if len(ys) else 999)
             a,b,c=positions

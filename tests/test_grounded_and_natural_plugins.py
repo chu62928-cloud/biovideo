@@ -1,0 +1,169 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image,ImageDraw,ImageChops
+
+from biology_expert import hinge_valve_aperture as hinge, natural_motion
+from biology_expert.harness.archetypes import ArchetypeRegistry
+from biology_expert.harness.production import LessonServices,dispatch
+from biology_expert.overlay_composer import OverlayComposer, ffmpeg
+from biology_expert.state import digest
+from biology_expert.v6_state import save,load
+from test_phase2b_plugins import aperture
+
+
+def grounded(folder,mode="curtain_cover"):
+    image=Image.new("RGB",(440,320),"#080D15")
+    draw=ImageDraw.Draw(image)
+    draw.ellipse((18,18,422,302),fill="#BC9563",outline="#EBD091",width=12)
+    for x in range(30,410,12):
+        draw.line((x,80,x+5,240),fill="#855838",width=5)
+    path=folder/"reference.png"
+    image.save(path)
+    asset=dict(kind="baseplate",path=str(path),anchor_box=[.25,.24,.75,.76],sha256=digest(path))
+    ir=aperture(mode)
+    ir["transitions"]=ir["transitions"][:1]
+    scene=dict(scene_id="demo",duration=2,diagram_labels=[],captions=[],title="Closure")
+    code=hinge.compile_ir(ir,scene,folder,SimpleNamespace(relative=str,bound_sprites={"ref":asset}))
+    return scene,code
+
+
+@pytest.mark.parametrize("fault",[None,"reverse","freeze","drift"])
+def test_grounded_end_to_end(tmp_path,fault):
+    scene,code=grounded(tmp_path)
+    assert code.registry["ref_box"]==[530,272,750,438]
+    original=code.image
+    if fault=="reverse":
+        code.image=lambda t:original(1-t)
+    elif fault=="freeze":
+        code.image=lambda t:original(0)
+    elif fault=="drift":
+        code.image=lambda t:ImageChops.offset(original(t),round(60*t),round(25*t))
+    _,report=LessonServices(SimpleNamespace(root=tmp_path,overlay=OverlayComposer()),{}).render(code,{"contract":scene},tmp_path,None)
+    assert report["passed"]==(fault is None),report
+    if fault=="drift":
+        assert not next(r for r in report["metrics"]["registered_motion"]["events"] if r["id"]=="fixed_reference")["passed"]
+
+
+def test_indicator_identity_and_connection(tmp_path):
+    ir=aperture("curtain_cover")
+    ir["auxiliary_structures"]=[dict(id=k,label=k,role="context",side=k,color="#D43868") for k in ("left","right")]
+    with pytest.raises(ValueError,match="distinct"):
+        hinge.validate(ir)
+    ir["auxiliary_structures"].pop()
+    code=hinge.compile_ir(ir,dict(scene_id="a",duration=2),tmp_path,SimpleNamespace(relative=str))
+    img=code.image(.5)
+    assert (255,255,255) not in img.crop((407,449,429,472)).getdata()
+    assert (102,119,133) in img.crop((435,350,510,460)).getdata()
+
+
+def test_registry_and_gradient_vocabulary():
+    registry=ArchetypeRegistry()
+    for plugin in registry.plugins.values():
+        for example in plugin.example_specs.values():
+            plugin.validate(example)
+    assert len(registry.plugins)==4
+    assert "circle, square or diamond" in registry.plugins["spatial_gradient"].visual_conventions
+    with pytest.raises(ValueError,match="unlabeled"):
+        natural_motion.validate(natural_motion.EXAMPLE | {"keyframe_prompt":"Add labels."})
+
+
+@pytest.mark.parametrize("mixed",[False,True])
+def test_managed_natural_course(tmp_path,monkeypatch,mixed):
+    calls=[]
+    class Wan:
+        def keyframe(self,scene,spec,folder):
+            calls.append("t2i")
+            folder.mkdir()
+            key=folder/"key.png"
+            Image.new("RGB",(640,360),"#BA965B").save(key)
+            return key
+        def motion(self,scene,spec,key,approval,folder):
+            calls.append(("i2v",key.name))
+            raw=folder/"wan_raw.mp4"
+            ffmpeg("-y","-f","lavfi","-i","testsrc2=size=640x360:rate=30","-t","2",raw)
+            return raw
+    class Models:
+        ledger=SimpleNamespace(remaining=lambda *args:20)
+        def ask(self,purpose,prompt,context,sid):
+            scene=context["scene"]
+            if scene["draft"]:
+                return dict(tool="render_and_check_l0",arguments=dict(scene_id=sid))
+            name=scene["contract"]["archetype"]
+            ir=aperture("curtain_cover") if name==hinge.NAME else natural_motion.EXAMPLE | {"continuity_from_previous":not mixed and sid=="b"}
+            return dict(tool="update_scene_spec",arguments=dict(scene_id=sid,archetype=name,spec=ir))
+    scenes=[dict(scene_id=sid,title="Observation",duration=2,captions=[],archetype=name,
+                 modality_route="PROGRAMMATIC_DIAGRAM" if name==hinge.NAME else "GENERATIVE_VISUAL")
+            for sid,name in (("a",hinge.NAME if mixed else natural_motion.NAME),("b",natural_motion.NAME))]
+    board=dict(scenes=scenes)
+    save(tmp_path/"storyboard.json",board)
+    def stitch(scenes,replacements,assembly):
+        assembly.mkdir(exist_ok=True)
+        paths=[tmp_path/replacements[s["scene_id"]]["video"] for s in scenes]
+        out=assembly/"combined.mp4"
+        ffmpeg("-y","-i",paths[0],"-i",paths[1],"-filter_complex","[0:v][1:v]concat=n=2:v=1:a=0",out)
+        return out,dict(continuity=dict(passed=True))
+    lesson=SimpleNamespace(root=tmp_path,task={},ask=None,relative=lambda p:str(p.relative_to(tmp_path)),
+                           overlay=OverlayComposer(),wan=Wan(),models=Models(),stitch=stitch)
+    monkeypatch.setattr("biology_expert.preflight.preflight_env_check",lambda *_:None)
+    monkeypatch.setattr(natural_motion,"review_keyframe",lambda *args:{"passed":True})
+    monkeypatch.setattr(LessonServices,"review",lambda *args:{"verdict":"PASS"})
+    result=dispatch(lesson,board,{})
+    assert result["release_status"]=="VIDEO_APPROVED"
+    assert calls.count("t2i")==1
+    if not mixed:
+        assert calls[-1]==("i2v","continuity_keyframe.png")
+
+
+@pytest.mark.parametrize("mode",["radial_aperture","paired_pore","hinged_valve"])
+def test_grounded_modes(tmp_path,mode):
+    scene,code=grounded(tmp_path,mode)
+    report=hinge.audit(code.render(tmp_path),code.registry)
+    assert report["passed"],report
+
+
+def test_baseplate_approval_cache(tmp_path):
+    from biology_expert.baseplate import fetch
+    from biology_expert.v6_models import CallLedger
+    ledger=CallLedger(tmp_path)
+    calls=[]
+    def request(*args):
+        assert "#" not in args[4]
+        calls.append("t2i")
+        return "mock",{}
+    def download(url,path):
+        Image.new("RGB",(440,320),"#080D15").save(path,format="PNG")
+    def vision(purpose,prompt,path,sid):
+        assert ledger.remaining("qwen",sid,purpose)>0
+        calls.append("vision")
+        return dict(approved=True,reason="clear",anchor_box=[.2,.3,.8,.7])
+    lesson=SimpleNamespace(root=tmp_path,wan=SimpleNamespace(_request=request,_download=download),
+                           models=SimpleNamespace(vision=vision))
+    ir=aperture("curtain_cover")
+    state=dict(scene_id="a",draft=dict(spec=ir))
+    one=fetch(lesson,state,ir["reference_structure"],"fetch","")
+    two=fetch(lesson,state | {"scene_id":"b"},ir["reference_structure"],"fetch","")
+    assert one==two and calls==["t2i","vision"]
+
+
+def test_independent_movements_rejected():
+    with pytest.raises(ValueError,match="one dominant"):
+        natural_motion.validate(natural_motion.EXAMPLE | {"motion_prompt":"One part bends; meanwhile a second part detaches."})
+
+
+def test_changed_baseplate_rejected(tmp_path):
+    from biology_expert.baseplate import place
+    _,code=grounded(tmp_path)
+    asset=code.registry["baseplate"]
+    Path(asset["path"]).write_bytes(b"changed")
+    with pytest.raises(ValueError,match="bytes changed"):
+        place(asset)
+
+
+def test_natural_plugin_controls_route_before_validation():
+    from biology_expert.scene_plan import GENERATIVE,_normalize_scene,NATURAL_PLAN_PROMPT
+    shot,changes=_normalize_scene(dict(archetype="natural_motion",view_mode="schematic",
+                                       modality_route="PROGRAMMATIC_DIAGRAM"),"scene_01")
+    assert shot["modality_route"]==GENERATIVE and shot["view_mode"]=="natural"
+    assert changes and "GENERATIVE_VISUAL" in NATURAL_PLAN_PROMPT

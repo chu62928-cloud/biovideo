@@ -13,7 +13,7 @@ from .parametric_scene import Samples, check, compile_scene, identities, mask, p
 
 NAME = "spatial_gradient"
 MODES = ("open_medium","selective_membrane","equilibrium_exchange")
-MODE_GUIDE = ("Use open_medium only for one center region spreading radially outward. "
+MODE_GUIDE = ("Use only circle, square or diamond for particle shape throughout design, entity_style_guide and observable_contract. Use open_medium only for one center region spreading radially outward. "
               "For all left/right net migration use selective_membrane, including continuous media with style none. "
               "For dynamic equilibrium use equilibrium_exchange with equal bidirectional exchange in left and right regions. "
               "Both two-region modes with style none paint one continuous field. Label this Continuous medium or omit its label. The macro net-flux arrow above the field is on by default; set show_arrow: false in phases where the storyboard forbids direction arrows. Label every species in label_events.")

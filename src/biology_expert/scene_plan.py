@@ -391,6 +391,9 @@ def _normalize_scene(scene, scene_id):
         if canonical in (MICRO, MACRO) and scale != canonical:
             scene["visual_scale"] = canonical
             record("visual_scale", "canonicalized")
+    if scene.get("archetype")=="natural_motion" and (scene.get("modality_route"),scene.get("view_mode"))!=(GENERATIVE,"natural"):
+        scene.update(modality_route=GENERATIVE,view_mode="natural")
+        record("modality_route","bound_to_natural_motion_plugin")
     if scene.get("modality_route") == GENERATIVE:
         labels = scene.get("diagram_labels", [])
         if isinstance(labels, list) and labels:
@@ -821,6 +824,8 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
     cap = 0 if backend == "manim" else compute_max_generative_scenes(limits, len(scenes))
     generated_count = sum(isinstance(scene, dict) and scene.get("modality_route") == GENERATIVE
                           for scene in scenes)
+    if backend!="manim" and any(isinstance(s,dict) and s.get("archetype")=="natural_motion" for s in scenes):
+        cap=min(len(scenes),limits["wan_i2v_limit"]-1,limits["wan_t2i_limit"])
     if generated_count > cap:
         basis = ", ".join(f"{name}={value}" for name, value in limits.items())
         report_board("max_generative_scenes", generated_count,
@@ -853,12 +858,12 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         route = scene.get("modality_route")
         archetype = scene.get("archetype")
         if route == DIAGRAM:
-            if not isinstance(archetype,str) or archetype not in registered | {"unsupported"}:
-                report("archetype", archetype, f"one of {sorted(registered)} or unsupported with unsupported_reason")
+            if not isinstance(archetype,str) or archetype not in (registered-{"natural_motion"}) | {"unsupported"}:
+                report("archetype", archetype, f"one of {sorted(registered-{'natural_motion'})} or unsupported with unsupported_reason")
             elif archetype == "unsupported" and not _text(scene.get("unsupported_reason")):
                 report("unsupported_reason", scene.get("unsupported_reason"), "required missing rendering capability")
-        elif route == GENERATIVE and archetype is not None:
-            report("archetype", archetype, "null or omitted on natural video")
+        elif route == GENERATIVE and archetype not in (None,"natural_motion"):
+            report("archetype", archetype, "natural_motion on natural video")
         valid_route = isinstance(route, str) and route in ROUTES
         if not valid_route:
             report("modality_route", route, f"one of {sorted(ROUTES)}")
@@ -992,7 +997,7 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         report_board("scenes[*].observable_contract.claim_ids", sorted(covered), f"coverage of all frozen IDs {sorted(known)}")
     if len(durations) == len(scenes) and not minimum <= sum(durations) <= maximum:
         report_board("scenes[*].duration", sum(durations), total_rule)
-    if DIAGRAM not in routes:
+    if DIAGRAM not in routes and (require_mixed or not all(isinstance(s,dict) and s.get("archetype")=="natural_motion" for s in scenes)):
         report_board("scenes[*].modality_route", sorted(routes), f"at least one {DIAGRAM}")
     if require_mixed and GENERATIVE not in routes:
         report_board("scenes[*].modality_route", sorted(routes), f"at least one {GENERATIVE} for mixed evaluation")
@@ -1039,6 +1044,23 @@ def _grade_plan_audit(response):
             "minor_notes": notes}
 
 
+NATURAL_PLAN_PROMPT="""Direct a continuous natural-video lesson grounded in the supplied frozen facts and their scope.
+Use natural_motion for every shot with modality_route GENERATIVE_VISUAL, view_mode natural and visual_scale macro_organism.
+Return JSON {entity_style_guide:[{entity,geometry,color}],scenes:[{title,design,duration,modality_route,archetype,
+view_mode,visual_scale,route_reason,diagram_labels:[],continuity_from_scene_id,states:[{state_id,start,end,condition_label,visual_state}],
+captions:[{state_id,text}],observable_contract:{claim_ids,subject_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
+Use recognizable unlabeled anatomy and its actual natural coloration. Give each declared entity a short stable English name,
+visible geometry and a distinct visible HEX color in the style guide. Use exact entity names in subject_ids.
+Do not promise drawn labels, silhouette sprites, schematic color overlays, contour measurements, arrows or symbolic auxiliary signals.
+Describe the actual physical observation and the one dominant movement. Cover every frozen claim in the lesson, using captions
+for supporting facts. Use the smallest eligible number of shots within the supplied time budget, using integer durations.
+States partition every second without gaps; each condition_label describes the visible condition during that interval.
+Use 1-3 brief captions per shot tied to state_ids. The first visual_state must match the initial_state.
+In a continuous shot, inherit the previous end pose and frame via continuity_from_scene_id using IDs scene_01, scene_02 etc.
+Maintain the same camera and subject. The next shot advances the action. Omit diagram-only presentation, relations and layer constraints.
+Use supplied verified events where relevant. Do not invent anatomical events outside the teaching goal."""
+
+
 def plan(task, facts, ask, event=None, *, morphology_reference=(), event_references=()):
     from .harness.archetypes import ArchetypeRegistry
     manifest = ArchetypeRegistry().capability_manifest()
@@ -1046,11 +1068,11 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
 title, design, duration, modality_route, archetype, unsupported_reason?, visual_scale?, view_mode?, route_reason, diagram_labels:[string],
 states:[{state_id,start,end,condition_label,visual_state}], captions:[{text,state_id}],
 observable_contract:{claim_ids,initial_state,visible_action,end_state,forbidden_errors}}]}.
-For PROGRAMMATIC_DIAGRAM select a registered archetype for every scene; only if a necessary capability is absent, use unsupported with a precise unsupported_reason. For GENERATIVE_VISUAL omit archetype or set null.
+For PROGRAMMATIC_DIAGRAM select a registered archetype for every scene; only if a necessary capability is absent, use unsupported with a precise unsupported_reason. For GENERATIVE_VISUAL set archetype to natural_motion.
 Specify the supported movement and geometry of the selected mode in the contract.
 For real organisms and organs describe each visual as an organism silhouette; reserve symbols for abstract entities. For curtain_cover, design and observable_contract must assign exactly one fixed reference and one moving cover. Keep contextual anatomy in captions or optional peripheral indicators; do not require another nested background layer. Apply the registered mode guide separately to net migration and equilibrium; logical left/right sampling regions in one continuous medium share the background. Honor visual_conventions for all labels, opening states, colors and motion. For an 18-second single mechanism prefer two compact scenes. Add scenes only for new teaching events.
 Available capabilities: """ + str(manifest) + """
-Select the simplest registered mechanism that directly shows the requested observable change. When one mechanism can carry the whole lesson, keep that archetype and the same subjects through all scenes, including setup and recap. Treat upstream triggers and downstream effects as timed auxiliary cues or captions; do not invent separate signal-path, molecular machinery or natural footage scenes for context. A schematic observation of the target in a fixed view can use an anatomical parameterized plugin. Choose natural video for a required natural observation. When the previous shot already reached its endpoint, the next shot inherits that endpoint in its initial_state, first visible_state, entities and caption. Represent an ongoing process at that endpoint with a new observation of its motion; avoid replaying the preceding approach. Use each plugin's actual input vocabulary to constrain visible commitments.
+Select the simplest registered mechanism that directly shows the requested observable change. When one mechanism can carry the whole lesson, keep that archetype and the same subjects through all scenes, including setup and recap. Treat upstream triggers and downstream effects as timed auxiliary cues or captions; do not invent separate signal-path, molecular machinery or natural footage scenes for context. A schematic observation of the target in a fixed view can use an anatomical parameterized plugin. Choose natural video for a required natural observation. When the previous shot already reached its endpoint, the next shot inherits that endpoint in its initial_state, first visible_state, entities and caption. Represent an ongoing process at that endpoint with a new observation of its motion; avoid replaying the preceding approach. Use each plugin's actual input vocabulary to constrain visible commitments. For spatial_gradient promise only circle, square or diamond in design, style guide and observable contract. If concentrations reach equilibrium, reserve a distinct final state (typically the last 20-30 percent) for the equalized distribution, with a condition_label such as Concentrations equalized. Synchronize reaching the endpoint with that label. For a natural observation, use natural morphology and lighting without artificial palette changes, annotations or overlay arrows.
 Prefer a single compiled panel. Start with the initial state and animate the mechanism, using timed labels for context. Avoid decorative panels or separate gauges. Use short English entity names and put teaching roles in role or labels. For registered shots set presentation={simultaneous_panels:1,renderer:"compiled",spanning_entities:[]}.
 When a teaching claim requires an increase or decrease in horizontal size across two states of one subject in a comparable view, declare observable_contract.relative_width with subject, reference (another identifiable structure of stable size), direction (increase or decrease), start and end in scene seconds. Use only for two visibly resolvable widths. Set fixed_framing=true when the reference must retain its on-screen size and viewpoint. Set monotonic=true when a one-way change throughout the interval matters. Split multi-phase responses into distinct shots when needed.
 For a flat diagram whose educational goal requires a connected branching path entering each depicted
@@ -1125,7 +1147,7 @@ must visibly change over time.
 Chemical notation is allowed. Omit measurements. No labels
 in generated Wan visuals. For comparison diagrams show both subjects from frame zero,
 use one color and the declared geometry per entity class, and include only structures
-supported by the frozen facts. Include at least one diagram.
+supported by the frozen facts. A natural_motion lesson may use natural video throughout.
 If require_mixed is true, include at least one generated scene within the configured cap. For the manim backend use
 only diagrams. Make labels and numbers separate timed captions; keep them brief.
 Use the requested language for titles and captions. Do not invent numeric data.
@@ -1193,14 +1215,21 @@ no dependency is needed."""
         timing["duration_range"] = duration_range
     primary = None
     if task.get("engine") == "v6" and not require_mixed:
-        selected = ask("lesson_archetype", "Choose ONE registered archetype if it can show the requested observable goal throughout the lesson. Consider timed auxiliary cues and explanatory captions for supporting facts. Return {archetype:name_or_null,reason:string}. Choose null for natural observation or essential mixed mechanisms.", {"request":task["request"],"capabilities":manifest})
+        selected = ask("lesson_archetype", "Choose ONE registered archetype if it can show the requested observable goal throughout the lesson. Consider timed auxiliary cues and explanatory captions for supporting facts. Return {archetype:name_or_null,reason:string}. Select natural_motion for a natural observation and null for mixed mechanisms. Honor the requested render_strategy. For grounded_schematic prefer a parameterized mechanism on a recognizable anatomical baseplate; plan geometry and colors around the actual anatomy. For natural_motion plan continuous physical action without drawn labels or added indicators.", {"request":task["request"],"capabilities":manifest,"render_strategy":task.get("render_strategy","auto")})
         primary = selected.get("archetype")
         if primary is not None and primary not in manifest:
             raise ValueError("Unknown primary lesson archetype")
-        if primary:
-            task = task | {"backend":"manim"}
-            timing = timing | {"max_generative_scenes":dict.fromkeys(allowed_counts,0)}
-            prompt += f"\nThe director selected {primary} to show the requested mechanism throughout this lesson. Use this archetype and PROGRAMMATIC_DIAGRAM in each scene. Convey supporting facts in captions or auxiliary cues. Omit optional layer_order unless needed."
+        strategy=task.get("render_strategy","auto")
+        if strategy=="natural_motion":
+            primary="natural_motion"
+        elif strategy=="grounded_schematic" and primary in (None,"natural_motion"):
+            primary=None
+            prompt+=" Use a registered schematic plugin with a grounded anatomical baseplate when available."
+        if primary=="natural_motion":
+            timing["max_generative_scenes"]={n:min(n,limits["wan_i2v_limit"]-1,limits["wan_t2i_limit"]) for n in allowed_counts}
+            prompt=NATURAL_PLAN_PROMPT
+        elif primary:
+            prompt+=f" The director selected {primary}. Prefer this registered diagram for the lesson. Keep framing, materials and geometry consistent."
     feedback, last_valid_proposal, last_invalid_proposal, previous_hash = None, None, None, None
     scoped = []
     semantic_feedback = None
@@ -1351,7 +1380,7 @@ coherent, explain the dependency in replan_reason.""",
             storyboard = _validate_normalized_plan(normalized, normalizations, facts, task["duration"],
                                                   task["backend"], ceiling, require_mixed=require_mixed, budget_config=limits,
                                                   duration_range=duration_range)
-            if primary:
+            if primary and (primary=="natural_motion" or all(s["modality_route"]==DIAGRAM for s in storyboard["scenes"])):
                 mismatch = [s for s in storyboard["scenes"] if s.get("archetype") != primary]
                 if mismatch:
                     raise PlanStructureError([{"scene_id":s["scene_id"],"field":"archetype","got":s.get("archetype"),"expected":primary} for s in mismatch])

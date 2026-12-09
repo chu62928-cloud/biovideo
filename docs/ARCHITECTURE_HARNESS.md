@@ -25,11 +25,11 @@ LessonHarnessRunner 接收任务目录、服务适配器、PhaseModels、原型�
 
 离线测试使用临时目录、真实 SQLite 和替代模型、渲染及审核服务。生产接入须另用真实食物链检查点验证审核、进程中断、恢复和成片哈希。
 
-正式 V6 入口在事实与分镜冻结后调度已登记原型课程，也可恢复已有 SQLite 任务。纯自然视频进入万相路线。未登记的示意镜头返回 CAPABILITY_GAP，混合课程在跨路线装配接口就绪前显式报告能力缺口。L0 通过的持久化候选在恢复时直接进入独立复核。跨镜审核读取切点相邻帧和入镜时间序列。制作代理可依据切点报告请求导演修订转场契约。通过解码、切点审核和内容哈希校验后发布。
+正式 V6 入口在事实与分镜冻结后调度已登记原型课程，也可恢复已有 SQLite 任务。自然镜头由 natural_motion 插件调用万相。未登记的示意镜头返回 CAPABILITY_GAP，已注册示意图与自然镜头共用同一装配及跨镜审核入口。L0 通过的持久化候选在恢复时直接进入独立复核。跨镜审核读取切点相邻帧和入镜时间序列。制作代理可依据切点报告请求导演修订转场契约。通过解码、切点审核和内容哈希校验后发布。
 
 ## 已注册的参数化原型
 
-导演和制作代理从同一能力清单读取三类原型。flow_chain 编译刚体关系图并进入 Manim 沙箱。hinge_valve_aperture 和 spatial_gradient 接收结构化数据，由受信任的 Python 绘制函数逐帧生成画面，经 FFmpeg 编码后进入同一字幕、逐镜审核与发布入口。两者使用 SmartLabel 的字体度量和字幕区以外的槽位。同一课程字幕使用 31 像素基准字号，长句优先折行，超出字幕区时返回布局冲突。
+导演和制作代理从同一能力清单读取四类原型。flow_chain 编译刚体关系图并进入 Manim 沙箱。hinge_valve_aperture 和 spatial_gradient 接收结构化数据，由受信任的 Python 绘制函数逐帧生成画面，经 FFmpeg 编码后进入同一字幕、逐镜审核与发布入口。两者使用 SmartLabel 的字体度量和字幕区以外的槽位。同一课程字幕使用 31 像素基准字号，长句优先折行，超出字幕区时返回布局冲突。
 
 - 开合原型支持遮挡幕、径向孔径、成对孔隙和铰链瓣叶。以固定参照框定位，对成片采样测量覆盖面积、扫描线孔径或瓣叶间距，并逐段核对方向。有流动提示时核验开放通过或闭合折返。
 - 梯度原型支持开放扩散、选择性跨膜及动态平衡。输入约束粒子总量、区室与阶段。成片审核测量扩散范围和中心占据、两侧可分辨粒子数，以及采样间的双向跨界次数。粒子数、颜色可分性、遮挡与视频压缩均影响这些测量。
@@ -69,3 +69,9 @@ The continuous-cover primitive retains an upper rim with a fixed attachment poin
 The critic receives registered event windows in seconds relative to the scene. Compiled registries retain their original normalized coordinates for rendering. Qwen L1 review requests enable thinking with a 512-token budget, including format retries. Sprite reviews keep thinking disabled. The SQLite review key includes the storyboard contract hash, video hash, scene and stage. A byte-identical candidate under the same contract inherits its final L1 report through the normal ingestion path. Interrupted calls remain retryable.
 
 Particle phases accept a boolean show_arrow, enabled by default. Each species requires a legend event. A labeled aperture shot identifies both its reference and its moving structure. Labeled auxiliary markers appear at the label onset.
+
+## Grounded baseplates and natural motion
+
+A reference structure can bind a Wan-generated baseline illustration. A single independent image review checks recognizability and extracts a normalized aperture rectangle. Reviewed pixels, anchor coordinates and scene contracts bind the candidate identity. The renderer places the illustration in the safe area and transforms the moving layer into that rectangle. L0 compares the outer anatomical band to the source image and measures the moving layer in the aperture. Vector-only historical specifications retain their original canvas.
+
+The natural_motion plugin compiles a single movement specification. Its first frame comes from Wan T2I or the verified, clean final frame of the preceding approved natural shot. The opening review binds the image hash for Wan I2V. The generated clip is standardized, captioned and checked for decoded movement before independent L1 review. Natural and diagram shots share the SQLite tool ledger, cut review, assembly and publication gates. The CLI render strategy supports auto, grounded_schematic and natural_motion.

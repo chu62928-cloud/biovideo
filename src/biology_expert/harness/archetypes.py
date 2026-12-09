@@ -3,7 +3,7 @@ from typing import Callable
 
 from ..flow_chain import FLOW_PROMPT, compile_flow, validate_flow
 from ..flow_audit import audit_flow
-from .. import hinge_valve_aperture, spatial_gradient
+from .. import hinge_valve_aperture, spatial_gradient, natural_motion
 
 
 @dataclass(frozen=True)
@@ -49,8 +49,11 @@ class ArchetypeRegistry:
                                       FLOW_PROMPT, validate_flow, compile_flow, audit_flow,
                                       "Rigid silhouettes identify subjects in any pose. Edges of one semantic type share a color. Visible inherited edges are complete at opening; a moving highlight shows forward transmission except on inhibition edges.",{"inherited":flow}))
 
+        self.register(ArchetypePlugin(natural_motion.NAME,"One observable natural movement with an independently reviewed opening frame.",
+            natural_motion.PROMPT,natural_motion.validate,natural_motion.compile_ir,natural_motion.audit,
+            "Track the actual movement and opening and ending morphology in a fixed natural view.",{"single_movement":natural_motion.EXAMPLE}))
         conventions = {
-            hinge_valve_aperture.NAME: "The curtain canvas has two main layers: a fixed central reference circle and a curved cover. Up to three peripheral indicator dots are supported. Plan and assess these layers; an additional nested anatomical background is outside this canvas. At value=0 the cover retains a visible rim 8-10% of the reference height, attached to the top; its leader stays attached. Radial apertures stay concentric; paired pores and paired valve leaflets remain symmetric about the fixed reference.",
+            hinge_valve_aperture.NAME: "With a bound baseplate the subject must be anatomically recognizable without labels and the motion must fit the actual aperture. In vector-only mode the curtain canvas has two main layers: a fixed central reference circle and a curved cover. Up to three peripheral indicator dots are supported. Plan and assess these layers; an additional nested anatomical background is outside this canvas. At value=0 the cover retains a visible rim 8-10% of the reference height, attached to the top; its leader stays attached. Radial apertures stay concentric; paired pores and paired valve leaflets remain symmetric about the fixed reference.",
             spatial_gradient.NAME: spatial_gradient.MODE_GUIDE,
         }
         for module, summary in (

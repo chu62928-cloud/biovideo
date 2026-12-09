@@ -13,7 +13,7 @@ from .transport import http_status, retry_transport
 from .v6_state import load, save
 
 CAPS = {"deepseek": 45, "wan_t2i": 6, "wan_i2v": 4, "qwen": 16}
-QWEN_SCENE_CAPS = {"sprite_review": 6, "width_landmarks": 6, "keyframe_review": 3, "l1_review": 4, "l2_review": 1, "renderer_suitability": 2}
+QWEN_SCENE_CAPS = {"baseplate_review":3, "sprite_review": 6, "width_landmarks": 6, "keyframe_review": 3, "l1_review": 4, "l2_review": 1, "renderer_suitability": 2}
 
 
 LIMIT_OPTIONS = {

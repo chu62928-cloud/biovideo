@@ -9,6 +9,7 @@ from ..code2video_adapter import probe
 from ..diagram_renderer import render_diagram
 from ..parametric_scene import RasterScene
 from ..overlay_composer import ffmpeg
+from .. import natural_motion, baseplate
 from ..rigid_sprite import fetch_or_generate_sprite
 from ..scene_critic import critic, l0_check, review_seconds, sample_sheet
 from ..scene_plan import validate_plan
@@ -26,7 +27,11 @@ class LessonServices:
         self.facts = facts
 
     def prepare(self, manifest):
-        return load(self.root / "storyboard.json")
+        board=load(self.root / "storyboard.json")
+        for scene in board["scenes"]:
+            if scene.get("modality_route")=="GENERATIVE_VISUAL" and not scene.get("archetype"):
+                scene["archetype"]="natural_motion"
+        return board
 
     def context(self,state):
         lesson = self.lesson
@@ -34,6 +39,12 @@ class LessonServices:
                                ask=lesson.ask,bound_sprites=state["sprites"])
 
     def sprite(self,state,entity,mode,reason):
+        draft=state["draft"]
+        if draft.get("archetype")=="hinge_valve_aperture":
+            ref=draft["spec"]["reference_structure"]
+            if entity!=ref["id"]:
+                raise ValueError("Baseplate entity must match the reference structure ID")
+            return baseplate.fetch(self.lesson,state,ref,mode,reason)
         node = next((n for n in state["draft"].get("spec",{}).get("nodes",[]) if n["id"]==entity),None)
         if not node:
             raise ValueError(f"Unknown draft entity {entity!r}; valid entities are {[n['id'] for n in state['draft'].get('spec',{}).get('nodes',[])]}")
@@ -46,13 +57,18 @@ class LessonServices:
 
     def render(self,code,state,folder,plugin):
         scene = state["contract"]
-        if isinstance(code, RasterScene):
+        natural=isinstance(code,natural_motion.NaturalMotionScene)
+        if natural:
+            raw=natural_motion.render(code,state,folder,self.lesson)
+            scene=scene | {"diagram_labels":[],"symbol_legend":[]}
+            canvas=None
+        elif isinstance(code, RasterScene):
             raw = code.render(folder)
             canvas = None
         else:
             raw = render_diagram(code,folder,labels=scene.get("diagram_labels",()),facts=self.facts,scene=scene)
             canvas = load(folder/"render_canvas_l0.json")
-        movie,geometry = self.lesson.overlay.compose(scene | {"measured_diagram":True,"flow_layout":True},
+        movie,geometry = self.lesson.overlay.compose(scene | {"measured_diagram":not natural,"flow_layout":not natural},
                                                     raw,probe(raw)["duration"],folder)
         if movie is None:
             raise ValueError("Overlay failed measured layout")
@@ -78,9 +94,12 @@ class LessonServices:
                     windows.append(dict(id=event.get("id"),start_s=round(start*scene["duration"],3),
                                         end_s=round(end*scene["duration"],3)))
             measured=review_seconds(measured,scene["duration"]) | {"scheduled_windows_seconds":windows}
+        conventions=ArchetypeRegistry().capability_manifest().get(scene.get("archetype"),{}).get("visual_conventions","")
+        if measured and registry.get("has_baseplate"):
+            conventions="Grounded anatomical illustration: the organ must be recognizable without labels. Verify that the moving layer follows the aperture and the reference anatomy stays fixed."
         try:
             report = critic(self.lesson.models,scene,self.facts,sheet,movie,
-                            supplement={"visual_conventions":ArchetypeRegistry().capability_manifest().get(scene.get("archetype"),{}).get("visual_conventions",""),"decoded_event_measurements":measured},
+                            supplement={"visual_conventions":conventions,"decoded_event_measurements":measured},
                             references=scoped_references(scene,self.lesson.morphology_report,self.root))
         except (ValueError,APIConnectionError,APIStatusError) as error:
             return {"verdict":"SERVICE_INTERRUPTED","reason":str(error)[:600]}
@@ -98,7 +117,7 @@ class LessonServices:
 
     def validate_board(self,board):
         validate_plan(board,self.facts,self.lesson.task["duration"],self.lesson.task["backend"],
-                      self.lesson.task.get("scene_max_duration",10))
+                      self.lesson.task.get("scene_max_duration",10),budget_config=self.lesson.task.get("budget_overrides"))
 
     def continuity(self,candidates):
         replacements = {}
@@ -142,13 +161,14 @@ class LessonServices:
 def dispatch(lesson,board,facts):
     registry = ArchetypeRegistry()
     root = lesson.root
-    diagrams = [s for s in board["scenes"] if s.get("modality_route")=="PROGRAMMATIC_DIAGRAM"]
-    if not diagrams:
-        return None
-    gaps = [{"scene_id":s["scene_id"],"reason":s.get("unsupported_reason") or "Missing registered archetype"}
-            for s in diagrams if s.get("archetype") not in registry.plugins]
-    if len(diagrams)!=len(board["scenes"]):
-        gaps.append({"reason":"Combined natural-video and plugin assembly requires a mixed-route adapter"})
+    gaps=[]
+    for scene in board["scenes"]:
+        route=scene.get("modality_route")
+        plugin=scene.get("archetype")
+        if route=="GENERATIVE_VISUAL" and plugin in (None,"natural_motion"):
+            continue
+        if route!="PROGRAMMATIC_DIAGRAM" or plugin not in registry.plugins or plugin=="natural_motion":
+            gaps.append({"scene_id":scene["scene_id"],"reason":scene.get("unsupported_reason") or "Missing registered archetype"})
     if gaps:
         result = dict(task_state="RESUMABLE",release_status="CAPABILITY_GAP",release_approved=False,gaps=gaps)
         save(root/"result.json",result)
@@ -157,7 +177,7 @@ def dispatch(lesson,board,facts):
     preflight_env_check(root, lesson.task)
     services = LessonServices(lesson,facts)
     modules = [Path(__file__).with_name("archetypes.py"), *[Path(__file__).parents[1]/name for name in
-               ("flow_chain.py","flow_scene.py","rigid_sprite.py","overlay_composer.py","parametric_scene.py","hinge_valve_aperture.py","spatial_gradient.py","flow_audit.py","scene_critic.py")]]
+               ("natural_motion.py","baseplate.py","flow_chain.py","flow_scene.py","rigid_sprite.py","overlay_composer.py","parametric_scene.py","hinge_valve_aperture.py","spatial_gradient.py","flow_audit.py","scene_critic.py")]]
     runner = LessonHarnessRunner(root,services,lesson.models,registry=registry,
                                  compiler_version=digest([digest(p) for p in modules]))
     result = runner.run()

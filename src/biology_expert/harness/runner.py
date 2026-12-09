@@ -67,7 +67,7 @@ class LessonHarnessRunner:
                 visible["closing_value"]=(spec["transitions"][-1]["to_value"] if spec["transitions"] else spec["initial_value"])
             if "species" in spec:
                 visible["final_counts"]={v["id"]:v["final_counts"] for v in spec["species"]}
-            return dict(scene_id=prev,archetype=draft["archetype"],approved_spec=spec,visible=visible)
+            return dict(scene_id=prev,approved_video=candidate["video_path"],video_sha256=candidate["video_sha256"],archetype=draft["archetype"],approved_spec=spec,visible=visible)
         return None
 
     def _execution_state(self,sid):
@@ -89,8 +89,15 @@ class LessonHarnessRunner:
 
     def fingerprint(self,sid):
         row = self.ledger.scene(sid)
-        return digest([row["storyboard_scene_sha256"],json.loads(row["draft"]),
-                       sorted((k,v["sha256"]) for k,v in json.loads(row["sprites"]).items()),self.compiler_version])
+        draft=json.loads(row["draft"])
+        assets=json.loads(row["sprites"])
+        binding=[row["storyboard_scene_sha256"],draft,
+                 sorted((k,v["sha256"],v["anchor_box"]) if "anchor_box" in v else (k,v["sha256"])
+                        for k,v in assets.items()),self.compiler_version]
+        if draft.get("spec",{}).get("continuity_from_previous"):
+            previous=self.previous_closing_state(sid) or {}
+            binding.append(previous.get("video_sha256"))
+        return digest(binding)
 
     def state_key(self,sid):
         row = self.ledger.scene(sid)

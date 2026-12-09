@@ -31,6 +31,7 @@ def main():
     parser.add_argument("--budget", type=int)
     parser.add_argument("--scene-max-duration", type=int, choices=range(5, 11))
     parser.add_argument("--workflow", choices=["agent", "fixed"])
+    parser.add_argument("--render-strategy",choices=["auto","grounded_schematic","natural_motion"])
     parser.add_argument("--engine", choices=["v5.1", "v6"])
     parser.add_argument("--require-mixed", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--evidence-cache", type=Path)
@@ -66,6 +67,9 @@ def main():
             ("request", "duration", "audience", "language", "backend", "workflow")}
     task["budget"] = budget
     if engine == "v6":
+        strategy=args.render_strategy or (existing or {}).get("render_strategy","auto")
+        if strategy!="auto" or not existing or "render_strategy" in existing:
+            task["render_strategy"]=strategy
         task.update(engine=engine, require_mixed=args.require_mixed)
         overrides = (existing or {}).get("budget_overrides", {}) | limit_overrides(args)
         if overrides:
