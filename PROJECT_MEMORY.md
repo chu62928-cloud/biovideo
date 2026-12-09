@@ -512,3 +512,14 @@ Final offline regression across four shards: 97 + 152 + 127 + 125 = 501 passed. 
 | 萎蔫与渗透 | 5 秒自然观察镜双审通过。10 秒双区室机制镜通过 L0，L1 指出末段缺少分镜承诺的较小向外净通量箭头。 | 290,443 → 85,510 | 313,171 → 190,416 |
 
 规划统计包含导演选择、分镜生成、审核与修复。完整用量与逐候选审核记录存于 `runs/plugin-fast-rloku2wh/delivery/audit.json`。
+
+## 中央孔隙测量、净流箭头与三题自动验收
+
+代码 1ff0928，基线 bebdae1，批次 `plugin-aperture-4kyr5xtq`。四组离线回归 [151, 116, 147, 122]，共 536 项通过。paired_pore 合成实帧闭合与完全打开的测量分别为 0.011 和 1.011。箭头 normal 与 small 档均经过合成实帧回归。
+三题各从空目录以自动路由运行一次，时长 15 秒，文本调用上限 75，Qwen 使用 qwen3.8-omni-flash。
+
+- 静脉瓣 RENDER_FAILED。分镜审核退回额外的漏闭与反向穿流镜，未冻结分镜。跨镜报告 0 份（无切点结论），返修 0 次。deepseek 29 次/177332 Token, qwen 1 次/2384 Token，总 Token 179716。
+- 气孔 RENDER_FAILED。分镜选用固定区室的梯度插件，却要求几何开合，且开孔镜的因果状态写成孔隙缩窄，未冻结分镜。跨镜报告 0 份（无切点结论），返修 0 次。deepseek 35 次/272080 Token, qwen 2 次/4823 Token，总 Token 276903。
+- 萎蔫与渗透 RESUMABLE。scene_01 5s natural_motion（L0 PASS / L1 PASS，最终 APPROVED）；scene_02 10s spatial_gradient（草稿的迁移方向与两侧计数变化未通过校验，无候选，最终 STOPPED_BUDGET）。跨镜报告 0 份（无切点结论），返修 0 次。deepseek 28 次/159360 Token, qwen 4 次/12502 Token, wan_t2i 1 次/0 Token, wan_i2v 1 次/0 Token/5.0 秒，总 Token 171862。
+
+完整验收记录见 `/root/autodl-tmp/code2biovideo/runs/plugin-aperture-4kyr5xtq/delivery/audit.json`。
