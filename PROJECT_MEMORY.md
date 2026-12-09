@@ -546,3 +546,14 @@ Final offline regression across four shards: 97 + 152 + 127 + 125 = 501 passed. 
 
 完整验收记录见 `/root/autodl-tmp/code2biovideo/runs/hinge-closure-l3vs32hw/delivery/audit.json`。
 静脉瓣两镜首个候选均通过 L0，首镜 L1 仍要求在开瓣前显示示踪点，次镜双审通过。气孔在分镜阶段耗尽重试，最后一次返回了 63 字符的转场提示，超过 60 字符上限。两题均无获批成片。跨镜格式重试及耗尽后保留原候选由离线集成测试覆盖。
+
+## 转场提示规范化与瓣叶保持窗验收
+
+代码 a25ba06，基线 157075f，批次 `cue-valve-ih5q2vkp`。四组离线回归 [149, 112, 168, 130]，共 559 项通过。runner.py 零改动。
+两题各从独立空目录以自动路由运行一次，时长 15 秒，文本调用上限 75，Qwen 使用 qwen3.8-omni-flash。
+
+- 静脉瓣 RESUMABLE。取证 1 轮动作、1 轮事实审核，冻结事实引用 2 个来源。scene_01 8s hinged_valve（L0 PASS / L1 REVISE，最终 STOPPED_BUDGET）；scene_02 7s hinge_valve_aperture（无候选，最终 STOPPED_BUDGET）。跨镜报告 0 份（无切点结论），返修 0 次。deepseek 24 次/119739 Token, qwen 3 次/16275 Token，总 Token 136014。
+- 气孔 RENDER_FAILED。取证 1 轮动作、1 轮事实审核，冻结事实引用 2 个来源。未进入逐镜制作。跨镜报告 0 份（无切点结论），返修 0 次。deepseek 6 次/13033 Token, qwen 1 次/1409 Token，总 Token 14442。
+
+完整验收记录见 `/root/autodl-tmp/code2biovideo/runs/cue-valve-ih5q2vkp/delivery/audit.json`。
+离线解码实测闭合 0.000、进入全开保持窗 0.968、保持结束 0.983，三条泳道和保持期激活环均通过。静脉瓣首镜 L1 指出瓣叶标注引线穿过管壁，次镜因草稿缺少可观察变化停在绘制前。气孔选型正确标记为非宏观观察，但选型模型返回了字符串 "null"，未通过注册原型校验。两题均无获批成片。
