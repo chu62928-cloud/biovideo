@@ -385,6 +385,22 @@ def _normalize_scene(scene, scene_id):
 
     contract = scene.get("observable_contract")
     if isinstance(contract, dict):
+        if "transition" in contract:
+            transition = contract["transition"]
+            if transition is None or transition == {}:
+                contract = dict(contract)
+                contract.pop("transition")
+                scene["observable_contract"] = contract
+                record("observable_contract.transition", "removed_empty_transition")
+            elif isinstance(transition, dict):
+                cue = transition.get("cue")
+                if _text(cue) and 60 < len(cue) <= 90:
+                    boundary = max((m.end() for m in re.finditer(r"\S+(?=\s|$)", cue) if m.end() <= 60), default=0)
+                    shortened = cue[:boundary].rstrip(" \t\r\n.,;:!?—–-…")
+                    if shortened:
+                        contract = contract | {"transition": transition | {"cue": shortened}}
+                        scene["observable_contract"] = contract
+                        record("observable_contract.transition.cue", "shortened_at_word_boundary")
         opening, action = contract.get("initial_state"), contract.get("visible_action")
         states = scene.get("states")
         if isinstance(states, list) and states and isinstance(states[0], dict) and _text(opening):
@@ -1135,10 +1151,16 @@ Explain additional physiological causes or consequences through captions,
 condition labels, peripheral cues or the paired natural observation. Preserve every frozen claim ID without promising
 extra nested shapes, deformations or independent moving structures in the compiled panel.
 
-Partition each scene from zero through its duration in seconds with contiguous state windows. Use one to three
-brief captions tied to existing state IDs. Match each condition and the first visible state to the actual pose.
+Use integer durations. A PROGRAMMATIC_DIAGRAM shot lasts 3–10 seconds by default; honor explicit timing limits.
+Split a 15-second all-diagram lesson into 2–3 shots (for example 8 + 7 seconds). The durations must sum exactly to
+the target unless timing supplies a duration_range. Use 1–4 contiguous states per shot, covering zero to its duration.
+Use one to three brief captions tied to existing state IDs. Match each condition and the first state to the actual pose.
+Supply forbidden_errors as a nonempty list of specific strings. If supplied, subject_ids must exactly match the
+entity names in entity_style_guide. Omit transition when there is no explicit change; never output transition:null.
+When changing modality, condition, viewpoint or time, or replaying, use kind condition_change, view_change, replay
+or time_jump as appropriate. Include allowed_change and a cue of at most 60 characters, ideally 3–7 English words.
 Carry the previous ending into the next opening. Describe the observable change during each interval. Bind visible participants in entity_states with opening, events [{at_frac,to_state,claim_id}], end and visible; for distinct causal steps use caused_by on the effect event.
-Use integer durations within the given timing limits. Show the requested endpoint before concluding.
+Show the requested endpoint before concluding.
 For observation_then_mechanism start with a 4-5 second external observation using GENERATIVE_VISUAL, natural_motion,
 natural view and macro_organism scale. Follow with the internal diagram and declare
 transition={kind:view_change,allowed_change:string,cue:string} in its observable_contract. Natural shots show
@@ -1330,7 +1352,9 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
         selected = ask("lesson_archetype", "Return {archetype:registered_name_or_observation_then_mechanism_or_null,"
                        "explicit_external_macro_observation:boolean,reason:string}. Set the flag true only when the user "
                        "explicitly requests a naked-eye external observation. Internal organ and microscopic mechanisms "
-                       "require compiled diagrams. Choose observation_then_mechanism only for a requested external "
+                       "require compiled diagrams. Microscopic surface cells and apertures are not naked-eye external "
+                       "observations, even when located on an exterior surface: set explicit_external_macro_observation=false "
+                       "and choose a compiled plugin for those mechanisms. Choose observation_then_mechanism only for a requested external "
                        "observation followed by an internal explanation. Choose null for multiple diagram plugins. "
                        "Honor explicit render_strategy.", selection_context)
         primary = selected.get("archetype")

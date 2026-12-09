@@ -72,7 +72,7 @@ def test_composed_geometry(tmp_path, mode):
             assert code.image(t).getpixel(anchor) == ImageColor.getrgb(moving["color"])
     else:
         frame = code.image(.5)
-        for x in (612, 640, 668):
+        for x in (588, 640, 692):
             pixels = list(frame.crop((x-10, 246, x+11, 470)).getdata())
             assert pixels.count((255,57,226)) >= 140
             assert pixels.count((255,255,255)) >= 20
@@ -102,6 +102,48 @@ def test_hinged_valve_tracers_preserve_decoded_open_gap(tmp_path, tracer_color):
     opening = next(row for row in measured["events"] if row["id"] == "open")
     assert opening["measured"][-1] > .90
     assert report["passed"] and measured["passed"], (report, measured)
+
+
+def test_valve_closed_arch_and_active_open_hold(tmp_path):
+    ir = aperture("hinged_valve")
+    ir["moving_structure"]["color"] = "#8E44AD"
+    ir["auxiliary_structures"] = [
+        dict(id="driver",label="Pressure",color="#4D9AE8",role="context",side="top"),
+    ]
+    ir["label_events"].append(dict(target_id="driver",text="Pressure",start_frac=0))
+    ir["transitions"] = [
+        dict(id="open",start_frac=.25,end_frac=.5,to_value=1),
+        dict(id="hold_open",start_frac=.5,end_frac=1,to_value=1,active_auxiliary_ids=["driver"]),
+    ]
+    ir["flow_cue"].update(start_frac=.5,end_frac=1,color="#C0392B")
+    scene = dict(scene_id="valve",duration=3,title="Valve opening",captions=[])
+    code = hinge.compile_ir(ir,scene,tmp_path,SimpleNamespace(relative=str))
+    closed = np.asarray(code.image(0))
+    moving = ImageColor.getrgb(ir["moving_structure"]["color"])
+    for x in (578,702):
+        ys = np.flatnonzero(np.all(closed[330:380,x] == moving, axis=1)) + 330
+        assert len(ys) and np.median(ys) < 354
+
+    services = LessonServices(SimpleNamespace(root=tmp_path,overlay=OverlayComposer()),{})
+    movie, report = services.render(code,{"contract":scene},tmp_path,None)
+    measured = hinge.audit(movie,code.registry)
+    events = {row["id"]: row for row in measured["events"]}
+    assert 0 <= events["open"]["measured"][0] < .05
+    assert events["open"]["measured"][-1] > .90 and events["hold_open"]["measured"][-1] > .90
+    assert events["valve_flow"]["passed"] and all(
+        len(lanes) == 3 and all(position is not None for position in lanes)
+        for lanes in events["valve_flow"]["lane_positions"])
+    assert report["passed"] and measured["passed"], (report, measured)
+
+    samples = Samples(movie)
+    try:
+        for x in (588,640,692):
+            assert not mask(samples.frame(.35)[235:485,x-8:x+9],"#C0392B",28).any()
+            assert mask(samples.frame(.75)[235:485,x-8:x+9],"#C0392B",28).sum() > 50
+        assert np.min(samples.frame(.75)[192:212,628:653],axis=2).max() > 235
+        assert np.min(samples.frame(.35)[192:212,628:653],axis=2).max() < 230
+    finally:
+        samples.cap.release()
 
 
 @pytest.mark.parametrize("color,reason", [("red","#RRGGBB"), ("#8f45ae","channel difference")])

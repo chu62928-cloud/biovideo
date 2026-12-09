@@ -119,3 +119,36 @@ def test_short_goal_can_use_fewer_than_three_scenes(durations):
     approved = validate_plan(draft, FACTS, sum(durations))
     assert len(approved["scenes"]) == len(durations)
     assert approved["scenes"][-1]["end"] == sum(durations)
+
+
+@pytest.mark.parametrize("value", [None, {}])
+def test_empty_transition_is_removed(value):
+    draft = proposal((8, 7))
+    draft["scenes"][0]["observable_contract"]["transition"] = value
+    original = deepcopy(draft)
+    checked = validate_plan(draft, FACTS, 15)
+    assert draft == original
+    assert "transition" not in checked["scenes"][0]["observable_contract"]
+    assert any(row["action"] == "removed_empty_transition" for row in checked["normalizations"])
+
+
+def test_transition_cue_shortened_at_word_boundary():
+    cue = "Crossfade from a wide view to the enlarged view of the opening."
+    assert len(cue) == 63
+    draft = proposal((8, 7))
+    draft["scenes"][1]["observable_contract"]["transition"] = dict(
+        kind="view_change", allowed_change="Enlarge the opening", cue=cue)
+    checked = validate_plan(draft, FACTS, 15)
+    shortened = checked["scenes"][1]["observable_contract"]["transition"]["cue"]
+    assert shortened == "Crossfade from a wide view to the enlarged view of the"
+    assert len(shortened) <= 60
+    assert any(row["action"] == "shortened_at_word_boundary" for row in checked["normalizations"])
+
+
+@pytest.mark.parametrize("cue", ["", " ", "Too long. " * 10])
+def test_empty_and_very_long_transition_cues_still_fail(cue):
+    draft = proposal((8, 7))
+    draft["scenes"][1]["observable_contract"]["transition"] = dict(
+        kind="view_change", allowed_change="Magnify the structure", cue=cue)
+    with pytest.raises(PlanStructureError, match=r"observable_contract.transition"):
+        validate_plan(draft, FACTS, 15)

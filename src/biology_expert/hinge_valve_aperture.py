@@ -12,22 +12,25 @@ NAME = "hinge_valve_aperture"
 MODES = ("curtain_cover","radial_aperture","paired_pore","hinged_valve")
 DEFAULT_TRACER_COLOR = "#FF39E2"
 TRACER_TRAIL_COLOR = "#B797BA"
-TRACER_LANES = ((612, .08), (640, 0), (668, -.08))
+TRACER_LANES = ((588, .08), (640, 0), (692, -.08))
 APERTURE_LIMITS = """hinge_valve_aperture draws one fixed container or pair of walls, one moving assembly in a single
 color and up to three labeled peripheral status dots outside the main frame. Only a white ring signals activation.
 Do not promise nested organelles (including resizing internal compartments), particle migration across a wall,
 or a macroscopic net-flow arrow. Net-flow arrows and arrow_scale belong only to spatial_gradient. Teach upstream
 drivers through captions, the condition strip or labeled peripheral status dots. Keep those drivers out of
 entity_style_guide and visible_action as internal graphics. paired_pore has a dark opening and both curved
-cells share one moving_structure color. hinged_valve flow_cue draws exactly three circular in-lumen tracers
-during a stable hold. Do not add an auxiliary dot as a tracer legend. If the style guide specifies a tracer
+cells share one moving_structure color. hinged_valve shows exactly three circular in-lumen tracers only within
+the flow_cue window on a fully open or fully closed hold. Keep tracers out of initial_state and visual_state
+whenever those states precede that window or include leaflet rotation. Do not add an auxiliary dot as a tracer legend. If the style guide specifies a tracer
 color, carry it into flow_cue.color."""
 PROMPT = """{archetype:hinge_valve_aperture,mechanism_mode:curtain_cover|radial_aperture|paired_pore|hinged_valve,
 reference_structure:{id,label,color}, moving_structure:{id,label,color}, auxiliary_structures:[{id,label,color,role:actuator|nerve|stimulus|context,side:left|right|top}],
 initial_value:0..1, transitions:[{id,start_frac,end_frac,to_value,active_auxiliary_ids:[]}],
 flow_cue:null or {start_frac,end_frac,direction:forward|reverse_blocked,color?:#RRGGBB},label_events:[{target_id,text,start_frac}]}. When labeling, include both the reference and moving structure.
 Use active_auxiliary_ids only for active contraction or neural firing, never for a relaxing or resting actuator. Use distinct high contrast colors. For curtain_cover 1 means covered; for other modes 1 means open.
-Use curtain_cover for covering/uncovering, radial_aperture for concentric resizing. Preserve reference and moving structure roles across neighboring shots. Place flow cues on an open (forward) or closed (reverse_blocked) hold. Keep mechanism_mode identical across adjacent shots of this mechanism. In paired_pore use background tissue or pore region as the reference and paired moving cells as the moving structure. Label every auxiliary dot. Use static_contrast:true only with empty transitions. flow_cue.color defaults to #FF39E2 and must differ from the moving structure by at least 75 in one RGB channel.""" + "\n" + APERTURE_LIMITS
+Use curtain_cover for covering/uncovering, radial_aperture for concentric resizing. Preserve reference and moving structure roles across neighboring shots. Place flow cues on an open (forward) or closed (reverse_blocked) hold. Keep mechanism_mode identical across adjacent shots of this mechanism. In paired_pore use background tissue or pore region as the reference and paired moving cells as the moving structure. Label every auxiliary dot. Use static_contrast:true only with empty transitions. For a white activation ring that persists after rotation, add an unchanged hold segment in transitions:
+{"id":"hold_open","start_frac":0.5,"end_frac":1.0,"to_value":1,"active_auxiliary_ids":["status_dot"]}.
+Use the attained opening value and actual declared auxiliary IDs. flow_cue.color defaults to #FF39E2 and must differ from the moving structure by at least 75 in one RGB channel.""" + "\n" + APERTURE_LIMITS
 
 
 def validate(ir,*,labels_required=False):
@@ -207,7 +210,7 @@ def draw_mechanism(draw,r,t):
             for i in range(25):
                 u=i/24
                 cx=x+sign*123*math.cos(theta)*u
-                cy=360-123*math.sin(theta)*u+7*math.sin(math.pi*u)
+                cy=360-123*math.sin(theta)*u-10*math.sin(math.pi*u)*(1-.6*value)
                 width=7*(1-u)
                 upper.append((cx-sign*math.sin(theta)*width,cy-math.cos(theta)*width))
                 lower.append((cx+sign*math.sin(theta)*width,cy+math.cos(theta)*width))
