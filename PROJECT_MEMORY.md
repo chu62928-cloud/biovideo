@@ -535,3 +535,14 @@ Final offline regression across four shards: 97 + 152 + 127 + 125 = 501 passed. 
   成片 `/root/autodl-tmp/code2biovideo/runs/scope-stability-m9_1ow3l/osmosis/final_video.mp4`，SHA-256 `0c1fe5b26e1cd3b6a2fa2de5e4179a063402628f20c98a0bef4ebdd476a0328b`。
 
 三题均未调用 search_literature。静脉瓣 L1 仍退回示踪与标签呈现，气孔 L1 仍要求原型不具备的嵌套液泡与跨界水粒子。完整验收记录见 `/root/autodl-tmp/code2biovideo/runs/scope-stability-m9_1ow3l/delivery/audit.json`。
+
+## 开合原型与跨镜格式重试验收
+
+代码 dc34bdd，基线 fda667a，批次 `hinge-closure-l3vs32hw`。四组离线回归 [149, 112, 168, 123]，共 552 项通过。runner.py 零改动。
+两题各从独立空目录以自动路由运行一次，时长 15 秒，文本调用上限 75，Qwen 使用 qwen3.8-omni-flash。
+
+- 静脉瓣 RESUMABLE。取证 1 轮动作、1 轮事实审核，冻结事实引用 2 个来源。scene_01 8s hinged_valve（L0 PASS / L1 REVISE，最终 STOPPED_BUDGET）；scene_02 7s hinged_valve（L0 PASS / L1 PASS，最终 APPROVED）。跨镜报告 0 份（无切点结论），返修 0 次。deepseek 25 次/125397 Token, qwen 3 次/23778 Token，总 Token 149175。
+- 气孔 RENDER_FAILED。取证 2 轮动作、2 轮事实审核，冻结事实引用 4 个来源。未进入逐镜制作。跨镜报告 0 份（无切点结论），返修 0 次。deepseek 20 次/114647 Token, qwen 1 次/1559 Token，总 Token 116206。
+
+完整验收记录见 `/root/autodl-tmp/code2biovideo/runs/hinge-closure-l3vs32hw/delivery/audit.json`。
+静脉瓣两镜首个候选均通过 L0，首镜 L1 仍要求在开瓣前显示示踪点，次镜双审通过。气孔在分镜阶段耗尽重试，最后一次返回了 62 字符的转场提示，超过 60 字符上限。两题均无获批成片。跨镜格式重试及耗尽后保留原候选由离线集成测试覆盖。
