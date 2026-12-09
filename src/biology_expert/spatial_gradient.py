@@ -16,13 +16,13 @@ MODES = ("open_medium","selective_membrane","equilibrium_exchange")
 MODE_GUIDE = ("Use only circle, square or diamond for particle shape throughout design, entity_style_guide and observable_contract. Use open_medium only for one center region spreading radially outward. "
               "For all left/right net migration use selective_membrane, including continuous media with style none. "
               "For dynamic equilibrium use equilibrium_exchange with equal bidirectional exchange in left and right regions. "
-              "Both two-region modes with style none paint one continuous field. Label this Continuous medium or omit its label. The macro net-flux arrow above the field is on by default; set show_arrow: false in phases where the storyboard forbids direction arrows. Label every species and both region IDs in two-compartment label_events.")
+              "Both two-region modes with style none paint one continuous field. Label this Continuous medium or omit its label. The macro net-flux arrow above the field is on by default; set show_arrow: false in phases where the storyboard forbids direction arrows. Use arrow_scale: small for a shorter, thinner arrow when net flux weakens while keeping its direction. Label every species and both region IDs in two-compartment label_events.")
 PROMPT = MODE_GUIDE + "\n" + """{archetype:spatial_gradient,field_mode:open_medium|selective_membrane|equilibrium_exchange,
 regions:[{id,label,side:left|right|center,tint_color}],barrier:{id,label,style:none|permeable|semi_permeable},
 species:[{id,label,color,shape:circle|square|diamond,permeant:boolean,initial_counts:{region_id:int},final_counts:{region_id:int}}],
-phases:[{id,start_frac,end_frac,show_arrow?:boolean,process:diffuse|osmosis_net_flow|dynamic_equilibrium,active_species_ids:[id],net_flux_direction:left_to_right|right_to_left|outward|balanced_zero}],
+phases:[{id,start_frac,end_frac,show_arrow?:boolean,arrow_scale?:normal|small,process:diffuse|osmosis_net_flow|dynamic_equilibrium,active_species_ids:[id],net_flux_direction:left_to_right|right_to_left|outward|balanced_zero}],
 label_events:[{target_id,text,start_frac}]}. open_medium is radial diffusion in one center region. Use selective_membrane for left/right net migration, with barrier style none for a continuous medium and all species permeant. Use equilibrium_exchange for balanced exchange. Particle shapes: circle, square, diamond.
-Use 12-36 particles per species and distinct colors. Transfer then equilibrate in separate shots."""
+arrow_scale defaults to normal. Use 12-36 particles per species and distinct colors. Transfer then equilibrate in separate shots."""
 
 
 def validate(ir):
@@ -58,7 +58,9 @@ def validate(ir):
     c.add(0<len(phases)<=12,"phases: expected 1-12 entries")
     previous=0
     for path,row in phases:
-        c.check_fields(row,path,"id start_frac end_frac process active_species_ids net_flux_direction","show_arrow")
+        c.check_fields(row,path,"id start_frac end_frac process active_species_ids net_flux_direction","show_arrow arrow_scale")
+        if "arrow_scale" in row:
+            c.check_choice(row,path,"arrow_scale",("normal","small"))
         c.add(type(row.get("show_arrow",True)) is bool,f"{path}.show_arrow: expected boolean")
         previous=c.window(row,path,previous)
         active=row.get("active_species_ids")
@@ -227,7 +229,7 @@ def draw_frame(draw,r,t):
         for y in range(220,496,24):
             draw.line((640,y,640,y+13),fill="#C6CED6",width=4)
     for p in ir["phases"]:
-        if p.get("show_arrow",True) and p["start_frac"]<=t<=p["end_frac"]:
+        if p.get("show_arrow",True) and (p["start_frac"] <= t < p["end_frac"] or t == p["end_frac"] == 1):
             direction=p["net_flux_direction"]
             active = [s for s in ir["species"] if s["id"] in p["active_species_ids"]]
             if ir["field_mode"]=="selective_membrane" and all(
@@ -235,10 +237,11 @@ def draw_frame(draw,r,t):
                         s["initial_counts"].keys() | s["final_counts"].keys()) for s in active):
                 continue
             signs={"outward":(-1,1),"balanced_zero":(-1,1),"left_to_right":(1,),"right_to_left":(-1,)}[direction]
+            length, width, head, half_height = (34,2,6,3) if p.get("arrow_scale") == "small" else (60,3,9,5)
             for sign in signs:
-                x=640+sign*60
-                draw.line((640,204,x,204),fill="#DEE7EB",width=3)
-                draw.polygon([(x,204),(x-sign*9,199),(x-sign*9,209)],fill="#DEE7EB")
+                x = 640 + sign * length
+                draw.line((640,204,x,204),fill="#DEE7EB",width=width)
+                draw.polygon([(x,204),(x-sign*head,204-half_height),(x-sign*head,204+half_height)],fill="#DEE7EB")
     for s in ir["species"]:
         p=progress(ir,s["id"],t)
         for track in r["tracks"]:

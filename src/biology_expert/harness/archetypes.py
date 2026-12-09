@@ -32,6 +32,22 @@ def gradient_example(mode):
                              net_flux_direction="balanced_zero" if exchange else "left_to_right")])
 
 
+def aperture_example(mode, reference, moving, *auxiliary, flow_cue=None):
+    structures = [
+        dict(id=key, label=label, color=color)
+        for key, label, color in (reference, moving)
+    ]
+    return dict(
+        archetype=hinge_valve_aperture.NAME, mechanism_mode=mode, initial_value=0,
+        reference_structure=structures[0], moving_structure=structures[1],
+        auxiliary_structures=list(auxiliary),
+        transitions=[dict(id="open",start_frac=.1,end_frac=.5,to_value=1)],
+        flow_cue=flow_cue,
+        label_events=[dict(target_id=obj["id"],text=obj["label"],start_frac=0)
+                      for obj in [*structures,*auxiliary]],
+    )
+
+
 class ArchetypeRegistry:
     def __init__(self):
         self.plugins = {}
@@ -43,7 +59,17 @@ class ArchetypeRegistry:
                    reference_structure=dict(id="base",label="Reference",color="#408FD0"),
                    moving_structure=dict(id="cover",label="Cover",color="#F29372"),
                    auxiliary_structures=[],transitions=[dict(id="close",start_frac=0,end_frac=1,to_value=1)])
-        examples={hinge_valve_aperture.NAME:{"curtain_cover":cover},spatial_gradient.NAME:{
+        pore = aperture_example("paired_pore",
+                                ("tissue","Surrounding tissue","#3E7D4C"),
+                                ("cells","Paired cells","#5DBB63"),
+                                dict(id="stimulus",label="Opening cue",color="#E4572E",role="stimulus",side="top"))
+        valve = aperture_example("hinged_valve",
+                                 ("wall","Channel walls","#408FD0"),
+                                 ("leaflets","Valve leaflets","#F29372"),
+                                 dict(id="pressure",label="Pressure difference",color="#8669BF",role="context",side="top"),
+                                 dict(id="flow",label="Forward flow",color="#D1558A",role="context",side="left"),
+                                 flow_cue=dict(start_frac=.55,end_frac=1,direction="forward"))
+        examples={hinge_valve_aperture.NAME:{"curtain_cover":cover,"paired_pore":pore,"hinged_valve":valve},spatial_gradient.NAME:{
             mode:gradient_example(mode) for mode in ("selective_membrane","equilibrium_exchange")}}
         self.register(ArchetypePlugin("flow_chain", "Visible-contour anchors are solved automatically at compile time. Rigid subjects, directed energy, matter, signal or inhibition, hidden/dim edges and timed role labels.",
                                       FLOW_PROMPT, validate_flow, compile_flow, audit_flow,

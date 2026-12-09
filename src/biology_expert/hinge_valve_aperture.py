@@ -101,8 +101,8 @@ def compile_ir(ir,scene,folder,ctx):
         objects[1].update(slot=[890,205,1215,275],leader=[890,240,690,250],preserve_anchor=True)
     if ir["mechanism_mode"] == "paired_pore":
         objects[0]["leader"][-2:] = [515,310]
-        objects[1]["leader"][-2:] = [695,360]
-        objects[1]["preserve_anchor"] = True
+        objects[1].update(slot=[890,295,1215,365], leader=[890,330,695,330],
+                          preserve_anchor=True)
     if ir["mechanism_mode"] == "hinged_valve":
         objects[0]["leader"][-2:] = [516,310]
         objects[1]["leader"][-2:] = [761,360]
@@ -251,8 +251,15 @@ def audit(video,r):
         elif mode=="radial_aperture":
             val=(moving[mid_y].sum()-32)/160
         elif mode=="paired_pore":
-            idx=np.where(moving[mid_y])[0]
-            val=(np.diff(idx).max(initial=0)-4)/90
+            mid_x = width // 2 + pad_x
+            ix = np.flatnonzero(moving[mid_y])
+            left_cells, right_cells = ix[ix < mid_x], ix[ix >= mid_x]
+            if left_cells.size and right_cells.size:
+                # The central gap includes the closed pore's three-pixel seam.
+                gap = max(0, int(right_cells.min()) - int(left_cells.max()) - 3)
+                val = gap / 90.0
+            else:
+                val = -1
         else:
             _,ix=np.where(moving)
             mid_x=width//2+pad_x

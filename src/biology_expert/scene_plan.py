@@ -1124,8 +1124,9 @@ across adjacent shots of the same mechanism. Use schematic view for compiled dia
 For spatial_gradient draw two fixed compartments, an optional barrier and one or two particle species. Label both
 compartments and every species. Show transport by motion of those particles. Keep the compartment geometry fixed.
 For hinge_valve_aperture use one fixed reference, one moving mechanism and optional labeled peripheral dots.
-In hinged_valve use three flow tracers only during a stable open or closed hold. Reserve a distinct hold for
-observing flow after movement ends. Explain additional physiological causes or consequences through captions,
+In hinged_valve show flow_cue tracers only during fully open or fully closed stable holds, outside leaflet rotation.
+Any text-labeled flow or pressure cue must be a labeled auxiliary structure. Keep flow_cue itself unlabeled.
+Explain additional physiological causes or consequences through captions,
 condition labels, peripheral cues or the paired natural observation. Preserve every frozen claim ID without promising
 extra nested shapes, deformations or independent moving structures in the compiled panel.
 

@@ -1,13 +1,16 @@
 import json
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from PIL import ImageColor
-from biology_expert import hinge_valve_aperture as hinge, scene_plan
+from biology_expert import hinge_valve_aperture as hinge, scene_plan, spatial_gradient
+from biology_expert.harness.archetypes import ArchetypeRegistry
 from biology_expert.harness.production import LessonServices
 from biology_expert.overlay_composer import OverlayComposer
+from biology_expert.parametric_scene import Samples, mask
 from biology_expert.v6_models import PhaseModels
-from test_phase2b_plugins import aperture, compile_case
+from test_phase2b_plugins import aperture, compile_case, field
 
 
 @pytest.mark.parametrize("choice,flag,route", [
@@ -79,6 +82,58 @@ def test_composed_geometry(tmp_path, mode):
     services = LessonServices(SimpleNamespace(root=tmp_path,overlay=OverlayComposer()),{})
     movie, report = services.render(code, {"contract":scene}, tmp_path, plugin)
     assert report["passed"] and plugin.audit_l0(movie, code.registry)["passed"]
+
+
+def test_paired_pore_decoded_endpoints(tmp_path):
+    ir = aperture("paired_pore")
+    ir["reference_structure"]["color"] = "#3E7D4C"
+    ir["moving_structure"]["color"] = "#5DBB63"
+    ir["transitions"][0].update(start_frac=0, end_frac=1)
+    for label in ir["label_events"]:
+        label["start_frac"] = 0
+    scene = dict(scene_id="pore",duration=2,title="Central aperture",captions=[])
+    code = hinge.compile_ir(ir,scene,tmp_path,SimpleNamespace(relative=str))
+    services = LessonServices(SimpleNamespace(root=tmp_path,overlay=OverlayComposer()),{})
+    movie, report = services.render(code,{"contract":scene},tmp_path,None)
+    measured = hinge.audit(movie,code.registry)
+    transition = next(row for row in measured["events"] if row["id"] == "open_or_close")
+    assert 0 <= transition["measured"][0] < .05
+    assert transition["measured"][-1] > .90
+    assert report["passed"] and measured["passed"], (report, measured)
+
+
+def test_gradient_small_arrow(tmp_path):
+    ir = field("selective_membrane")
+    normal = ir["phases"][0]
+    normal["end_frac"] = .6
+    small = normal | dict(id="weaker",start_frac=.6,end_frac=1,arrow_scale="small")
+    ir["phases"].append(small)
+    with pytest.raises(ValueError, match="arrow_scale"):
+        spatial_gradient.validate(ir | {"phases":[normal,small | {"arrow_scale":"large"}]})
+    spatial_gradient.validate(ir)
+    scene = dict(scene_id="gradient",duration=2,title="Net flux",captions=[])
+    code = spatial_gradient.compile_ir(ir,scene,tmp_path,SimpleNamespace(relative=str))
+    services = LessonServices(SimpleNamespace(root=tmp_path,overlay=OverlayComposer()),{})
+    movie, report = services.render(code,{"contract":scene},tmp_path,None)
+    assert report["passed"] and spatial_gradient.audit(movie,code.registry)["passed"]
+    samples = Samples(movie)
+    try:
+        def span(t):
+            arrow_pixels = mask(samples.frame(t)[197:212,637:706],"#DEE7EB",32)
+            _, x = np.where(arrow_pixels)
+            return np.ptp(x) if x.size else 0
+        assert 25 <= span(.8) < span(.3)
+        assert span(.8) == span(1)
+    finally:
+        samples.cap.release()
+
+
+@pytest.mark.parametrize("mode", ["paired_pore","hinged_valve"])
+def test_aperture_examples_validate(mode):
+    plugin = ArchetypeRegistry().plugins[hinge.NAME]
+    example = plugin.example_specs[mode]
+    assert example["mechanism_mode"] == mode
+    assert plugin.validate(example) == example
 
 
 def test_l1_two_format_retries(tmp_path, monkeypatch):

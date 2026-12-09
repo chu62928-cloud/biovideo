@@ -68,11 +68,11 @@ The continuous-cover primitive retains an upper rim with a fixed attachment poin
 
 The critic receives registered event windows in seconds relative to the scene. Compiled registries retain their original normalized coordinates for rendering. Qwen L1 review requests enable thinking with a 512-token budget, including format retries. Sprite reviews keep thinking disabled. The SQLite review key includes the storyboard contract hash, video hash, scene and stage. A byte-identical candidate under the same contract inherits its final L1 report through the normal ingestion path. Interrupted calls remain retryable.
 
-Particle phases accept a boolean show_arrow, enabled by default. Each species requires a legend event. A labeled aperture shot identifies both its reference and its moving structure. Labeled auxiliary markers appear at the label onset.
+Particle phases accept a boolean show_arrow, enabled by default, and arrow_scale (normal or small). The smaller arrow preserves the declared direction. Each species requires a legend event. A labeled aperture shot identifies both its reference and its moving structure. Labeled auxiliary markers appear at the label onset.
 
 ## 二维机制剖面与自然现象镜
 
-开合插件直接绘制组织、固定参照和可动结构。管腔模式在双壁间绘制有厚度的铰链瓣叶，并从成片分别测量三条错时流迹。成对孔隙使用两片弯曲结构围成中央通道，径向孔径使用有放射纹理的外环。遮挡模式保留二维示意。旧的 grounded_schematic 参数仍可选择程序化示意。刚体剪影由 flow_chain 的素材工具管理。
+开合插件直接绘制组织、固定参照和可动结构。管腔模式在双壁间绘制有厚度的铰链瓣叶，并从成片分别测量三条错时流迹。成对孔隙沿中线测量左右内缘的距离，引线避开测量线；径向孔径使用有放射纹理的外环。遮挡模式保留二维示意。旧的 grounded_schematic 参数仍可选择程序化示意。刚体剪影由 flow_chain 的素材工具管理。
 
 自然镜从经过审核的文生图首帧或相邻获批自然镜的干净末帧开始。生成与审核共享自然环境、连接关系和固定机位要求。L0 在解码帧的首、中、末三个时间点匹配分布在画面不同位置的特征，估算全局尺度；足够的跨区域内点支持超过 22% 的尺度变化时退回，保留三组比值。特征不足记录为空，逐镜视觉审核继续检查构图和动作。
 
