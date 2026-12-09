@@ -49,3 +49,22 @@ def test_keyframe_format_retry_uses_same_image(tmp_path,monkeypatch):
     image.write_bytes(b"test")
     assert models.vision("keyframe_review","Review initial pose",image,"a")==flags
     assert attempts==[False,True]
+
+
+@pytest.mark.parametrize("order,durations,primary,mixed,valid",[
+    ("ND",(5,10),None,True,True),
+    ("DN",(8,7),None,True,False),
+    ("ND",(7,8),None,True,False),
+    ("DD",(7,8),"hinge_valve_aperture",False,True),
+    ("ND",(5,10),"hinge_valve_aperture",False,False),
+])
+def test_teaching_route_contract(order,durations,primary,mixed,valid):
+    from biology_expert.scene_plan import DIAGRAM,GENERATIVE,PlanStructureError,validate_teaching_route
+    shots=[dict(scene_id=str(i),duration=duration,modality_route=GENERATIVE if m=="N" else DIAGRAM,
+                archetype="natural_motion" if m=="N" else "spatial_gradient")
+           for i,(m,duration) in enumerate(zip(order,durations))]
+    if valid:
+        validate_teaching_route(shots,primary,mixed)
+    else:
+        with pytest.raises(PlanStructureError):
+            validate_teaching_route(shots,primary,mixed)

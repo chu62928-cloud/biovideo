@@ -76,6 +76,6 @@ Particle phases accept a boolean show_arrow, enabled by default. Each species re
 
 自然镜从经过审核的文生图首帧或相邻获批自然镜的干净末帧开始。生成与审核共享自然环境、连接关系和固定机位要求。L0 在解码帧的首、中、末三个时间点匹配分布在画面不同位置的特征，估算全局尺度；足够的跨区域内点支持超过 22% 的尺度变化时退回，保留三组比值。特征不足记录为空，逐镜视觉审核继续检查构图和动作。
 
-自动编排根据教学目标选择路线。对同时要求外部现象和内部成因的课程，导演先安排一个 4–5 秒的自然观察镜，再用一至两个机制图解释成因。切换模态的入镜声明 view_change、允许变化和可见提示。纯内部机制使用程序化示意。两类镜头经过相同的候选、逐镜和跨镜发布门禁。
+自动编排以单个选择值区分注册原型、多种示意图和 observation_then_mechanism。规划校验检查实际镜头顺序、时长和模态。对同时要求外部现象和内部成因的课程，导演先安排一个 4–5 秒的自然观察镜，再用一至两个机制图解释成因。切换模态的入镜声明 view_change、允许变化和可见提示。纯内部机制使用程序化示意。两类镜头经过相同的候选、逐镜和跨镜发布门禁。
 
 At a cut, the continuity reviewer sees the last outgoing and first incoming frames in order. The supplementary incoming contact sheet includes the midpoint of each declared state so the reviewer can locate movement within the shot and distinguish it from a jump at the cut.

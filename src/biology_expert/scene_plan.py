@@ -1045,12 +1045,26 @@ def _grade_plan_audit(response):
 
 
 AUTO_TEACHING_ROUTE = """For a goal that asks for both a visible phenomenon and its internal cause,
-select no single primary archetype. Start with one 4-5 second contextual natural_motion observation,
+choose observation_then_mechanism. A visible change within a microscopic or internal structure alone is a diagram goal. A natural observation requires a separately requested external phenomenon visible in its environmental context. Start with one 4-5 second contextual natural_motion observation,
 then use one or two registered diagrams to explain the causal mechanism. For a purely internal
 mechanism use deterministic diagrams throughout. Choose a natural-only lesson only when the goal
 is solely an external observation. For each change of modality or biological scale, declare
 observable_contract.transition with kind=view_change, the specific allowed change and a brief cue
 visible at the cut. Show the same biological condition across the change of representation."""
+def validate_teaching_route(shots,primary,mixed_observation):
+    routes=[s["modality_route"] for s in shots]
+    if mixed_observation:
+        valid=(len(shots) in (2,3) and routes==[GENERATIVE]+[DIAGRAM]*(len(shots)-1)
+               and shots[0].get("archetype")=="natural_motion" and 4<=shots[0]["duration"]<=5)
+        expected="one 4-5 second external observation followed by one or two internal diagrams"
+    else:
+        route=GENERATIVE if primary=="natural_motion" else DIAGRAM
+        valid=all(value==route for value in routes)
+        expected=f"all shots use {route} for the selected teaching goal"
+    if not valid:
+        raise PlanStructureError([dict(scene_id=shots[0]["scene_id"],field="modality_route",got=routes,expected=expected)])
+
+
 NATURAL_PLAN_PROMPT="""Direct a continuous natural-video lesson grounded in the supplied frozen facts and their scope.
 Use natural_motion for every shot with modality_route GENERATIVE_VISUAL, view_mode natural and visual_scale macro_organism.
 Return JSON {entity_style_guide:[{entity,geometry,color}],scenes:[{title,design,duration,modality_route,archetype,
@@ -1223,14 +1237,14 @@ no dependency is needed."""
     primary = None
     mixed_observation=False
     if task.get("engine") == "v6" and not require_mixed:
-        selected = ask("lesson_archetype", "Choose ONE registered archetype if it can show the requested observable goal throughout the lesson. Consider timed auxiliary cues and explanatory captions for supporting facts. Return {archetype:name_or_null,observation_plus_internal_mechanism:boolean,reason:string}. Select null for mixed mechanisms, including when the observation alone fits natural_motion. Honor the requested render_strategy. For grounded_schematic prefer a parameterized mechanism in a pure 2D textbook cross-section. For natural_motion plan continuous physical action without drawn labels or added indicators." + (AUTO_TEACHING_ROUTE if task.get("render_strategy","auto")=="auto" else ""), {"request":task["request"],"capabilities":manifest,"render_strategy":task.get("render_strategy","auto")})
+        selected = ask("lesson_archetype", "Choose ONE registered archetype if it can show the requested observable goal throughout the lesson. Consider timed auxiliary cues and explanatory captions for supporting facts. Return {archetype:registered_name_or_observation_then_mechanism_or_null,reason:string}. Choose observation_then_mechanism only when the request explicitly includes a macroscopic observational goal followed by an internal explanation. Select null for multiple diagram primitives. Honor the requested render_strategy. For grounded_schematic prefer a parameterized mechanism in a pure 2D textbook cross-section. For natural_motion plan continuous physical action without drawn labels or added indicators." + (AUTO_TEACHING_ROUTE if task.get("render_strategy","auto")=="auto" else ""), {"request":task["request"],"capabilities":manifest,"render_strategy":task.get("render_strategy","auto")})
         primary = selected.get("archetype")
+        mixed_observation=primary=="observation_then_mechanism"
+        if mixed_observation:
+            primary=None
         if primary is not None and primary not in manifest:
             raise ValueError("Unknown primary lesson archetype")
         strategy=task.get("render_strategy","auto")
-        mixed_observation=(strategy=="auto" and selected.get("observation_plus_internal_mechanism") is True)
-        if mixed_observation:
-            primary=None
         if strategy=="natural_motion":
             primary="natural_motion"
         elif strategy=="grounded_schematic" and primary in (None,"natural_motion"):
@@ -1394,17 +1408,13 @@ coherent, explain the dependency in replan_reason.""",
             storyboard = _validate_normalized_plan(normalized, normalizations, facts, task["duration"],
                                                   task["backend"], ceiling, require_mixed=require_mixed, budget_config=limits,
                                                   duration_range=duration_range)
-            if mixed_observation:
-                shots=storyboard["scenes"]
-                if (len(shots) not in (2,3) or shots[0].get("archetype")!="natural_motion"
-                    or not 4<=shots[0]["duration"]<=5 or any(s["modality_route"]!=DIAGRAM for s in shots[1:])):
-                    raise PlanStructureError([dict(scene_id=shots[0]["scene_id"],field="modality_route",
-                        got=[s["modality_route"] for s in shots],expected=AUTO_TEACHING_ROUTE)])
+            if auto_route and not require_mixed:
+                validate_teaching_route(storyboard["scenes"],primary,mixed_observation)
             if auto_route:
                 for left,right in zip(storyboard["scenes"],storyboard["scenes"][1:]):
                     if left["modality_route"]!=right["modality_route"]:
                         transition=right["observable_contract"].get("transition") or {}
-                        if transition.get("kind")!="view_change" or not all(transition.get(k) for k in ("allowed_change","cue")):
+                        if transition.get("kind")!="view_change" or transition_problem(transition):
                             raise PlanStructureError([dict(scene_id=right["scene_id"],field="observable_contract.transition",
                                 got=transition,expected="view_change with allowed_change and visible cue at the modality cut")])
             if primary and (primary=="natural_motion" or all(s["modality_route"]==DIAGRAM for s in storyboard["scenes"])):

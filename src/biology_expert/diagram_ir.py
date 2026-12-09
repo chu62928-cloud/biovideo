@@ -19,7 +19,7 @@ one mechanism progressing through time. If independent simultaneous panels are
 essential, declare their count and use the freeform renderer. Preserve every
 required spatial relation, including spanning a divider, throughout the shot.
 A stationary closed passage requires neither a transfer nor an opening event.
-Use freeform Manim for branched paths, paired independent bodies, custom hinged or
+Use the registered plugin capability manifest first: its supported geometry is compiled directly. A single straight channel with one hinged gate supports visible forward passage or blocked return. More complex channels and multiple independent gates exceed that primitive. For generic diagrams outside the registered capabilities use freeform Manim for branched paths, paired independent bodies, custom hinged or
 domed sheets, and transfer along a continuous conduit. A nested stack of contours
 does not implement these relationships. Set required_geometry to a list drawn from
 branched_path, paired_bodies, shaped_sheet, conduit_flow, particle_trajectories when applicable.

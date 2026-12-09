@@ -54,10 +54,10 @@ class ArchetypeRegistry:
             natural_motion.NATURAL_CONTEXT+" "+natural_motion.LOCKED_CAMERA,{"single_movement":natural_motion.EXAMPLE}))
         conventions = {
             hinge_valve_aperture.NAME: "Textbook 2D cross-sections only. For curtain_cover the curtain canvas has two main layers: a fixed central reference circle and a curved cover. Up to three peripheral indicator dots are supported. Plan and assess these layers; an additional nested anatomical background is outside this canvas. At value=0 the cover retains a visible rim 8-10% of the reference height, attached to the top; its leader stays attached. Radial apertures stay concentric; paired pores and paired valve leaflets remain symmetric about the fixed reference.",
-            spatial_gradient.NAME: spatial_gradient.MODE_GUIDE,
+            spatial_gradient.NAME: spatial_gradient.MODE_GUIDE + " Fixed regions and barriers show particle redistribution. Use this view to explain transport; structural collapse or moving cell outlines require a separate capability.",
         }
         for module, summary in (
-            (hinge_valve_aperture, "2D geometric gating mechanisms only. External skin and hair deformation require natural observation. curtain_cover extends a curved cover down from a persistent upper rim and retracts it over a fixed dome. It does not rotate in 3D. radial_aperture scales a concentric opening in a fixed outer ring. paired_pore opens a central gap between symmetric curved sides. hinged_valve rotates paired leaflets inside a two-wall channel for one-way flow."),
+            (hinge_valve_aperture, "2D geometric gating mechanisms only. External skin and hair deformation require natural observation. curtain_cover extends a curved cover down from a persistent upper rim and retracts it over a fixed dome. It does not rotate in 3D. radial_aperture scales a concentric opening in a fixed outer ring. paired_pore opens a central gap between symmetric curved sides. hinged_valve rotates one pair of leaflets inside one straight two-wall channel. Three visible tracers pass through the open gate or reverse above the closed gate. Plan one gate, one pair of walls, and one flow direction per shot."),
             (spatial_gradient, spatial_gradient.MODE_GUIDE),
         ):
             self.register(ArchetypePlugin(module.NAME, summary, module.PROMPT, module.validate, module.compile_ir, module.audit, conventions[module.NAME],examples[module.NAME]))
