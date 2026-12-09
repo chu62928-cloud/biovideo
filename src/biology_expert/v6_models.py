@@ -78,7 +78,8 @@ class CallLedger:
         if provider == "qwen" and scene and purpose is not None:
             if purpose not in QWEN_SCENE_CAPS:
                 raise ValueError("Unknown Qwen audit purpose: " + purpose)
-            used = sum(row["scene_id"] == scene and row["purpose"] == purpose for row in rows)
+            used = sum(row["scene_id"] == scene and row["purpose"] == purpose
+                       and not (purpose == "l1_review" and row.get("format_retry")) for row in rows)
             remaining = min(remaining, self.qwen_caps[purpose] - used)
         return max(0, remaining)
 
@@ -86,7 +87,11 @@ class CallLedger:
         reserve = getattr(self, "first_pass_reserve", {}).get(provider, 0)
         if reserve and self.remaining(provider) <= reserve:
             raise BudgetExhausted(f"{provider} reserved for first passes: {self.protected_scenes}")
-        if self.remaining(provider, scene, purpose) == 0:
+        # A format correction belongs to the current review. Charge each actual
+        # call to the global budget while counting one review against the shot.
+        correcting = provider == "qwen" and purpose == "l1_review" and metadata.get("format_retry")
+        available = self.remaining(provider) if correcting else self.remaining(provider, scene, purpose)
+        if available == 0:
             raise BudgetExhausted(f"{provider} budget exhausted for {scene or 'task'}")
         row = {"call_id": f"v6_{len(self.rows) + 1:03}", "provider": provider, "purpose": purpose,
                "scene_id": scene, "status": "pending", "started": time.time(),
@@ -298,13 +303,15 @@ class PhaseModels:
                             max_retries=0, timeout=180)
             response = client.chat.completions.create(
                 model=model, messages=[{"role": "user", "content": content}],
-                max_completion_tokens=4096 if purpose == "visual_morphology_reference" else 1600+thinking.get("thinking_budget",0), response_format={"type": "json_object"},
+                max_completion_tokens=4096 if purpose in {"visual_morphology_reference","l1_review"} else 1600, response_format={"type": "json_object"},
                 extra_body=thinking,
             )
             (self.root / f"{call_id}_response.json").write_text(
                 response.model_dump_json(indent=2), encoding="utf-8"
             )
             usage = response.usage.model_dump() if response.usage else None
+            if purpose == "l1_review" and response.choices[0].finish_reason == "length":
+                return "", usage, {"response_model":response.model,"finish_reason":"length"}
             if response.choices[0].finish_reason != "stop":
                 error = ValueError("Incomplete vision response")
                 error.usage = usage
@@ -327,7 +334,7 @@ class PhaseModels:
             return value
 
         reviewed = purpose in {"sprite_review", "l1_review", "keyframe_review"}
-        attempts = 2 if reviewed else 1
+        attempts = 3 if purpose == "l1_review" else 2 if reviewed else 1
         for attempt in range(attempts):
             if attempt:
                 prompt += "\nCorrect the response fields: " + format_error + ". Return ONLY one valid JSON object matching the required schema, with no prose or markdown fences."

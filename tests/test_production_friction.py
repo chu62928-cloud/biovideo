@@ -26,6 +26,7 @@ def test_field_feedback_then_revision(tmp_path):
     fx.registry.plugins[hinge.NAME]=replace(plugin,compile=lambda spec,*_:spec,audit_l0=lambda *_:{"passed":True})
     good=aperture("curtain_cover")
     good["auxiliary_structures"]=[dict(id="cue",label="Cue",color="#FF9922",side="left",role="stimulus")]
+    good["label_events"].append(dict(target_id="cue",text="Cue",start_frac=0))
     bad=deepcopy(good)
     bad["auxiliary_structures"][0]["side"]="center"
     with pytest.raises(ValueError,match=r"auxiliary_structures\[0\].side='center'.*'left', 'right', 'top'"):

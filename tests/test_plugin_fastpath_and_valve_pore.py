@@ -1,0 +1,103 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+from PIL import ImageColor
+from biology_expert import hinge_valve_aperture as hinge, scene_plan
+from biology_expert.harness.production import LessonServices
+from biology_expert.overlay_composer import OverlayComposer
+from biology_expert.v6_models import PhaseModels
+from test_phase2b_plugins import aperture, compile_case
+
+
+@pytest.mark.parametrize("choice,flag,route", [
+    ("observation_then_mechanism", True, "observation_then_mechanism"),
+    ("observation_then_mechanism", False, hinge.NAME),
+    ("natural_motion", "true", hinge.NAME),
+    (hinge.NAME, False, hinge.NAME),
+    (None, False, None),
+])
+def test_director_and_plan_prompt(choice, flag, route):
+    selections = []
+
+    class Captured(Exception):
+        pass
+
+    def ask(purpose, prompt, context):
+        if purpose == "lesson_archetype":
+            selections.append(context)
+            if len(selections) == 2:
+                assert "natural_motion" not in context["capabilities"]
+                return {"archetype": hinge.NAME}
+            return {"archetype": choice, "explicit_external_macro_observation": flag}
+        assert purpose == "scene_plan"
+        if route is None:
+            assert scene_plan.MICROSCOPIC_STRUCTURE in prompt
+        else:
+            assert prompt == scene_plan.PLUGIN_PLAN_PROMPT
+            assert context["selected_route"] == route
+            assert all(token not in prompt for token in (
+                "conduit_flow", "relative_width", "allowed_projection", "visible_relations",
+                scene_plan.MICROSCOPIC_STRUCTURE, scene_plan.DIAGRAM_CAPABILITIES))
+            assert len(prompt) < len(scene_plan._legacy_plan_prompt({}))/3
+        raise Captured
+
+    task = dict(engine="v6", backend="code2video", duration=15, request="Explain the change.")
+    with pytest.raises(Captured):
+        scene_plan.plan(task, {"claims":[]}, ask)
+    assert len(selections) == (2 if choice != route else 1)
+
+
+def test_auxiliary_and_transition_validation():
+    ir = aperture("paired_pore")
+    dot = dict(id="driver", label="Driver", role="context", side="left", color="#A3B524")
+    with pytest.raises(ValueError, match="driver"):
+        hinge.validate(ir | {"auxiliary_structures":[dot]})
+    with pytest.raises(ValueError, match="empty transitions"):
+        hinge.validate(ir | {"static_contrast":True})
+    for delta in (0, .14):
+        with pytest.raises(ValueError, match="observable change"):
+            hinge.validate(ir | {"transitions":[ir["transitions"][0] | {"to_value":delta}]})
+    hinge.validate(ir | {"transitions":[], "static_contrast":True})
+
+
+@pytest.mark.parametrize("mode", ["paired_pore", "hinged_valve"])
+def test_composed_geometry(tmp_path, mode):
+    plugin, scene, code = compile_case(mode, tmp_path)
+    if mode == "paired_pore":
+        moving = code.registry["ir"]["moving_structure"]
+        obj = next(obj for obj in code.registry["objects"] if obj["id"] == moving["id"])
+        anchor = tuple(obj["leader"][-2:])
+        for t in (0, .2, .35, .5, 1):
+            assert code.image(t).getpixel(anchor) == ImageColor.getrgb(moving["color"])
+    else:
+        frame = code.image(.5)
+        for x in (612, 640, 668):
+            pixels = list(frame.crop((x-10, 246, x+11, 470)).getdata())
+            assert pixels.count((255,57,226)) >= 140
+            assert pixels.count((255,255,255)) >= 20
+    services = LessonServices(SimpleNamespace(root=tmp_path,overlay=OverlayComposer()),{})
+    movie, report = services.render(code, {"contract":scene}, tmp_path, plugin)
+    assert report["passed"] and plugin.audit_l0(movie, code.registry)["passed"]
+
+
+def test_l1_two_format_retries(tmp_path, monkeypatch):
+    for key in ("DASHSCOPE_API_KEY","QWEN_BASE_URL","QWEN_MODEL"):
+        monkeypatch.setenv(key, "offline")
+    model = PhaseModels(tmp_path, 10, {"video_review_limit":1})
+    valid = dict(verdict="PASS", morphology_pass=True, mechanism_pass=True,
+                 visual_clarity_pass=True, findings=[], actionable_fix="")
+    responses = iter([("length", '{"verdict":'), ("stop", "{}"), ("stop", json.dumps(valid))])
+    def create(**params):
+        assert params["extra_body"]["thinking_budget"] == 512
+        assert params["max_completion_tokens"] >= 2048
+        finish, content = next(responses)
+        return SimpleNamespace(model="offline",usage=None,model_dump_json=lambda **kw:"{}",
+                               choices=[SimpleNamespace(finish_reason=finish,message=SimpleNamespace(content=content))])
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr("openai.OpenAI", lambda **kw:client)
+    image = tmp_path/"sheet.jpg"
+    image.write_bytes(b"mock")
+    assert model.vision("l1_review","visual_clarity_pass", image, "scene_01") == valid
+    assert [row["format_retry"] for row in model.ledger.rows] == [False, True, True]
+    assert model.ledger.remaining("qwen","scene_01","l1_review") == 0

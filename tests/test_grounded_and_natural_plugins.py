@@ -45,6 +45,7 @@ def test_indicator_identity_and_connection(tmp_path):
     with pytest.raises(ValueError,match="distinct"):
         hinge.validate(ir)
     ir["auxiliary_structures"].pop()
+    ir["label_events"].append(dict(target_id="left",text="left",start_frac=0))
     code=hinge.compile_ir(ir,dict(scene_id="a",duration=2),tmp_path,SimpleNamespace(relative=str))
     img=code.image(.5)
     assert (255,255,255) not in img.crop((407,449,429,472)).getdata()

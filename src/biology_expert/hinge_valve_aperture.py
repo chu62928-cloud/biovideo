@@ -12,7 +12,7 @@ reference_structure:{id,label,color}, moving_structure:{id,label,color}, auxilia
 initial_value:0..1, transitions:[{id,start_frac,end_frac,to_value,active_auxiliary_ids:[]}],
 flow_cue:null or {start_frac,end_frac,direction:forward|reverse_blocked},label_events:[{target_id,text,start_frac}]}. When labeling, include both the reference and moving structure.
 Use active_auxiliary_ids only for active contraction or neural firing, never for a relaxing or resting actuator. Use distinct high contrast colors. For curtain_cover 1 means covered; for other modes 1 means open.
-Use curtain_cover for covering/uncovering, radial_aperture for concentric resizing. Preserve reference and moving structure roles across neighboring shots. Place flow cues on an open (forward) or closed (reverse_blocked) hold. Optional static_contrast:true."""
+Use curtain_cover for covering/uncovering, radial_aperture for concentric resizing. Preserve reference and moving structure roles across neighboring shots. Place flow cues on an open (forward) or closed (reverse_blocked) hold. Keep mechanism_mode identical across adjacent shots of this mechanism. In paired_pore use background tissue or pore region as the reference and paired moving cells as the moving structure. Label every auxiliary dot. Use static_contrast:true only with empty transitions."""
 
 
 def validate(ir,*,labels_required=False):
@@ -43,10 +43,11 @@ def validate(ir,*,labels_required=False):
             side=row["side"]
             c.add(side not in sides,f"{path}.side={side!r} already occupied; available {sorted({'left','right','top'}-sides)}")
             sides.add(side)
-    c.labels(ir,ids,ids-aux_ids if labels_required or ir.get("label_events") else ())
+    c.labels(ir,ids,ids if labels_required or ir.get("label_events") else aux_ids)
     initial=ir.get("initial_value")
     valid_curve=c.add(fraction(initial),f"initial_value={initial!r}; expected [0,1]")
     previous=0
+    previous_value=initial
     changed=False
     transitions=list(c.rows(ir,"transitions"))
     c.add(len(transitions)<=64,"transitions: maximum 64 windows")
@@ -56,10 +57,13 @@ def validate(ir,*,labels_required=False):
         value=row.get("to_value")
         valid_curve &= c.add(fraction(value),f"{path}.to_value={value!r}; expected [0,1]")
         valid_curve &= fraction(row.get("start_frac")) and fraction(row.get("end_frac")) and row["start_frac"]<row["end_frac"]
-        changed |= value!=initial
+        if fraction(value) and fraction(previous_value):
+            changed |= abs(value-previous_value) >= .15-1e-12
+        previous_value=value
         active=row.get("active_auxiliary_ids",[])
         c.add(isinstance(active,list) and all(isinstance(k,str) and k in aux_ids for k in active),
               f"{path}.active_auxiliary_ids={active!r}; expected IDs from {sorted(aux_ids)}")
+    c.add(not transitions or ir.get("static_contrast") is not True,"static_contrast requires empty transitions")
     c.add(changed or ir.get("static_contrast") is True,"Missing observable change")
     cue=ir.get("flow_cue")
     if cue is not None:
@@ -70,6 +74,10 @@ def validate(ir,*,labels_required=False):
             c.window(cue,"flow_cue")
             if valid_curve and isinstance(ir.get("transitions"),list) and len(transitions)==len(ir["transitions"]) and fraction(cue.get("start_frac")) and fraction(cue.get("end_frac")):
                 a,b=cue["start_frac"],cue["end_frac"]
+                for _,row in transitions:
+                    start,end=row["start_frac"],row["end_frac"]
+                    if max(a,start) < min(b,end):
+                        c.add(abs(row["to_value"]-state(ir,start)) < 1e-12,"flow_cue overlaps a moving transition")
                 times=[a,b]+[r["end_frac"] for _,r in transitions if a<r["end_frac"]<b]
                 c.add(all(abs(state(ir,t)-(cue.get("direction")=="forward"))<.1 for t in times),"flow_cue requires a stable hold")
     c.raise_if_any(NAME)
@@ -93,7 +101,8 @@ def compile_ir(ir,scene,folder,ctx):
         objects[1].update(slot=[890,205,1215,275],leader=[890,240,690,250],preserve_anchor=True)
     if ir["mechanism_mode"] == "paired_pore":
         objects[0]["leader"][-2:] = [515,310]
-        objects[1]["leader"][-2:] = [640,266]
+        objects[1]["leader"][-2:] = [695,360]
+        objects[1]["preserve_anchor"] = True
     if ir["mechanism_mode"] == "hinged_valve":
         objects[0]["leader"][-2:] = [516,310]
         objects[1]["leader"][-2:] = [761,360]
@@ -158,7 +167,7 @@ def draw_mechanism(draw,r,t):
                 arc=math.sqrt(max(0,1-(y/94)**2))
                 offset=45*value*arc
                 inner.append((640+side*offset,360+y))
-                outer.append((640+side*(offset+45*arc),360+y))
+                outer.append((640+side*(offset+68*arc),360+y))
             throat.extend(inner if side==-1 else reversed(inner))
             draw.polygon(inner+list(reversed(outer)),fill=moving)
             draw.line(outer,fill="#CCCFBB",width=2)
@@ -192,9 +201,9 @@ def draw_mechanism(draw,r,t):
                 forward=cue["direction"]=="forward"
                 y=456-192*p if forward else 257+94*(1-abs(2*p-1))
                 direction=-1 if forward or p>=.5 else 1
-                draw.line((x,y-direction*15,x,y),fill="#B797BA",width=2)
-                draw.polygon([(x,y+direction*8),(x-4,y+direction*3),(x+4,y+direction*3)],fill="#FF39E2")
-                draw.ellipse((x-5,y-5,x+5,y+5),fill="#FF39E2")
+                draw.line((x,y-direction*20,x,y),fill="#B797BA",width=2)
+                draw.polygon([(x,y+direction*16),(x-6,y+direction*7),(x+6,y+direction*7)],fill="#FF39E2")
+                draw.ellipse((x-8,y-8,x+8,y+8),fill="#FF39E2",outline="white",width=1)
 
 
 def draw_auxiliary(draw,r,t):

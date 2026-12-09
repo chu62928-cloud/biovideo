@@ -81,3 +81,9 @@ Particle phases accept a boolean show_arrow, enabled by default. Each species re
 At a cut, the continuity reviewer sees the last outgoing and first incoming frames in order. The supplementary incoming contact sheet includes the midpoint of each declared state so the reviewer can locate movement within the shot and distinguish it from a jump at the cut.
 
 观察引出机制的课程在独立分镜审核中显式携带 mixed_observation。首镜的 4–5 秒观察与后镜的解释通过可见的 view_change 提示衔接。15 秒课程允许 4 秒观察接 11 秒机制解释，显式设置的镜长上限优先。已有原型和模态冲突由校验器报告，局部修订可同时调整原型、模态与视图。注册插件的呈现契约按插件规范为单面板，规划阶段的视觉选型探测仅检查尚未覆盖的镜头。双区室梯度镜头须为两个区室和每个物种声明标注。
+
+### Registered lesson planning and review
+
+The director records whether the request explicitly asks for an external, naked-eye observation. Automatic natural and mixed routes require that boolean decision. A missing or false decision triggers a second selection restricted to compiled plugins. A registered route uses compact planning and audit instructions with capability summaries. Unselected legacy routes retain the original schema guidance. Supporting facts outside a plugin's drawable vocabulary are taught through captions or the paired observation shot.
+
+Adjacent hinge shots inherit the approved mechanism mode. Every auxiliary marker needs a label. A moving shot requires a change of at least 0.15 between successive values, and flow cues occupy stable holds. The L1 reviewer accepts the system transition cue on the first condition strip. Its 512-token thinking allowance shares a 4096-token response window. Up to two format corrections belong to one scene review, with each provider call charged to the global budget.

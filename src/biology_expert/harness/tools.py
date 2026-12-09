@@ -87,7 +87,13 @@ class SceneTools:
 
     def update_scene_spec(self,sid,archetype,spec):
         plugin = self.runner.registry.plugins[archetype]
-        contract = self.runner.inspect(sid)["contract"]
+        state = self.runner.inspect(sid)
+        contract = state["contract"]
+        previous = state.get("previous_scene_closing_state") or {}
+        if archetype == "hinge_valve_aperture" and previous.get("archetype") == archetype:
+            expected_mode = previous["approved_spec"]["mechanism_mode"]
+            if spec.get("mechanism_mode") != expected_mode:
+                raise ValueError(f"Adjacent mechanism shots must preserve mechanism_mode={expected_mode}")
         declared = contract.get("archetype")
         if declared and declared != archetype:
             raise ValueError("Use the archetype approved in the storyboard")
