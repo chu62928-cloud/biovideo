@@ -167,6 +167,11 @@ def contact_sheet(items, target, columns=2, *, crop=None, frame_indices=None, ti
 def sample_sheet(video, scene, target, window=None):
     start, end = window or (0, scene["duration"])
     times = [start + (end-start)*part for part in (.025, .34, .66, .986)]
+    if scene.get("review_state_midpoints"):
+        # A movement can occur entirely between two of the standard cut samples.
+        midpoints=[(state["start"]+state["end"])/2 for state in scene.get("states",[])
+                   if start<=state["start"]<state["end"]<=end]
+        times=sorted(set(times+midpoints))
     # Read presentation times from the video stream, including variable-rate and short final frames.
     data = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames",
                                     "-show_entries", "frame=best_effort_timestamp_time", "-of", "json",

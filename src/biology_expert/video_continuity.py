@@ -156,13 +156,13 @@ needed in the incoming scene. Context: """ + json.dumps(context, ensure_ascii=Fa
                 if registered:
                     from .scene_critic import sample_sheet
                     progression = folder / f"incoming_{boundary:06}.jpg"
-                    sample_sheet(clips[index+1], right, progression)
+                    sample_sheet(clips[index+1], right | {"review_state_midpoints":True}, progression)
                     references = (progression,)
                     prompt += (" The second board contains chronological samples from the incoming clip. "
                                "Separate persistent subjects from time-varying annotations. Check whether a "
                                "disappearing annotation is explained by the visible new lesson cue and its "
                                "subsequent progression. A reset of an unexplained physical state still fails. "
-                               "Report the actual evidence for the transition.")
+                               "Cite the exact adjacent frames for a discontinuity. Later changes inside a shot are assessed against their corresponding state times and do not by themselves establish a reset at the cut. Report the actual evidence for the transition.")
                 review = models.vision("cut_continuity", prompt, board, None, references=references)
                 if isinstance(review, dict) and "frame_tags" not in review:
                     review = models.vision("cut_continuity", prompt + "\nThe prior response omitted frame_tags. "

@@ -245,7 +245,9 @@ def audit(video,r):
         if grounded:
             frame=samples.frame(t)[py:py+plate.height,px:px+plate.width]
             fixed=stable.sum()>80 and np.abs(frame-template)[stable].mean()<14
-        moving=mask(img,ir["moving_structure"]["color"])
+        # A textured baseplate may contain skin tones near the motion overlay.
+        # Match the flat overlay more specifically on decoded grounded frames.
+        moving=mask(img,ir["moving_structure"]["color"],12 if grounded else 44)
         if mode=="curtain_cover":
             open_area = 0.041 * math.pi * 123 * 118
             full_area = math.pi * 123 * 118

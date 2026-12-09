@@ -16,7 +16,7 @@ from test_phase2b_plugins import aperture
 def grounded(folder,mode="curtain_cover"):
     image=Image.new("RGB",(440,320),"#080D15")
     draw=ImageDraw.Draw(image)
-    draw.ellipse((18,18,422,302),fill="#BC9563",outline="#EBD091",width=12)
+    draw.ellipse((18,18,422,302),fill="#D49B7D",outline="#EBD091",width=12)
     for x in range(30,410,12):
         draw.line((x,80,x+5,240),fill="#855838",width=5)
     path=folder/"reference.png"
@@ -167,3 +167,14 @@ def test_natural_plugin_controls_route_before_validation():
                                        modality_route="PROGRAMMATIC_DIAGRAM"),"scene_01")
     assert shot["modality_route"]==GENERATIVE and shot["view_mode"]=="natural"
     assert changes and "GENERATIVE_VISUAL" in NATURAL_PLAN_PROMPT
+
+
+def test_cut_evidence_samples_within_each_state(tmp_path):
+    from biology_expert.scene_critic import sample_sheet
+    raw=tmp_path/"moving.mp4"
+    ffmpeg("-y","-f","lavfi","-i","testsrc2=size=320x180:rate=30","-t","3",raw)
+    target=tmp_path/"cut.jpg"
+    scene=dict(scene_id="a",duration=3,states=[dict(start=i,end=i+1) for i in range(3)])
+    sample_sheet(raw,scene | {"review_state_midpoints":True},target)
+    times=[tile["time_s"] for tile in load(target.with_suffix(".tiles.json"))]
+    assert times==sorted(times) and all(t in times for t in (.5,1.5,2.5))
