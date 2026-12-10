@@ -115,8 +115,10 @@ def check_redundancy(ticket, registry, ask, *, max_core_plugins=8):
 
 SDK = """Author an abstract rendering plugin, never a topic. Output JSON {plugin_code:string,test_code:string}.
 Plant and molecular names must occur only in producer input at runtime, never literals or identifiers in plugin source.
-Top-level exports are literal NAME, SUMMARY, VISUAL_CONVENTIONS, PROMPT, EXAMPLE_SPEC, ALLOWED_FIELDS (list/tuple);
-use plain dictionary literals. Write EXAMPLE_SPEC["archetype"] as the exact string literal used in NAME,
+Required top-level literal export types: NAME, SUMMARY, VISUAL_CONVENTIONS, PROMPT are four nonempty strings.
+VISUAL_CONVENTIONS is concise prose for L1, never a dictionary. Put any constants in a separate named assignment.
+PROMPT documents the exact top-level and nested IR keys the producer can author. EXAMPLE_SPEC is a dictionary.
+ALLOWED_FIELDS is a list or tuple of strings. Use plain dictionary literals. Write EXAMPLE_SPEC["archetype"] as the exact string literal used in NAME,
 and include "archetype" in ALLOWED_FIELDS. Read shot duration from scene, not from outer IR wrapper fields.
 Define validate(ir,*,labels_required=False), compile_ir(ir,scene,folder,ctx),
 draw_frame(draw,r,t), audit(video,r). Use absolute imports from biology_expert.ir_fields and parametric_scene.
@@ -138,7 +140,10 @@ provided by biology_expert.scene_critic. For negatives, change the RasterScene f
 renderer to freeze and reverse the timeline; render the resulting videos and assert audit rejects each.
 The tests can import pytest, the render/overlay helpers documented above, and standard allowed plugin imports.
 Do not write files outside test fixtures. No decorators, introspection, wildcard imports or filesystem/network APIs.
-Keep code concise. Include stable identity colors and timing states that adjacent shots can inherit.
+Keep the schema and tests small. A single configurable mechanism must support different counts of growing
+segments and both a local separation window and a continued split. Read colors, visible tracks and motion timing
+from IR fields. Avoid a single fixed example baked into the renderer. Keep original track identities stable.
+Use direct attribute access, no getattr. Positive test must call l0_check; both negatives must call candidate.audit.
 """
 
 
