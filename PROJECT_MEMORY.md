@@ -573,3 +573,14 @@ Final offline regression across four shards: 97 + 152 + 127 + 125 = 501 passed. 
 批次 `runs/primitive-evolution-t4acu5m8`，执行提交 `bd1dd53`。以 DNA 半保留复制失败目录提炼 LAYOUT_CONFLICT 缺口，拓扑匹配判定 CREATE_NEW，最相近现有原语为 flow_chain。DeepSeek 6 次调用、34,638 Token，包含 1 次匹配与 5 份候选（4 轮修复）。候选提出 duplex_split_semiconservative 系列名称。首版因 getattr 被拒，后续候选因 EXAMPLE_SPEC.archetype 缺失或与 NAME 不匹配被拒。未执行真实候选沙箱，未写入 staging，未启动两题制作或晋升。交付包为该批次 primitive-evolution-logs.zip。
 
 按原始失败响应修正门禁报错与作者提示，明确指出实际与预期的 archetype 字面量。该修正经四组离线回归 160、135、148、152 项，共 595 项通过，0 付费 API。原真实批次用完四轮修复，未另开合成批次。
+
+## 示例自引用对齐与 DNA 原语真实合成复测
+
+2026-12-10，分支 `refactor/evidence-to-video`，基线 `02b00b9`。提交 `aa232c4` 在完整 AST 门禁前，只同步字面量示例的 `archetype` 与合法 `NAME`；沙箱和登记读取相同字节。保留其余字段校验、原始 AST 门禁及 `harness/runner.py`。离线回放发现，历史四份自引用失败候选经对齐后分别暴露一份字段白名单缺失、三份自测调用缺失。四组零付费 API 回归 160、135、149、152 项，共 596 项通过。
+
+实测沿用冻结的 DNA 复制失败证据 `runs/dna-replication-b0249dc-4kjferzg/lesson`。两批均判定拓扑需新增，最相近已有原语为 `flow_chain`。
+
+- `runs/evolution-alignment-8wvv5_i1`，提交 `aa232c4`。DeepSeek 6 次、32,503 词元，含一次拓扑匹配及一次初稿加四轮修复。五份候选因 `VISUAL_CONVENTIONS` 为字典被拒。
+- `runs/evolution-typed-sdk-lewclr0n`，提交 `e8df0f0`。作者提示补清元数据字面量类型与自测要求。DeepSeek 6 次、43,013 词元，含一次拓扑匹配及一次初稿加四轮修复。五份候选代码均满足元数据检查，两份自测缺少显式 `render`，其余分别使用禁止的 `getattr`（两份）和 `vars`（一份）。五份自测均缺少显式 `render`，其余违规仍由 AST 门禁独立拦截。
+
+合计 DeepSeek 12 次、75,516 词元，传输重试 0。两批均停在合成门禁，沙箱视频实测 0 次、暂存与核心新增 0 项，两题空目录验收均未启动。完整记录见第二批的 `evolution-audit.json` 与 `evolution-delivery.zip`。
