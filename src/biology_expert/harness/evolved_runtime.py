@@ -21,7 +21,9 @@ class SandboxError(ValueError):
     pass
 
 
-def sandbox_call(source, operation, payload=None, *, video=None, tests=None, destination=None):
+def sandbox_call(source, operation, payload=None, *, video=None, destination=None, primitive_name="candidate"):
+    if not primitive_name.isascii() or not primitive_name.isidentifier():
+        raise SandboxError("Invalid sandbox module name")
     if not SANDBOX.is_file():
         raise SandboxError("Renderer sandbox is unavailable")
     # The existing launcher confines the job to this root and drops privileges.
@@ -34,38 +36,46 @@ def sandbox_call(source, operation, payload=None, *, video=None, tests=None, des
                         ignore=shutil.ignore_patterns("__pycache__", "evolved_primitives"))
         package = job / "src/biology_expert/evolved_primitives"
         package.mkdir()
-        (package / "candidate.py").write_bytes(source)
+        (package / (primitive_name + ".py")).write_bytes(source)
         shutil.copyfile(WORKER, job / "worker.py")
         (job / "request.json").write_text(json.dumps(payload or {}), encoding="utf-8")
         if video is not None:
             shutil.copyfile(video, job / "input.mp4")
-        if tests is not None:
-            (job / "test_generated.py").write_text(tests, encoding="utf-8")
         process = subprocess.Popen([sys.executable, str(SANDBOX), str(job), "python",
-                                    "worker.py", operation], stdout=subprocess.PIPE,
+                                    "worker.py", operation, primitive_name], stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, start_new_session=True, text=True,
                                    errors="replace")
+        timeout = 90 if operation == "verify" else 60
         try:
-            log, _ = process.communicate(timeout=60)
+            log, _ = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as exc:
             os.killpg(process.pid, signal.SIGKILL)
             process.communicate()
-            raise SandboxError("Primitive sandbox exceeded 60 seconds") from exc
+            raise SandboxError(f"Primitive sandbox exceeded {timeout} seconds") from exc
         if process.returncode:
             raise SandboxError(log[-12000:] or f"Sandbox exited with {process.returncode}")
         result = job / "response.json"
         if result.is_symlink() or not result.is_file() or result.stat().st_size > 2_000_000:
             raise SandboxError("Missing or invalid sandbox result")
-        value = json.loads(result.read_text(encoding="utf-8"))
+        try:
+            value = json.loads(result.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            raise SandboxError("Invalid sandbox response JSON") from exc
         if not isinstance(value, dict):
             raise SandboxError("Sandbox result must be an object")
-        if destination is not None:
+        if destination is not None and operation == "verify":
+            destination.mkdir(parents=True, exist_ok=False)
+            for name in ("positive.mp4", "frozen.mp4", "reversed.mp4", "blank.mp4", "object_registry.json"):
+                path = job / name
+                if path.is_file() and not path.is_symlink():
+                    shutil.copyfile(path, destination / name)
+        elif destination is not None:
             for name in ("diagram_raw.mp4","object_registry.json","diagram_ir.json","diagram_pipeline.json"):
                 path = job / name
                 if path.is_symlink() or not path.is_file():
                     raise SandboxError(f"Missing sandbox artifact: {name}")
                 shutil.copyfile(path, destination / name)
-        return value | ({"test_log":log[-12000:]} if tests is not None else {})
+        return value
 
 
 class SandboxedRasterScene(RasterScene):

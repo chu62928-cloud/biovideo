@@ -39,7 +39,7 @@ def media_metrics(video):
             "sampled_frames": len(frames)}
 
 
-def l0_check(video, base, expected_duration, layout, canvas_audit=None):
+def l0_check(video, base, expected_duration, layout, canvas_audit=None, *, registered_audit=None):
     metrics, error = {}, None
     checks = {"decode_and_duration": False, "motion": False, "continuity": False}
     counts = layout_report(layout["elements"])
@@ -60,10 +60,11 @@ def l0_check(video, base, expected_duration, layout, canvas_audit=None):
         motion = pixel or geometric
         registry = Path(base).parent / "object_registry.json"
         if registry.exists():
-            from .harness.archetypes import ArchetypeRegistry
             data = json.loads(registry.read_text())
-            plugin = ArchetypeRegistry().plugins[data.get("archetype","flow_chain")]
-            metrics["registered_motion"] = plugin.audit_l0(video,data)
+            if registered_audit is None:
+                from .harness.archetypes import ArchetypeRegistry
+                registered_audit = ArchetypeRegistry().plugins[data.get("archetype","flow_chain")].audit_l0
+            metrics["registered_motion"] = registered_audit(video,data)
             motion = metrics["registered_motion"]["passed"]
         checks.update(motion=motion, continuity=not metrics["jump_times"])
         metrics.update(motion_threshold=MIN_PIXEL_MOTION, pixel_motion_pass=pixel, object_motion_pass=geometric)

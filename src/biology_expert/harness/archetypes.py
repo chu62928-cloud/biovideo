@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from dataclasses import dataclass, field
 
-from .evolution_gate import ast_security_and_hygiene_gate
+from .primitive_module import read_primitive_metadata
 from .evolved_runtime import DEFAULT_PRIMITIVES, bind_primitive
 from typing import Callable
 
@@ -135,7 +135,7 @@ class ArchetypeRegistry:
                 source = path.read_bytes()
                 if hashlib.sha256(source).hexdigest() != entry.get("sha256"):
                     raise ValueError("SHA-256 integrity mismatch")
-                metadata = ast_security_and_hygiene_gate(source.decode("utf-8"),entry.get("banned_topic_tokens",[]))
+                metadata = read_primitive_metadata(source.decode("utf-8"),entry.get("banned_topic_tokens",[]))
                 if metadata["NAME"] != name:
                     raise ValueError("Registered name differs from plugin NAME")
                 self.register(bind_primitive(source,metadata))

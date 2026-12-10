@@ -38,7 +38,7 @@ def main():
         try:
             result = evolve_primitive(args.gap,PrimitiveArchitect(models.ask),topic=args.topic,log=record,
                                      feedback=args.feedback.read_text()[:12000] if args.feedback else None,
-                                     replaces=args.replaces)
+                                     replaces=args.replaces,verification_dir=args.out/"conformance")
         except ValueError as exc:
             record("failed",{"reason":str(exc)})
             raise

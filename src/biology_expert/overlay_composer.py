@@ -205,7 +205,7 @@ class OverlayComposer:
             f"setsar=1,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:{TITLE_HEIGHT}+({stage_height}-ih)/2:color=0x080d15,"
             f"tpad=stop_mode=clone:stop_duration=0.2"
         )
-        cmd = ["-y", "-filter_complex_threads", "1", "-i", raw]
+        cmd = ["-y", "-filter_complex_threads", "1", "-threads", "1", "-i", raw]
         filters = ["[0:v]" + logo_free_stage + "[stage0]"]
         for index, item in enumerate(report["elements"], 1):
             image = Image.new("RGBA", (WIDTH, HEIGHT))
@@ -215,7 +215,7 @@ class OverlayComposer:
                 font=font(item["font_size"], bold, item["text"]))
             path = folder / f"overlay_{index:02}.png"
             image.save(path)
-            cmd.extend(("-i", path))
+            cmd.extend(("-threads", "1", "-i", path))
             filters.append(f"[stage{index-1}][{index}:v]overlay="
                            f"enable='gte(t,{item['start']})*lt(t,{item['end']})'[stage{index}]")
         last = len(report["elements"])
@@ -226,7 +226,7 @@ class OverlayComposer:
             except ValueError as error:
                 report["unplaced"].append({"zone": "legend", "reason": str(error)})
                 return None, report
-            cmd.extend(("-i", path))
+            cmd.extend(("-threads", "1", "-i", path))
             filters.append(f"[stage{last}][{last+1}:v]overlay[stage{last+1}]")
             last += 1
         ffmpeg(*cmd, "-filter_complex", ";".join(filters), "-map",

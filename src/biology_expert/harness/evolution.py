@@ -1,5 +1,4 @@
 """Offline authoring, verification and lifecycle governance for raster primitives."""
-import ast
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -11,7 +10,8 @@ import tempfile
 from filelock import FileLock
 
 from .archetypes import ArchetypeRegistry
-from .evolution_gate import ast_security_and_hygiene_gate, words
+from .conformance import conformance_passed
+from .primitive_module import assemble_primitive_module, normalize_manifest, read_primitive_metadata
 from .evolved_runtime import DEFAULT_PRIMITIVES, SandboxError, sandbox_call
 
 DEFAULT_MANIFEST = {"version":1,"max_core_plugins":8,"primitives":[]}
@@ -100,8 +100,8 @@ def extract_gap_ticket(path, *, topic=None):
                      str(missing)[:5000],invariants,bans)
 
 
-def check_redundancy(ticket, registry, ask, *, max_core_plugins=8):
-    available = {name: row["summary"] for name,row in registry.capability_manifest().items()}
+def check_redundancy(ticket, registry, ask, *, max_core_plugins=8, replacing=None):
+    available = {name: row["summary"] for name,row in registry.capability_manifest().items() if name != replacing}
     decision = ask("primitive_match",
                    "Assess topology only. Return JSON {decision:CREATE_NEW|EXTEND_EXISTING,closest,reason}. "
                    "Existing primitives must express all required visible relationships to qualify. "
@@ -113,39 +113,34 @@ def check_redundancy(ticket, registry, ask, *, max_core_plugins=8):
     return decision | {"merge_review":len(registry.plugin_names()) >= max_core_plugins}
 
 
-SDK = """Author an abstract rendering plugin, never a topic. Output JSON {plugin_code:string,test_code:string}.
-Plant and molecular names must occur only in producer input at runtime, never literals or identifiers in plugin source.
-Required top-level literal export types: NAME, SUMMARY, VISUAL_CONVENTIONS, PROMPT are four nonempty strings.
-VISUAL_CONVENTIONS is concise prose for L1, never a dictionary. Put any constants in a separate named assignment.
-PROMPT documents the exact top-level and nested IR keys the producer can author. EXAMPLE_SPEC is a dictionary.
-ALLOWED_FIELDS is a list or tuple of strings. Use plain dictionary literals. Write EXAMPLE_SPEC["archetype"] as the exact string literal used in NAME,
-and include "archetype" in ALLOWED_FIELDS. Read shot duration from scene, not from outer IR wrapper fields.
-Define validate(ir,*,labels_required=False), compile_ir(ir,scene,folder,ctx),
-draw_frame(draw,r,t), audit(video,r). Use absolute imports from biology_expert.ir_fields and parametric_scene.
-Allowed SDK: ValidationCollector.check_fields(row,path,required,optional=""), check_choice(row,path,key,values),
-rows(ir,key), window(row,path,previous=0), structure(row,path,ids), labels(ir,ids,required=()), raise_if_any(name),
-add(condition,message); compile_scene(ir,scene,folder,ctx,geometry,draw_frame); Samples(video).frame(t) gives
-BGR pixels from the encoded 1280x720 clip at normalized t, .cap.release() closes it; mask(image,color,tolerance=44).
-The compiler requires geometry["objects"] (each id, role and optional label slot and leader); store drawing and
-audit data in geometry, e.g. geometry["ir"]. compile_scene handles label_events target_id/text/start_frac,
-using object slot [x1,y1,x2,y2] and optional leader [sx,sy,ex,ey]. Keep objects/labels between y=110 and 600.
-Flat canvas #080D15. Use PIL draw only in draw_frame. t goes 0..1. Return measured {passed:bool,events:[{id,passed,...}]}.
-Audit measures colors and geometry from decoded frames with Samples.frame and mask. Check concrete onset,
-progress and ending pose against the spec. The trusted worker reverses and freezes your positive video;
-both must fail. Make the example visibly asymmetric in time with easily measured contrasts.
-Provide at least three pytest tests in test_code. Import the plugin with
-from biology_expert.evolved_primitives import candidate. Use the tmp_path fixture and SimpleNamespace(relative=str) from types for the context. Use OverlayComposer().compose(scene | {"measured_diagram":True,
-"flow_layout":True}, raw, scene["duration"],tmp_path) -> movie,layout. Use l0_check(movie,raw,duration,layout),
-provided by biology_expert.scene_critic. For negatives, change the RasterScene frame function in a fresh
-renderer to freeze and reverse the timeline; render the resulting videos and assert audit rejects each.
-The tests can import pytest, the render/overlay helpers documented above, and standard allowed plugin imports.
-Do not write files outside test fixtures. No decorators, introspection, wildcard imports or filesystem/network APIs.
-Keep the schema and tests small. A single configurable mechanism must support different counts of growing
-segments and both a local separation window and a continued split. Read colors, visible tracks and motion timing
-from IR fields. Avoid a single fixed example baked into the renderer. Keep original track identities stable.
-Use direct attribute access, no getattr. Positive test must call l0_check; both negatives must call candidate.audit.
+SDK = """Output one JSON object with exactly two members: manifest and logic_code.
+manifest = {name, summary, visual_conventions, prompt, example_spec}.
+name is a unique abstract snake_case identifier, 3–48 characters. Use explanatory prose for the three text fields.
+prompt describes all top-level and nested producer IR keys, limits, colors and normalized timing.
+example_spec is one complete drawable IR with motion and label_events, each {target_id,text,start_frac}.
+Include all supported top-level IR keys in the example. The host derives ALLOWED_FIELDS from those keys
+and writes NAME and example_spec.archetype. Keep topology generic. Domain words are for prose and labels.
+logic_code defines validate(ir, *, labels_required=False), compile_ir(ir, scene, folder, ctx),
+draw_frame(draw, r, t), and audit(video, r), plus optional private helpers and literal constants.
+Fixed imports are math, numpy as np, ValidationCollector, Samples, check, compile_scene, fraction,
+identities, mask, windows. Do not define the module export constants. No filesystem, introspection or decorators.
+validate returns a normalized IR dict; validate({}) must raise ValueError. When labels_required is true,
+require a label for each essential structure. ValidationCollector.check_fields(row,path,required,optional=""),
+check_choice(row,path,key,values), rows(ir,key), window(row,path,previous=0), structure(row,path,ids),
+labels(ir,ids,required=()), add(condition,message), raise_if_any(name).
+compile_scene(ir,scene,folder,ctx,geometry,draw_frame) accepts geometry with objects (each id, role,
+slot [x1,y1,x2,y2] when labeled and optional leader [sx,sy,ex,ey]), saves registry and renders labels.
+Put geometry and labels within y=110..600 at 1280x720. Make label slots separate from the geometry.
+Use scene["duration"] for seconds and normalized fractions for geometry timing. Canvas background is #080D15.
+In audit, Samples(video).frame(t) gives BGR pixels from the encoded clip at normalized t. Use mask(image,color,
+tolerance=44). Close samples.cap.release() in finally. Return {passed:bool,events:[{id,passed,...}]} with
+plain Python types, measured progress and coordinates. Check object presence at intended times and distinguish
+initial and ending pose. A pixel-based audit must accept the rendered example and reject first-frame freeze,
+full reverse, and erased stage; the host performs these video tests.
+Use an example with motion and distinct start/end geometry. Use fields for colored tracks, visible counts,
+windowed separation and growth. Allow local separation followed by reunion as well as continued separation,
+and allow new segments on one or multiple templates. Keep track colors and identities stable.
 """
-
 
 class PrimitiveArchitect:
     def __init__(self, ask):
@@ -156,93 +151,52 @@ class PrimitiveArchitect:
                         {"ticket":asdict(ticket),"match":match,"previous":previous,"feedback":errors})
 
 
-def align_example_archetype(source, banned_topic_tokens=()):
-    """Repair only the literal self-reference in the authored example."""
-    if not isinstance(source, str) or len(source) > 65_536:
-        raise ValueError("Expected source text within 64 KiB")
-    exports = {}
-    for node in ast.parse(source).body:
-        if not isinstance(node, ast.Assign):
-            continue
-        for target in node.targets:
-            if isinstance(target, ast.Name) and target.id in ("NAME", "EXAMPLE_SPEC"):
-                if len(node.targets) != 1 or target.id in exports:
-                    raise ValueError(f"Define {target.id} with a single top-level assignment")
-                exports[target.id] = node.value
-    if "NAME" not in exports or "EXAMPLE_SPEC" not in exports:
-        raise ValueError("Define literal NAME and EXAMPLE_SPEC")
-    name = ast.literal_eval(exports["NAME"])
-    banned = set(banned_topic_tokens)
-    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{2,63}", name):
-        raise ValueError("NAME must be a safe lower-case abstract identifier")
-    if words(name) & banned:
-        raise ValueError(f"Topic-specific NAME tokens: {sorted(words(name) & banned)}")
-    example = exports["EXAMPLE_SPEC"]
-    if not isinstance(example, ast.Dict):
-        raise ValueError("EXAMPLE_SPEC must be a literal dictionary")
-    ast.literal_eval(example)
-    values = [value for key,value in zip(example.keys,example.values)
-              if isinstance(key, ast.Constant) and key.value == "archetype"]
-    if len(values) > 1:
-        raise ValueError("EXAMPLE_SPEC contains duplicate archetype keys")
-    old = values[0] if values else None
-    if old is not None and ast.literal_eval(old) == name:
-        return source
-    if old is not None and any(words(node.value) & banned for node in ast.walk(old)
-                               if isinstance(node, ast.Constant) and isinstance(node.value, str)):
-        raise ValueError("Topic-specific token in EXAMPLE_SPEC archetype")
-
-    data = source.encode("utf-8")
-    # Python AST columns are UTF-8 byte offsets.
-    offsets = [0]
-    for line in data.splitlines(keepends=True):
-        offsets.append(offsets[-1]+len(line))
-    replacement = json.dumps(name).encode()
-    if old is None:
-        start = end = offsets[example.lineno-1]+example.col_offset+1
-        replacement = b'"archetype": '+replacement+b", "
-    else:
-        start = offsets[old.lineno-1]+old.col_offset
-        end = offsets[old.end_lineno-1]+old.end_col_offset
-    return (data[:start]+replacement+data[end:]).decode("utf-8")
-
-
 def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=None,
-                     log=lambda *_: None, feedback=None, replaces=None):
+                     log=lambda *_: None, feedback=None, replaces=None, verification_dir=None):
     directory = Path(directory)
     ticket = extract_gap_ticket(path,topic=topic)
+    saved = _manifest(directory)
+    registered_names = {entry["name"] for entry in saved["primitives"]}
+    if replaces and not any(entry["name"] == replaces and entry["status"] == "staging"
+                            for entry in saved["primitives"]):
+        raise ValueError("Only an existing staged primitive can be superseded")
     registry = ArchetypeRegistry(include_staging=True,primitive_dir=directory)
-    match = check_redundancy(ticket,registry,architect.ask,max_core_plugins=_manifest(directory)["max_core_plugins"])
+    match = check_redundancy(ticket,registry,architect.ask,max_core_plugins=saved["max_core_plugins"],
+                             replacing=replaces)
     log("match",match | {"ticket":asdict(ticket)})
     if match["decision"] != "CREATE_NEW":
         return {"status":"extend_existing","match":match}
-    response, errors = None, feedback
+    response = None
+    feedback = {"stage":"cross_topic", "detail":feedback} if feedback else None
     for attempt in range(5):
+        phase = "manifest"
         try:
-            response = architect.synthesize(ticket,match,response,errors)
-            if not isinstance(response,dict):
-                raise ValueError("Expected plugin_code and test_code in a JSON object")
-            code,test_code = response.get("plugin_code"),response.get("test_code")
-            aligned = align_example_archetype(code,ticket.banned_topic_tokens)
-            if aligned != code:
-                log("example_archetype_aligned",{"attempt":attempt})
-            code = aligned
-            meta = ast_security_and_hygiene_gate(code,ticket.banned_topic_tokens)
-            ast_security_and_hygiene_gate(test_code,tests=True)
-            name = meta["NAME"]
-            if name in registry.plugin_names() or (directory/(name+".py")).exists():
+            response = architect.synthesize(ticket,match,response,feedback)
+            if not isinstance(response,dict) or response.keys() != {"manifest","logic_code"}:
+                raise ValueError("Expected an object with exactly manifest and logic_code")
+            manifest = normalize_manifest(response["manifest"],ticket.banned_topic_tokens,
+                                          registered_names | registry.plugin_names())
+            name = manifest.name
+            if (directory/(name+".py")).exists():
                 raise ValueError("Choose a new abstract plugin name to retain the prior artifact")
-            log("ast_pass",{"attempt":attempt,"name":name})
-            source = code.encode()
-            verification = sandbox_call(source,"verify",tests=test_code)
-            log("sandbox_pass",{"attempt":attempt,**verification})
-            log("verified_tests",{"name":name,"source":test_code})
-            break
-        except (ValueError, SyntaxError) as exc:
-            errors = str(exc)[-12000:]
-            log("rejected",{"attempt":attempt,"error":errors})
+            phase = "logic"
+            source = assemble_primitive_module(manifest,response["logic_code"],
+                                               banned_topic_tokens=ticket.banned_topic_tokens).encode()
+            log("ast_pass",{"attempt":attempt,"name":name,"sha256":hashlib.sha256(source).hexdigest()})
+            phase = "conformance"
+            options = {"primitive_name":name}
+            if verification_dir is not None:
+                options["destination"] = Path(verification_dir)/f"attempt-{attempt}"
+            verification = sandbox_call(source,"verify",**options)
+            log("conformance",{"attempt":attempt,"name":name,**verification})
+            if conformance_passed(verification):
+                break
+            feedback = {"stage":phase,"report":verification}
+        except (ValueError, SyntaxError, TypeError) as exc:
+            feedback = {"stage":phase,"error":str(exc)[-12000:]}
+        log("rejected",{"attempt":attempt,**feedback})
     else:
-        raise ValueError(f"Synthesis exhausted four repairs: {errors}")
+        raise ValueError(f"Synthesis exhausted four repairs: {json.dumps(feedback,ensure_ascii=False)[-12000:]}")
     directory.mkdir(parents=True,exist_ok=True)
     entry = dict(name=name,module_file=name+".py",sha256=hashlib.sha256(source).hexdigest(),
                  status="staging",created_from_gap=asdict(ticket),banned_topic_tokens=list(ticket.banned_topic_tokens),
@@ -260,7 +214,7 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
         manifest["primitives"].append(entry)
         _save_manifest(directory,manifest)
     log("staged",entry)
-    return entry | {"repair_rounds":attempt}
+    return entry | {"repair_rounds":attempt,"conformance":verification}
 
 
 def approved_evidence(run, name, sha):
@@ -362,14 +316,17 @@ def audit_registry_governance(registry, benchmarks=(), *, directory=DEFAULT_PRIM
 
 
 def validate_merge_regression(merged_plugin, legacy_test_suites):
+    """Replay each historical IR fixture through the trusted verifier."""
     source = Path(merged_plugin).read_bytes()
-    ast_security_and_hygiene_gate(source.decode("utf-8"),BIOLOGY)
+    metadata = read_primitive_metadata(source.decode("utf-8"),BIOLOGY)
     suites = list(legacy_test_suites)
     if not suites:
-        raise ValueError("Provide every historical regression suite before replacing a primitive")
+        raise ValueError("Provide every historical IR fixture before replacing a primitive")
     for suite in suites:
-        tests = Path(suite).read_text(encoding="utf-8")
-        ast_security_and_hygiene_gate(tests,tests=True)
-        if sandbox_call(source,"verify",tests=tests).get("passed") is not True:
+        example = json.loads(Path(suite).read_text(encoding="utf-8"))
+        if not isinstance(example, dict) or not example:
+            raise ValueError(f"Expected a nonempty historical IR object: {suite}")
+        report = sandbox_call(source,"verify",{"example_spec":example | {"archetype":metadata["NAME"]}})
+        if not conformance_passed(report):
             raise SandboxError(f"Merge regression failed: {suite}")
     return True

@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import json
 import sqlite3
@@ -7,28 +8,30 @@ from types import SimpleNamespace
 import pytest
 
 from biology_expert.diagram_ir import plugin_presentation
-from biology_expert.harness import archetypes, evolution, evolved_runtime
+from biology_expert.harness import archetypes, conformance, evolution, evolved_runtime
+from biology_expert.harness.primitive_module import assemble_primitive_module, normalize_manifest, read_primitive_metadata
 from biology_expert.harness.evolution_gate import ast_security_and_hygiene_gate
 
-# Test-only geometry fixture. The authoring CLI is the only producer of tracked primitives.
-SOURCE = '''
+# Test-only moving geometry. Tracked plugin logic is authored by the evolution CLI.
+NAME = "test_rect_motion"
+MANIFEST = dict(name=NAME, summary="A colored rectangle translates.", prompt="Provide color and labels.",
+                visual_conventions="One rectangle moving left to right.",
+                example_spec={"color":"#FF8833","label_events":[{"target_id":"shape","text":"Moving shape","start_frac":0}]})
+LOGIC = """
+import math
 import numpy as np
 from biology_expert.parametric_scene import Samples, compile_scene, mask
 
-NAME = "test_rect_motion"
-SUMMARY = "A colored rectangle translates."
-PROMPT = "Provide archetype and color."
-VISUAL_CONVENTIONS = "One rectangle moving left to right."
-EXAMPLE_SPEC = {"archetype":"test_rect_motion","color":"#FF8833"}
-ALLOWED_FIELDS = ("archetype","color")
-
 def validate(ir, *, labels_required=False):
-    if set(ir) != set(ALLOWED_FIELDS):
-        raise ValueError("Expected archetype and color")
+    if not isinstance(ir, dict) or set(ir) != set(ALLOWED_FIELDS):
+        raise ValueError("Expected archetype, color and label events")
+    if labels_required and not ir["label_events"]:
+        raise ValueError("Missing label")
     return ir
 
 def compile_ir(ir, scene, folder, ctx):
-    return compile_scene(validate(ir),scene,folder,ctx,{"objects":[],"ink":ir["color"]},draw_frame)
+    objects = [{"id":"shape","role":"moving","slot":[220,470,520,530]}]
+    return compile_scene(validate(ir),scene,folder,ctx,{"objects":objects,"ink":ir["color"]},draw_frame)
 
 def draw_frame(draw, r, t):
     x = 300 + 500*t
@@ -40,57 +43,36 @@ def audit(video, r):
         a = np.where(mask(samples.frame(0),r["ink"]))[1]
         b = np.where(mask(samples.frame(1),r["ink"]))[1]
         passed = bool(a.size and b.size and np.mean(b)-np.mean(a)>400)
-        return {"passed":passed,"events":[{"id":"displacement","passed":passed}]}
+        return {"passed":passed,"events":[{"id":"displacement","passed":passed,
+                                          "initial_pixels":int(a.size),"final_pixels":int(b.size)}]}
     finally:
         samples.cap.release()
-'''
-
-TESTS = '''
-from types import SimpleNamespace
-from biology_expert.evolved_primitives import candidate
-from biology_expert.overlay_composer import OverlayComposer
-from biology_expert.scene_critic import l0_check
-
-def render(tmp_path, transform):
-    scene = dict(scene_id="test",title="Translation",duration=2,captions=[])
-    renderer = candidate.compile_ir(candidate.EXAMPLE_SPEC,scene,tmp_path,SimpleNamespace(relative=str))
-    draw = renderer.frame
-    renderer.frame = lambda pen,r,t: draw(pen,r,transform(t))
-    raw = renderer.render(tmp_path)
-    video, layout = OverlayComposer().compose(scene | {"measured_diagram":True,"flow_layout":True},raw,2,tmp_path)
-    return renderer.registry, video, raw, layout
-
-def test_positive(tmp_path):
-    registry,video,raw,layout = render(tmp_path, lambda t:t)
-    assert l0_check(video,raw,2,layout)["passed"]
-
-def test_frozen(tmp_path):
-    registry,video,raw,layout = render(tmp_path, lambda t:0)
-    assert not candidate.audit(video,registry)["passed"]
-
-def test_reversed(tmp_path):
-    registry,video,raw,layout = render(tmp_path, lambda t:1-t)
-    assert not candidate.audit(video,registry)["passed"]
-'''
-NAME = "test_rect_motion"
+"""
+SOURCE = assemble_primitive_module(MANIFEST, LOGIC)
 SHA = hashlib.sha256(SOURCE.encode()).hexdigest()
 
 
 @pytest.mark.parametrize("bad",["import subprocess","from numpy import ctypeslib","def bad():\n    eval('1')",
-                                "def bad():\n    open('a')","def bad(x):\n    return x.__dict__"])
+                                "def bad():\n    getattr(1,'x')","def bad():\n    open('a')",
+                                "def bad(x):\n    return x.__subclasses__()"])
 def test_ast_rejects_unsafe_constructs(bad):
     with pytest.raises(ValueError):
-        ast_security_and_hygiene_gate(SOURCE+"\n"+bad)
+        ast_security_and_hygiene_gate(LOGIC+"\n"+bad)
 
 
 @pytest.mark.parametrize("changed",[
-    SOURCE.replace(NAME,"dna_replication"),SOURCE.replace('"color"','"dna_strand"'),
-    SOURCE.replace('"passed":passed','"passed":True'),
-    SOURCE.replace('samples = Samples(video)','samples = video'),
+    LOGIC.replace('x = 300', 'dna_strand = 300'), LOGIC.replace('"color"','"dna_strand"'),
+    LOGIC.replace('"passed":passed','"passed":True'),
+    LOGIC.replace('samples = Samples(video)','samples = video'),
+    LOGIC.replace('*, labels_required=False', 'labels_required=False'),
 ])
 def test_ast_rejects_topic_bound_or_empty_audit(changed):
     with pytest.raises(ValueError):
         ast_security_and_hygiene_gate(changed,{"dna","replication"})
+
+
+def successful_report():
+    return {"passed":True,"checks":{name:{"passed":True} for name in conformance.CHECKS}}
 
 
 def stage(directory, status="staging"):
@@ -139,18 +121,26 @@ def test_mocked_evolution_repair_and_promotion(tmp_path,monkeypatch):
         if purpose == "primitive_match":
             return dict(decision="CREATE_NEW",closest="flow_chain",reason="Requires paired paths")
         calls.append(context)
-        return dict(plugin_code=SOURCE if len(calls)==2 else SOURCE+"\nimport subprocess",test_code=TESTS)
+        return dict(manifest=MANIFEST,logic_code=LOGIC)
 
+    attempts = []
     def sandbox(source, op, **kwargs):
-        assert source == SOURCE.encode() and op=="verify" and kwargs["tests"]==TESTS
-        return {"passed":True}
+        assert source == SOURCE.encode() and op == "verify" and kwargs["primitive_name"] == NAME
+        attempts.append(op)
+        report = successful_report()
+        if len(attempts) == 1:
+            report["passed"] = False
+            report["checks"]["reversed"] = {"passed":False,"check":4,"error":"accepted reverse",
+                                            "audit_events":[{"id":"direction","passed":True}]}
+        return report
     monkeypatch.setattr(evolution,"sandbox_call",sandbox)
     directory=tmp_path/"registry"
     result=evolution.evolve_primitive(gap,evolution.PrimitiveArchitect(ask),directory=directory,
                                       log=lambda event,payload:steps.append(event))
     assert result["status"]=="staging" and result["repair_rounds"]==1 and result["sha256"]==SHA
-    assert "Import denied" in calls[1]["feedback"]
-    assert steps==["match","rejected","ast_pass","sandbox_pass","verified_tests","staged"]
+    assert calls[1]["feedback"]["report"]["checks"]["reversed"]["error"] == "accepted reverse"
+    assert steps==["match","ast_pass","conformance","rejected","ast_pass","conformance","staged"]
+    assert archetypes.ArchetypeRegistry(True,primitive_dir=directory).plugins[NAME].source_sha256 == SHA
     make_published(tmp_path/"one","Topic A")
     make_published(tmp_path/"two","Topic B")
     with pytest.raises(ValueError, match="two distinct"):
@@ -223,40 +213,59 @@ def test_governance_and_merge_regression(tmp_path,monkeypatch):
     assert audit["telemetry"][NAME]["average_topic_tokens"]==20
     assert [x["action"] for x in audit["suggestions"]].count("MERGE_CANDIDATE")>=2
     assert "ARCHIVE_CANDIDATE" in [x["action"] for x in audit["suggestions"]]
-    suite=tmp_path/"test_legacy.py"
-    suite.write_text(TESTS)
-    monkeypatch.setattr(evolution,"sandbox_call",lambda *_ ,**__:{"passed":False})
+    suite=tmp_path/"legacy_fixture.json"
+    suite.write_text(json.dumps(MANIFEST["example_spec"]))
+    monkeypatch.setattr(evolution,"sandbox_call",lambda *_ ,**__ :{"passed":False})
     with pytest.raises(evolution.SandboxError,match="Merge regression failed"):
         evolution.validate_merge_regression(tmp_path/(NAME+".py"),[suite])
-    monkeypatch.setattr(evolution,"sandbox_call",lambda *_ ,**__:{"passed":True})
+    monkeypatch.setattr(evolution,"sandbox_call",lambda *_ ,**__ :successful_report())
     assert evolution.validate_merge_regression(tmp_path/(NAME+".py"),[suite])
 
 
 @pytest.mark.skipif(not Path("/root/autodl-tmp/code2biovideo/env").is_dir(),reason="Requires renderer sandbox host")
-def test_real_sandbox_verifies_encoded_positive_and_negative_fixtures():
-    ast_security_and_hygiene_gate(TESTS,tests=True)
-    report=evolved_runtime.sandbox_call(SOURCE.encode(),"verify",tests=TESTS)
-    assert report["passed"] and report["trusted_controls"]==["positive","frozen","reversed"]
-    assert "3 passed" in report["test_log"]
+@pytest.mark.parametrize("weak",[False,True])
+def test_real_sandbox_verifies_encoded_positive_and_negative_fixtures(tmp_path,weak):
+    logic = LOGIC.replace('np.mean(b)-np.mean(a)>400','a.size > 100') if weak else LOGIC
+    source = assemble_primitive_module(MANIFEST,logic)
+    artifacts = tmp_path/"verification"
+    report=evolved_runtime.sandbox_call(source.encode(),"verify",destination=artifacts,primitive_name=NAME)
+    checks = report["checks"]
+    assert set(checks) == set(conformance.CHECKS)
+    assert checks["contract"]["passed"] and checks["positive"]["passed"], json.dumps(report, indent=2)
+    assert checks["positive"]["l0"]["passed"] and checks["positive"]["audit_passed"] is True
+    for name in ("positive","frozen","reversed","blank"):
+        assert (artifacts/(name+".mp4")).stat().st_size > 0
+    if weak:
+        assert not conformance.conformance_passed(report)
+        assert checks["frozen"]["audit_passed"] is True and not checks["frozen"]["passed"]
+        assert checks["reversed"]["check"] == 4 and checks["reversed"]["audit_passed"] is True
+    else:
+        assert conformance.conformance_passed(report), report
+        assert all(checks[name]["audit_passed"] is False for name in ("frozen","reversed","blank"))
 
 
-def test_mismatched_example_name_identifies_actual_and_expected_value():
-    wrong = SOURCE.replace('{"archetype":"test_rect_motion"', '{"archetype":"other_shape"')
-    with pytest.raises(ValueError,match="other_shape.*test_rect_motion"):
-        ast_security_and_hygiene_gate(wrong)
+@pytest.mark.parametrize("conventions", [{"timing":"  left to right ","look":"Orange rectangle"},
+                                          ["  Orange rectangle ", " left to right "]])
+def test_typed_manifest_flattens_and_assembles_deterministically(conventions):
+    raw = MANIFEST | {"visual_conventions":conventions}
+    normalized = normalize_manifest(raw)
+    assert normalized.example_spec["archetype"] == NAME
+    assert "archetype" not in raw["example_spec"]
+    assert "Orange rectangle" in normalized.visual_conventions
+    source = assemble_primitive_module(normalized,LOGIC)
+    assert source == assemble_primitive_module(dict(reversed(list(raw.items()))),LOGIC)
+    assert source.count("import numpy as np") == 1
+    assert sum(isinstance(node,ast.Import) for node in ast.parse(source).body) == 2
+    assert read_primitive_metadata(source)["VISUAL_CONVENTIONS"] == normalized.visual_conventions
 
 
-def test_alignment_repairs_only_self_reference_before_gate():
-    for draft in (SOURCE.replace('"archetype":"test_rect_motion",',''),
-                  SOURCE.replace('"archetype":"test_rect_motion"', '"archetype":"previous_shape"')):
-        aligned = evolution.align_example_archetype(draft,{"dna"})
-        metadata = ast_security_and_hygiene_gate(aligned,{"dna"})
-        assert metadata["EXAMPLE_SPEC"] == {"archetype":NAME,"color":"#FF8833"}
-        assert aligned.split("def validate",1)[1] == draft.split("def validate",1)[1]
+def test_manifest_checks_name_and_preserves_nonmechanical_errors():
     with pytest.raises(ValueError,match="Topic-specific"):
-        evolution.align_example_archetype(SOURCE.replace(NAME,"dna_motion"),{"dna"})
-    with pytest.raises(ValueError,match="literal dictionary"):
-        evolution.align_example_archetype(SOURCE.replace('{"archetype":"test_rect_motion","color":"#FF8833"}','[]'))
-    with pytest.raises(ValueError,match="Import denied"):
-        unsafe = evolution.align_example_archetype(SOURCE.replace('"archetype":"test_rect_motion",','')+"\nimport subprocess")
-        ast_security_and_hygiene_gate(unsafe)
+        normalize_manifest(MANIFEST | {"name":"dna_tracks"},{"dna"})
+    with pytest.raises(ValueError,match="registered"):
+        normalize_manifest(MANIFEST,registered_names={NAME})
+    with pytest.raises(ValueError,match="nonempty text"):
+        normalize_manifest(MANIFEST | {"visual_conventions":{"look":["  "]}})
+    with pytest.raises(ValueError,match="nonempty JSON object"):
+        normalize_manifest(MANIFEST | {"example_spec":{}})
+    assert normalize_manifest(MANIFEST | {"example_spec":{"archetype":"older_name"}}).example_spec["archetype"] == NAME
