@@ -886,7 +886,9 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
                          f"at least {min_possible} and at most {max_possible} seconds with these scenes, "
                          f"which must intersect the requested [{minimum}, {maximum}] seconds")
     from .harness.archetypes import ArchetypeRegistry
-    registered = set(ArchetypeRegistry().plugins)
+    registry = ArchetypeRegistry()
+    compiled_names = registry.compiled_plugins()
+    registered = registry.plugin_names()
     known = {claim["id"] for claim in facts["claims"]}
     covered, routes, timeline = set(), set(), []
     durations = []
@@ -901,10 +903,10 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
         route = scene.get("modality_route")
         archetype = scene.get("archetype")
         if archetype=="natural_motion" and scene.get("visual_scale")==MICRO:
-            report("archetype",archetype,f"microscopic mechanism needs a compiled plugin: {sorted(registered-{'natural_motion'})}")
+            report("archetype",archetype,f"microscopic mechanism needs a compiled plugin: {sorted(compiled_names)}")
         if route == DIAGRAM:
-            if not isinstance(archetype,str) or archetype not in (registered-{"natural_motion"}) | {"unsupported"}:
-                report("archetype", archetype, f"one of {sorted(registered-{'natural_motion'})} or unsupported with unsupported_reason")
+            if not isinstance(archetype,str) or archetype not in compiled_names | {"unsupported"}:
+                report("archetype", archetype, f"one of {sorted(compiled_names)} or unsupported with unsupported_reason")
             elif archetype == "unsupported" and not _text(scene.get("unsupported_reason")):
                 report("unsupported_reason", scene.get("unsupported_reason"), "required missing rendering capability")
         elif route == GENERATIVE and archetype not in (None,"natural_motion"):
@@ -1135,7 +1137,7 @@ view_mode,visual_scale,diagram_labels,states:[{state_id,start,end,condition_labe
 captions:[{state_id,text}],observable_contract:{claim_ids,subject_ids,initial_state,visible_action,end_state,forbidden_errors,transition?}}]}.
 
 Choose only the selected route and registered primitives in capability_manifest. For a combination of compiled
-plugins, select each shot's archetype from the manifest (flow_chain, hinge_valve_aperture or spatial_gradient).
+plugins, select each shot's archetype from the supplied registered capability manifest.
 natural_motion is reserved for authorized external footage. Never invent another archetype.
 For every visible element and action
 in the style guide, design and contract, identify exactly one primitive that can draw it. Use short stable English
@@ -1321,7 +1323,9 @@ no dependency is needed."""
 
 def plan(task, facts, ask, event=None, *, morphology_reference=(), event_references=()):
     from .harness.archetypes import ArchetypeRegistry
-    manifest = ArchetypeRegistry().capability_manifest()
+    registry = ArchetypeRegistry()
+    manifest = registry.capability_manifest()
+    compiled_names = registry.compiled_plugins()
     limits = _wan_limits(task.get("budget_overrides"))
     ceiling = task.get("scene_max_duration", 10)
     require_mixed = task.get("require_mixed", False)
@@ -1390,7 +1394,7 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
             chosen = {primary: manifest[primary]}
         else:
             chosen = {key: value for key, value in manifest.items()
-                      if mixed_observation or key != "natural_motion"}
+                      if mixed_observation or key in compiled_names}
         selected_route = "observation_then_mechanism" if mixed_observation else primary or "compiled_plugins"
         plugin_context = {"selected_route": selected_route,
                           "capability_manifest": {k:v["summary"] for k,v in chosen.items()}}

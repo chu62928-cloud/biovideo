@@ -1,4 +1,12 @@
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
 from dataclasses import dataclass, field
+
+from .evolution_gate import ast_security_and_hygiene_gate
+from .evolved_runtime import DEFAULT_PRIMITIVES, bind_primitive
 from typing import Callable
 
 from ..flow_chain import ALLOWED_FIELDS as FLOW_FIELDS, FLOW_PROMPT, compile_flow, validate_flow
@@ -18,6 +26,7 @@ class ArchetypePlugin:
     example_specs: dict[str,dict] = field(default_factory=dict)
     allowed_fields: frozenset[str] | None = None
     fixed_layout: bool = False
+    source_sha256: str | None = None
 
 
 def gradient_example(mode):
@@ -51,7 +60,7 @@ def aperture_example(mode, reference, moving, *auxiliary, flow_cue=None):
 
 
 class ArchetypeRegistry:
-    def __init__(self):
+    def __init__(self, include_staging=None, *, primitive_dir=None):
         self.plugins = {}
         flow=dict(archetype="flow_chain",nodes=[dict(id=k,entity_name=k,role_label="",visual_kind="symbol")
                                                for k in ("source","target")],
@@ -89,6 +98,58 @@ class ArchetypeRegistry:
             (spatial_gradient, spatial_gradient.MODE_GUIDE),
         ):
             self.register(ArchetypePlugin(module.NAME, summary, module.PROMPT, module.validate, module.compile_ir, module.audit, conventions[module.NAME],examples[module.NAME], module.ALLOWED_FIELDS, fixed_layout=True))
+
+        self._load_evolved(Path(primitive_dir) if primitive_dir is not None else DEFAULT_PRIMITIVES,
+                           os.getenv("BIOVIDEO_INCLUDE_STAGING") == "1" if include_staging is None else include_staging)
+
+    def _load_evolved(self, directory, include_staging):
+        manifest = directory / "registry_manifest.json"
+        if not manifest.exists():
+            return
+        logger = logging.getLogger(__name__)
+        try:
+            if manifest.is_symlink():
+                raise ValueError("Registry manifest cannot be a symlink")
+            entries = json.loads(manifest.read_text(encoding="utf-8"))
+            if entries["version"] != 1 or not isinstance(entries["primitives"], list):
+                raise ValueError("Invalid registry manifest")
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            logger.warning("Evolved primitive registry refused: %s",exc)
+            return
+        registered = set()
+        for entry in entries["primitives"]:
+            if not isinstance(entry,dict):
+                logger.warning("Invalid primitive registry entry")
+                continue
+            name = entry.get("name")
+            if isinstance(name,str) and entry.get("module_file") == name + ".py":
+                registered.add(name + ".py")
+            if entry.get("status") != "core" and not (include_staging and entry.get("status") == "staging"):
+                continue
+            try:
+                if not isinstance(name,str) or entry.get("module_file") != name + ".py" or Path(name).name != name:
+                    raise ValueError("Invalid module filename")
+                path = directory / entry["module_file"]
+                if path.is_symlink() or not path.is_file() or path.stat().st_size > 65_536:
+                    raise ValueError("Invalid plugin file")
+                source = path.read_bytes()
+                if hashlib.sha256(source).hexdigest() != entry.get("sha256"):
+                    raise ValueError("SHA-256 integrity mismatch")
+                metadata = ast_security_and_hygiene_gate(source.decode("utf-8"),entry.get("banned_topic_tokens",[]))
+                if metadata["NAME"] != name:
+                    raise ValueError("Registered name differs from plugin NAME")
+                self.register(bind_primitive(source,metadata))
+            except (ValueError, SyntaxError, TypeError, OSError) as exc:
+                logger.warning("Evolved primitive %s refused: %s",name,exc)
+        for path in directory.glob("*.py"):
+            if path.name not in registered:
+                logger.warning("Unregistered primitive file refused: %s",path.name)
+
+    def compiled_plugins(self):
+        return self.plugin_names() - {natural_motion.NAME}
+
+    def plugin_names(self):
+        return set(self.plugins)
 
     def register(self, plugin):
         if plugin.name in self.plugins:

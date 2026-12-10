@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -37,10 +38,13 @@ def main():
     parser.add_argument("--evidence-cache", type=Path)
     parser.add_argument("--freeze-only", action="store_true", help="Freeze V6 facts and stop before planning")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--include-staging", action="store_true", help="Enable staged primitives for this run")
     parser.add_argument("--dry-run", action="store_true")
     from biology_expert.v6_models import add_limit_arguments, limit_overrides
     add_limit_arguments(parser)
     args = parser.parse_args()
+    if args.include_staging:
+        os.environ["BIOVIDEO_INCLUDE_STAGING"] = "1"
     root = args.output.resolve()
     task_path = root / "task.json"
     from biology_expert.v6_state import load, save

@@ -238,7 +238,7 @@ class PhaseModels:
             os.environ["CODE2VIDEO_STAGE"] = "v6_" + purpose
             try:
                 response, usage = request_deepseek_token(
-                    prompt, log_id=call_id, max_tokens=6144 if purpose.startswith("diagram_") else 4600,
+                    prompt, log_id=call_id, max_tokens=6144 if purpose.startswith("diagram_") or purpose=="primitive_synthesis" else 4600,
                     max_retries=1, json_mode=not purpose.startswith("diagram_")
                 )
             except ValueError as error:

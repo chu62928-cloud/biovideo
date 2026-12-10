@@ -167,7 +167,7 @@ def dispatch(lesson,board,facts):
         plugin=scene.get("archetype")
         if route=="GENERATIVE_VISUAL" and plugin in (None,"natural_motion"):
             continue
-        if route!="PROGRAMMATIC_DIAGRAM" or plugin not in registry.plugins or plugin=="natural_motion":
+        if route!="PROGRAMMATIC_DIAGRAM" or plugin not in registry.compiled_plugins():
             gaps.append({"scene_id":scene["scene_id"],"reason":scene.get("unsupported_reason") or "Missing registered archetype"})
     if gaps:
         result = dict(task_state="RESUMABLE",release_status="CAPABILITY_GAP",release_approved=False,gaps=gaps)
@@ -178,8 +178,16 @@ def dispatch(lesson,board,facts):
     services = LessonServices(lesson,facts)
     modules = [Path(__file__).with_name("archetypes.py"), *[Path(__file__).parents[1]/name for name in
                ("natural_motion.py","wan_visual_engine.py","visual_spec.py","flow_chain.py","flow_scene.py","rigid_sprite.py","overlay_composer.py","parametric_scene.py","hinge_valve_aperture.py","spatial_gradient.py","flow_audit.py","scene_critic.py")]]
+    evolved = {plugin.name:plugin.source_sha256 for plugin in registry.plugins.values() if plugin.source_sha256}
+    if evolved:
+        from .evolved_runtime import SANDBOX, WORKER
+        modules.extend([Path(__file__).with_name("evolved_runtime.py"), WORKER, SANDBOX])
+        save(root/"evolved_primitive_binding.json",evolved)
+    fingerprint = [digest(p) for p in modules]
+    if evolved:
+        fingerprint.append(evolved)
     runner = LessonHarnessRunner(root,services,lesson.models,registry=registry,
-                                 compiler_version=digest([digest(p) for p in modules]))
+                                 compiler_version=digest(fingerprint))
     result = runner.run()
     result.update(task_state="TERMINAL_APPROVED" if result["release_approved"] else "RESUMABLE")
     save(root/"result.json",result)

@@ -47,7 +47,7 @@ def plugin_presentation(scene):
         renderer="generative"
     else:
         from .harness.archetypes import ArchetypeRegistry
-        if not isinstance(name,str) or name not in ArchetypeRegistry().plugins:
+        if not isinstance(name,str) or name not in ArchetypeRegistry().compiled_plugins():
             return None
         renderer="compiled"
     return dict(simultaneous_panels=1,renderer=renderer,spanning_entities=[])

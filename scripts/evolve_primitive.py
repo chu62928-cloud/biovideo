@@ -1,0 +1,54 @@
+"""Synthesize, verify, or promote a controlled Visual IR primitive."""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
+
+from biology_expert.harness.archetypes import ArchetypeRegistry
+from biology_expert.harness.evolution import (PrimitiveArchitect, audit_registry_governance,
+                                               evolve_primitive, promote_primitive)
+from biology_expert.v6_models import PhaseModels
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--gap",type=Path)
+    action.add_argument("--promote")
+    action.add_argument("--governance",action="store_true")
+    parser.add_argument("--out",type=Path,help="New directory for synthesis ledger and logs")
+    parser.add_argument("--topic",help="Topic entry in a multi-topic diagnostic")
+    parser.add_argument("--runs",nargs="+",type=Path,default=[])
+    parser.add_argument("--benchmarks",nargs="+",type=Path,default=[])
+    parser.add_argument("--feedback",type=Path)
+    parser.add_argument("--replaces")
+    args = parser.parse_args()
+    if args.gap:
+        if args.out is None:
+            parser.error("--gap requires --out")
+        args.out.mkdir(parents=True,exist_ok=False)
+        models = PhaseModels(args.out,limit=8)
+
+        def record(event, payload):
+            with (args.out/"evolution.jsonl").open("a",encoding="utf-8") as stream:
+                stream.write(json.dumps({"event":event,"payload":payload},ensure_ascii=False)+"\n")
+
+        try:
+            result = evolve_primitive(args.gap,PrimitiveArchitect(models.ask),topic=args.topic,log=record,
+                                     feedback=args.feedback.read_text()[:12000] if args.feedback else None,
+                                     replaces=args.replaces)
+        except ValueError as exc:
+            record("failed",{"reason":str(exc)})
+            raise
+        (args.out/"result.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
+    elif args.promote:
+        result = promote_primitive(args.promote,args.runs)
+    else:
+        result = audit_registry_governance(ArchetypeRegistry(include_staging=False),args.benchmarks)
+    print(json.dumps(result,ensure_ascii=False,indent=2))
+
+
+if __name__ == "__main__":
+    main()
