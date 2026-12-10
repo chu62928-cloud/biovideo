@@ -238,3 +238,9 @@ def test_real_sandbox_verifies_encoded_positive_and_negative_fixtures():
     report=evolved_runtime.sandbox_call(SOURCE.encode(),"verify",tests=TESTS)
     assert report["passed"] and report["trusted_controls"]==["positive","frozen","reversed"]
     assert "3 passed" in report["test_log"]
+
+
+def test_mismatched_example_name_identifies_actual_and_expected_value():
+    wrong = SOURCE.replace('{"archetype":"test_rect_motion"', '{"archetype":"other_shape"')
+    with pytest.raises(ValueError,match="other_shape.*test_rect_motion"):
+        ast_security_and_hygiene_gate(wrong)

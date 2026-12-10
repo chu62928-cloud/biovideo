@@ -88,10 +88,15 @@ def ast_security_and_hygiene_gate(source, banned_topic_tokens=(), *, tests=False
         raise ValueError("NAME must be a safe lower-case abstract identifier")
     fields = exports["ALLOWED_FIELDS"]
     example = exports["EXAMPLE_SPEC"]
-    if (not isinstance(fields,(list,tuple)) or not all(isinstance(k,str) for k in fields)
-            or not isinstance(example,dict) or example.get("archetype") != name
-            or not example.keys() <= set(fields)):
-        raise ValueError("ALLOWED_FIELDS must enumerate the example's schema including archetype")
+    if not isinstance(fields,(list,tuple)) or not all(isinstance(key,str) for key in fields):
+        raise ValueError("ALLOWED_FIELDS must be a literal list or tuple of field names")
+    if not isinstance(example,dict):
+        raise ValueError("EXAMPLE_SPEC must be a literal dictionary")
+    if example.get("archetype") != name:
+        raise ValueError(f"EXAMPLE_SPEC['archetype'] is {example.get('archetype')!r}; set it to NAME {name!r}")
+    missing_fields = set(example) - set(fields)
+    if missing_fields:
+        raise ValueError(f"Add these EXAMPLE_SPEC keys to ALLOWED_FIELDS: {sorted(missing_fields)}")
     if not all(isinstance(exports[k],str) and exports[k].strip() for k in ("SUMMARY","PROMPT","VISUAL_CONVENTIONS")):
         raise ValueError("SUMMARY, PROMPT and VISUAL_CONVENTIONS must be nonempty strings")
     if "compile_scene" not in _calls(functions["compile_ir"]):

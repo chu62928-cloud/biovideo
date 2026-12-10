@@ -115,7 +115,9 @@ def check_redundancy(ticket, registry, ask, *, max_core_plugins=8):
 SDK = """Author an abstract rendering plugin, never a topic. Output JSON {plugin_code:string,test_code:string}.
 Plant and molecular names must occur only in producer input at runtime, never literals or identifiers in plugin source.
 Top-level exports are literal NAME, SUMMARY, VISUAL_CONVENTIONS, PROMPT, EXAMPLE_SPEC, ALLOWED_FIELDS (list/tuple);
-use plain dictionary literals. Define validate(ir,*,labels_required=False), compile_ir(ir,scene,folder,ctx),
+use plain dictionary literals. Write EXAMPLE_SPEC["archetype"] as the exact string literal used in NAME,
+and include "archetype" in ALLOWED_FIELDS. Read shot duration from scene, not from outer IR wrapper fields.
+Define validate(ir,*,labels_required=False), compile_ir(ir,scene,folder,ctx),
 draw_frame(draw,r,t), audit(video,r). Use absolute imports from biology_expert.ir_fields and parametric_scene.
 Allowed SDK: ValidationCollector.check_fields(row,path,required,optional=""), check_choice(row,path,key,values),
 rows(ir,key), window(row,path,previous=0), structure(row,path,ids), labels(ir,ids,required=()), raise_if_any(name),

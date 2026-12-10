@@ -567,3 +567,9 @@ Final offline regression across four shards: 97 + 152 + 127 + 125 = 501 passed. 
 ## 原语自进化离线基线
 
 冻结原语体系基于 b0249dc，服务器分支另含 971668d 的评测题单提交。四组离线回归 160、135、147、152 项，共 594 项通过，0 付费 API。runner.py 零改动。实测 Linux 沙箱允许编译、合成与像素审计，拒绝冻结和反放对照。合成源码仅在沙箱内执行。默认注册仅开放通过哈希校验的 Core。
+
+### 真实合成验收
+
+批次 `runs/primitive-evolution-t4acu5m8`，执行提交 `bd1dd53`。以 DNA 半保留复制失败目录提炼 LAYOUT_CONFLICT 缺口，拓扑匹配判定 CREATE_NEW，最相近现有原语为 flow_chain。DeepSeek 6 次调用、34,638 Token，包含 1 次匹配与 5 份候选（4 轮修复）。候选提出 duplex_split_semiconservative 系列名称。首版因 getattr 被拒，后续候选因 EXAMPLE_SPEC.archetype 缺失或与 NAME 不匹配被拒。未执行真实候选沙箱，未写入 staging，未启动两题制作或晋升。交付包为该批次 primitive-evolution-logs.zip。
+
+按原始失败响应修正门禁报错与作者提示，明确指出实际与预期的 archetype 字面量。该修正经四组离线回归 160、135、148、152 项，共 595 项通过，0 付费 API。原真实批次用完四轮修复，未另开合成批次。
