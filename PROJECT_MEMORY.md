@@ -606,3 +606,14 @@ Final offline regression across four shards: 97 + 152 + 127 + 125 = 501 passed. 
 基线 `6ff3111`。同一份宿主机前导代码生成预绑定符号表、作者提示和装配模块。模型导入的名称、别名均已预绑定且模块未被禁用时，装配器移除语句并记日志。危险模块、越界名称、危险调用和主题硬编码仍由门禁拒收。外层额外字段只记录键名。定向测试 23 项通过，上一批五份冻结模型响应经离线装配和 AST 回放均通过。
 
 四组离线全仓回归 160、135、156、152 项，共 603 项通过，0 失败、0 付费 API。runner.py 与基线一致。批次 `runs/host-prelude-4vc43in8` 的 `reproducibility/offline-tests/` 保存四组记录。
+
+
+### 真实进化与跨题验收结果
+
+实测批次 `runs/host-prelude-4vc43in8`，代码 `2c7f35e`，复用冻结的 DNA 半保留复制失败诊断。查重结果 CREATE_NEW，最接近 flow_chain。DeepSeek 6 次、34,308 词元，其中查重 985 词元、初稿加四轮自修复 33,323 词元，传输重试 0。
+
+五份模型逻辑均未编写导入语句，全部通过 AST 并进入真实 Linux 沙箱。初稿名为 `strand_separation_duplex`，四轮自修复名为 `semiconservative_duplex_split`。五次契约检查每次约 0.001 秒，依次报告：未定义 `check_fields`、给 `identities` 传入不存在的 `allowed_extra_ids`、标签多于结构、将字符串而非结构字典传给 `identities`、再次使用未定义的 `check_fields`。
+
+契约未通过导致正片、冻结、倒放和舞台擦除全部跳过。登记表未新增原语，DNA 半保留复制与转录的独立制片均未启动，也未达到跨题再进化或核心晋升的前提。完整日志、原始响应及证据保留在服务器批次。
+
+实测后的四组全仓回归仍为 160、135、156、152 项，共 603 项通过，0 失败、0 付费 API。最终测试记录保存在 `reproducibility/final-tests/`。runner.py 与基线零差异。
