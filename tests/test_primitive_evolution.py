@@ -1,5 +1,6 @@
 import ast
 import hashlib
+import inspect
 import json
 import sqlite3
 from pathlib import Path
@@ -9,6 +10,9 @@ import pytest
 
 from biology_expert.diagram_ir import plugin_presentation
 from biology_expert.harness import archetypes, conformance, evolution, evolved_runtime
+from biology_expert.harness.sdk_exemplar import EXEMPLAR_LOGIC_CODE, EXEMPLAR_MANIFEST
+from biology_expert.ir_fields import ValidationCollector
+from biology_expert.parametric_scene import Samples, compile_scene, mask
 from biology_expert.harness.primitive_module import assemble_primitive_module, normalize_manifest, read_primitive_metadata
 from biology_expert.harness.evolution_gate import HOST_PRELUDE_CODE, HOST_PRELUDE_SYMBOLS, ast_security_and_hygiene_gate
 
@@ -127,16 +131,24 @@ def test_mocked_evolution_repair_and_promotion(tmp_path,monkeypatch):
         report = successful_report()
         if len(attempts) == 1:
             report["passed"] = False
+            report["failed_stage"] = "stage_a"
+            report["checks"]["contract"] = {"passed":False,"check":1,"error":"invalid example"}
+        elif len(attempts) == 2:
+            report["passed"] = False
+            report["failed_stage"] = "stage_b"
             report["checks"]["reversed"] = {"passed":False,"check":4,"error":"accepted reverse",
                                             "audit_events":[{"id":"direction","passed":True}]}
         return report
     monkeypatch.setattr(evolution,"sandbox_call",sandbox)
     directory=tmp_path/"registry"
     result=evolution.evolve_primitive(gap,evolution.PrimitiveArchitect(ask),directory=directory,
-                                      log=lambda event,payload:steps.append(event))
-    assert result["status"]=="staging" and result["repair_rounds"]==1 and result["sha256"]==SHA
-    assert calls[1]["feedback"]["report"]["checks"]["reversed"]["error"] == "accepted reverse"
-    assert steps==["match","ast_pass","conformance","rejected","ast_pass","conformance","staged"]
+                                      log=lambda event,payload:steps.append((event,payload)))
+    assert result["status"]=="staging" and result["repair_rounds"]==2 and result["sha256"]==SHA
+    assert result["stage_repairs"] == {"stage_a": 1, "stage_b": 1}
+    assert calls[1]["feedback"]["report"]["checks"]["contract"]["error"] == "invalid example"
+    assert calls[2]["feedback"]["report"]["checks"]["reversed"]["error"] == "accepted reverse"
+    assert [r["stage_repairs"] for event,r in steps if event=="synthesis_attempt"] == [
+        {"stage_a":0,"stage_b":0},{"stage_a":1,"stage_b":0},{"stage_a":1,"stage_b":1}]
     assert archetypes.ArchetypeRegistry(True,primitive_dir=directory).plugins[NAME].source_sha256 == SHA
     make_published(tmp_path/"one","Topic A")
     make_published(tmp_path/"two","Topic B")
@@ -281,7 +293,7 @@ def test_evolution_ignores_outer_envelope_keys(tmp_path, monkeypatch):
             return dict(decision="CREATE_NEW", closest="flow_chain", reason="Requires moving paths")
         assert HOST_PRELUDE_CODE in prompt and "ZERO import statements" in prompt
         assert not any(isinstance(node, (ast.Import, ast.ImportFrom))
-                       for node in ast.walk(ast.parse(evolution.REFERENCE_LOGIC)))
+                       for node in ast.walk(ast.parse(EXEMPLAR_LOGIC_CODE)))
         seen.append(context["previous"])
         return dict(type="proposal", notes="Ignored", manifest=MANIFEST, logic_code=LOGIC)
 
@@ -323,3 +335,70 @@ def test_unsafe_imports_report_the_complete_host_symbol_list():
         with pytest.raises(ValueError, match="Remove all import statements. Disallowed import") as error:
             ast_security_and_hygiene_gate(LOGIC + "\n" + statement)
         assert f"Already pre-bound symbols: {expected}" in str(error.value)
+
+
+def test_live_sdk_exemplar_passes_all_five_checks():
+    ast_security_and_hygiene_gate(EXEMPLAR_LOGIC_CODE)
+    source = assemble_primitive_module(EXEMPLAR_MANIFEST, EXEMPLAR_LOGIC_CODE)
+    report = evolved_runtime.sandbox_call(source.encode(), "verify", primitive_name=EXEMPLAR_MANIFEST["name"])
+    assert conformance.conformance_passed(report), json.dumps(report, indent=2)
+    assert report["checks"]["contract"]["dry_run_frames"] == [0.0, 1.0]
+    assert report["checks"]["positive"]["audit_passed"] is True
+    assert all(report["checks"][name]["audit_passed"] is False for name in ("frozen","reversed","blank"))
+
+
+def test_sdk_card_uses_live_signatures():
+    card = evolution.build_sdk_reference().splitlines()
+    for name, callable in (("ValidationCollector.check_fields", ValidationCollector.check_fields),
+                           ("compile_scene", compile_scene), ("Samples", Samples), ("mask", mask),
+                           ("Samples.frame", Samples.frame)):
+        assert f"{name}{inspect.signature(callable)}" in card
+
+
+@pytest.mark.skipif(not Path("/root/autodl-tmp/code2biovideo/env").is_dir(), reason="Requires renderer sandbox host")
+def test_missing_helper_fails_fast_and_returns_exact_method_signature(tmp_path):
+    logic = LOGIC.replace("    if not isinstance(ir, dict)", "    check_fields(ir, NAME, 'archetype')\n    if not isinstance(ir, dict)")
+    source = assemble_primitive_module(MANIFEST, logic)
+    out = tmp_path/"verification"
+    report = evolved_runtime.sandbox_call(source.encode(), "verify", destination=out, primitive_name=NAME)
+    assert report["failed_stage"] == "stage_a"
+    check = report["checks"]["contract"]
+    assert f"ValidationCollector.check_fields{inspect.signature(ValidationCollector.check_fields)}" in check["error"]
+    assert check["elapsed_s"] < 0.5
+    assert all(report["checks"][name]["skipped"] for name in conformance.CHECKS[1:])
+    assert not list(out.glob("*.mp4"))
+
+
+@pytest.mark.parametrize("failures, expected_repairs", [
+    (["stage_a"] * 5, {"stage_a":4,"stage_b":0}),
+    (["stage_b"] * 5, {"stage_a":0,"stage_b":4}),
+    (["stage_a","stage_b"] * 4, {"stage_a":4,"stage_b":4}),
+])
+def test_stage_retry_caps_are_independent_and_bounded(tmp_path, monkeypatch, failures, expected_repairs):
+    gap = tmp_path/"gap.json"
+    gap.write_text(json.dumps({"failure_mode": "CAPABILITY_GAP", "trigger_topic": "Two colored moving paths"}))
+    calls = []
+    def ask(purpose, prompt, context):
+        if purpose == "primitive_match":
+            return dict(decision="CREATE_NEW", closest="flow_chain", reason="Requires paths")
+        calls.append(purpose)
+        return dict(manifest=MANIFEST, logic_code=LOGIC)
+
+    outcomes = iter(failures)
+    def sandbox(*args, **kwargs):
+        failed_stage = next(outcomes, None)
+        return successful_report() if failed_stage is None else {
+            "passed": False, "failed_stage": failed_stage, "checks": {}}
+    monkeypatch.setattr(evolution, "sandbox_call", sandbox)
+    events = []
+    evolve = lambda: evolution.evolve_primitive(
+        gap, evolution.PrimitiveArchitect(ask), directory=tmp_path/"registry",
+        log=lambda name,payload: events.append((name,payload)))
+    if len(failures) == 5:
+        with pytest.raises(ValueError, match=f"budget exhausted for {failures[0]}"):
+            evolve()
+        assert len(calls) == 5
+        assert events[-1][1]["stage_repairs"] == expected_repairs
+    else:
+        assert evolve()["stage_repairs"] == expected_repairs
+        assert len(calls) == 9

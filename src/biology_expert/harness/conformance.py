@@ -6,6 +6,7 @@ from traceback import format_exc
 from ..overlay_composer import FPS, STAGE_HEIGHT, TITLE_HEIGHT, WIDTH, OverlayComposer, encode_args, ffmpeg
 from ..parametric_scene import RasterScene, Samples
 from ..scene_critic import l0_check
+from .sdk_reference import sdk_error_hint
 
 CHECKS = ("contract", "positive", "frozen", "reversed", "blank")
 DURATION = 6
@@ -26,25 +27,32 @@ def conformance_passed(report):
             and all(isinstance(row, dict) and row.get("passed") is True for row in checks.values()))
 
 
-def verify(candidate, root, ctx, example_spec=None):
-    start = monotonic()
-    results = dict.fromkeys(CHECKS)
-    evidence = {}
-    attempted = None
+def _run_check(name, check, *, diagnose=False):
+    started = monotonic()
+    row = {"check": CHECKS.index(name) + 1, "passed": False, "error": None, "audit_events": []}
+    try:
+        check(row)
+        row["passed"] = True
+    except Exception as exc:
+        row.update(error=f"{type(exc).__name__}: {exc}", traceback=format_exc(limit=7)[-4500:])
+        if diagnose and (hint := sdk_error_hint(exc)):
+            row["sdk_hint"] = hint
+            row["error"] += " " + hint
+    row["elapsed_s"] = round(monotonic() - started, 3)
+    return row
 
-    def run(name, check):
-        nonlocal attempted
-        attempted = name
-        started = monotonic()
-        row = results[name] = {"passed": False, "error": None, "audit_events": []}
-        try:
-            check(row)
-            row["passed"] = True
-        except Exception as exc:
-            row.update(error=f"{type(exc).__name__}: {exc}", traceback=format_exc(limit=7)[-4500:])
-        row["elapsed_s"] = round(monotonic() - started, 3)
+
+def _skipped(name, prerequisite):
+    return {"check": CHECKS.index(name) + 1, "passed": False, "error": f"Prerequisite {prerequisite} failed",
+            "audit_events": [], "elapsed_s": 0, "skipped": True}
+
+
+def fast_contract_and_dry_run(candidate, root, ctx, example_spec=None):
+    """Stage A runs the actual compiler and two endpoint frames without encoding video."""
+    prepared = None
 
     def contract(row):
+        nonlocal prepared
         ir = candidate.validate(deepcopy(candidate.EXAMPLE_SPEC if example_spec is None else example_spec),
                                 labels_required=True)
         if not isinstance(ir, dict) or ir.get("archetype") != candidate.NAME:
@@ -52,24 +60,39 @@ def verify(candidate, root, ctx, example_spec=None):
         labels = [event["text"] for event in ir.get("label_events", [])]
         if not labels or any(not isinstance(label, str) or not label.strip() for label in labels):
             raise ValueError("Example needs nonempty label_events for conformance")
+        row["valid_example"] = True
         try:
             candidate.validate({})
         except ValueError:
-            evidence.update(ir=ir, labels=labels)
-            row.update(valid_example=True, empty_rejected=True)
-            return
-        raise ValueError("validate({}) must raise ValueError")
+            row["empty_rejected"] = True
+        else:
+            raise ValueError("validate({}) must raise ValueError")
 
-    def positive(row):
         scene = dict(scene_id="scene_01", duration=DURATION, title="Conformance Test",
-                     archetype=candidate.NAME, diagram_labels=evidence["labels"],
+                     archetype=candidate.NAME, diagram_labels=labels,
                      states=[dict(state_id="start", start=0, end=3, condition_label="Starting state"),
                              dict(state_id="end", start=3, end=6, condition_label="Ending state")],
                      captions=[dict(start=0, end=3, text="Follow the initial change."),
                                dict(start=3, end=6, text="Compare the resulting position.")])
-        renderer = candidate.compile_ir(evidence["ir"], scene, root, ctx)
+        renderer = candidate.compile_ir(ir, scene, root, ctx)
         if type(renderer) is not RasterScene:
             raise ValueError("Use compile_scene to construct the raster renderer")
+        row["dry_run_frames"] = []
+        probe = RasterScene(renderer.frame, deepcopy(renderer.registry))
+        for t in (0.0, 1.0):
+            probe.image(t)
+            row["dry_run_frames"].append(t)
+        prepared = scene, renderer
+
+    return _run_check("contract", contract, diagnose=True), prepared
+
+
+def full_video_conformance(candidate, root, prepared):
+    """Stage B verifies the encoded example and all three perturbations."""
+    scene, renderer = prepared
+    evidence = {}
+
+    def positive(row):
         raw = renderer.render(root)
         movie, layout = OverlayComposer().compose(scene | {"measured_diagram": True, "flow_layout": True},
                                                   raw, DURATION, root)
@@ -92,7 +115,7 @@ def verify(candidate, root, ctx, example_spec=None):
         samples = Samples(positive_video)
         try:
             row["label_checks"] = samples.labels(renderer.registry)
-            if len(row["label_checks"]) != len(evidence["labels"]) or not all(
+            if len(row["label_checks"]) != len(scene["diagram_labels"]) or not all(
                     event["passed"] for event in row["label_checks"]):
                 raise ValueError("The example labels must be visible at the declared onsets")
             if samples.count != FPS * DURATION:
@@ -118,18 +141,26 @@ def verify(candidate, root, ctx, example_spec=None):
         if report["passed"] is not False:
             raise ValueError(f"Plugin audit accepted the {name} perturbation")
 
-    run("contract", contract)
-    if results["contract"]["passed"]:
-        run("positive", positive)
+    results = {"positive": _run_check("positive", positive)}
     if "video" in evidence:
-        run("frozen", lambda row: negative("frozen", f"trim=end_frame=1,tpad=stop_mode=clone:stop={evidence['frames']-1}", row))
-        run("reversed", lambda row: negative("reversed", "reverse", row))
-        run("blank", lambda row: negative(
+        results["frozen"] = _run_check("frozen", lambda row: negative(
+            "frozen", f"trim=end_frame=1,tpad=stop_mode=clone:stop={evidence['frames']-1}", row))
+        results["reversed"] = _run_check("reversed", lambda row: negative("reversed", "reverse", row))
+        results["blank"] = _run_check("blank", lambda row: negative(
             "blank", f"drawbox=x=0:y={TITLE_HEIGHT}:w={WIDTH}:h={STAGE_HEIGHT}:color=black:t=fill", row))
-    for index, name in enumerate(CHECKS, 1):
-        if results[name] is None:
-            results[name] = {"passed": False, "error": f"Prerequisite {attempted} failed",
-                             "audit_events": [], "elapsed_s": 0, "skipped": True}
-        results[name]["check"] = index
-    return {"passed": all(row["passed"] for row in results.values()), "checks": results,
-            "elapsed_s": round(monotonic() - start, 3)}
+    else:
+        results.update({name: _skipped(name, "positive") for name in CHECKS[2:]})
+    return results
+
+
+def verify(candidate, root, ctx, example_spec=None):
+    started = monotonic()
+    contract, prepared = fast_contract_and_dry_run(candidate, root, ctx, example_spec)
+    if contract["passed"]:
+        video = full_video_conformance(candidate, root, prepared)
+        failed_stage = None if all(row["passed"] for row in video.values()) else "stage_b"
+    else:
+        video = {name: _skipped(name, "contract") for name in CHECKS[1:]}
+        failed_stage = "stage_a"
+    return {"passed": failed_stage is None, "failed_stage": failed_stage,
+            "checks": {"contract": contract, **video}, "elapsed_s": round(monotonic() - started, 3)}

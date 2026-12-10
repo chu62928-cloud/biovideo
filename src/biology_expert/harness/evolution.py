@@ -14,11 +14,15 @@ from .conformance import conformance_passed
 from .evolution_gate import HOST_PRELUDE_CODE, HOST_PRELUDE_SYMBOLS
 from .primitive_module import assemble_primitive_module, normalize_manifest, read_primitive_metadata
 from .evolved_runtime import DEFAULT_PRIMITIVES, SandboxError, sandbox_call
+from .sdk_exemplar import EXEMPLAR_LOGIC_CODE, EXEMPLAR_MANIFEST
+from .sdk_reference import sdk_signatures
 
 DEFAULT_MANIFEST = {"version":1,"max_core_plugins":8,"primitives":[]}
 BIOLOGY = {"dna","rna","mrna","trna","rrna","helix","replication","transcription","pollen","bee","stigma",
            "polymerase","helicase","nucleotide","chromosome","gene","protein","ribosome"}
 GAP_MODES = {"CAPABILITY_GAP","LAYOUT_CONFLICT","L1_UNEXPRESSIBLE"}
+STAGE_REPAIR_LIMIT = 4
+TOTAL_REPAIR_LIMIT = 2 * STAGE_REPAIR_LIMIT
 
 
 @dataclass(frozen=True)
@@ -114,80 +118,58 @@ def check_redundancy(ticket, registry, ask, *, max_core_plugins=8, replacing=Non
     return decision | {"merge_review":len(registry.plugin_names()) >= max_core_plugins}
 
 
-REFERENCE_LOGIC = """def validate(ir, *, labels_required=False):
-    check(isinstance(ir, dict) and set(ir) == set(ALLOWED_FIELDS), "Invalid fields")
-    shape = ir["shape"]
-    events = ir["label_events"]
-    identities([shape], events)
-    check(ir["archetype"] == NAME and "color" in shape, "Invalid example")
-    if labels_required:
-        check(any(event["target_id"] == shape["id"] for event in events), "Label the shape")
-    return ir
+def build_sdk_reference() -> str:
+    return "\n".join(f"{name}{signature}" for name, signature in sdk_signatures().items())
 
-def compile_ir(ir, scene, folder, ctx):
-    ir = validate(ir, labels_required=bool(scene.get("diagram_labels")))
-    obj = ir["shape"] | {"role": "moving", "slot": [200, 465, 520, 540]}
-    geometry = {"objects": [obj], "ink": obj["color"]}
-    return compile_scene(ir, scene, folder, ctx, geometry, draw_frame)
 
-def draw_frame(draw, r, t):
-    x = 300 + 520 * t
-    draw.ellipse((x, 310, x + 50, 360), fill=r["ink"])
+def _author_instruction():
+    return f"""Output one JSON object with manifest and logic_code.
+Write ZERO import statements in logic_code. The host inserts this prelude verbatim:
+```python
+{HOST_PRELUDE_CODE}```
+Pre-bound symbols: {", ".join(sorted(HOST_PRELUDE_SYMBOLS))}.
+Start logic_code at the functions. The host defines NAME, ALLOWED_FIELDS and the example's archetype.
+Keep topology generic. Domain words belong in the manifest prose and human-facing labels.
 
-def audit(video, r):
-    samples = Samples(video)
-    try:
-        start = np.where(mask(samples.frame(0), r["ink"]))[1]
-        end = np.where(mask(samples.frame(1), r["ink"]))[1]
-        dx = float(end.mean() - start.mean()) if start.size and end.size else 0.0
-        passed = dx > 410
-        event = {"id": "displacement", "passed": passed, "dx": dx,
-                 "start_pixels": int(start.size), "end_pixels": int(end.size)}
-        return {"passed": passed, "events": [event]}
-    finally:
-        samples.cap.release()
+Live callable signatures (qualified class methods require an instance):
+```text
+{build_sdk_reference()}
+```
+Use standard Python expressions and ValidationCollector.add to validate custom values.
+Use only documented SDK calls. The field checker belongs to the collector instance.
+validate must return a normalized IR dict on a valid example and raise ValueError for an empty dict.
+
+manifest contains name, summary, visual_conventions, prompt, example_spec. Use an abstract snake_case
+name of 3–48 characters. Describe every IR field in prompt and include all top-level fields in the
+example. Label each required visible structure using target_id, text and start_frac. Use the same
+object IDs in the label events and in the geometry registry. Pass structure dictionaries to APIs
+that consume objects. Use a separate label slot for each target, within y=110..600 on 1280x720.
+Use scene["duration"] for seconds and normalized fractions for drawing. Make a simple but
+representative example with start and end poses that can be distinguished using pixel measurements.
+Use data fields for the geometry and timing that can vary across lessons.
+
+Return audit evidence with native Python bool and event records. Samples reads BGR decoded pixels.
+Measure presence, direction and the relevant poses. The host tests the true clip, freezes frame 0,
+reverses the clip, and erases the stage. The real clip must pass, all three altered clips must fail.
+
+The following CI-tested example demonstrates the output structure and the entire lifecycle.
+Replace its geometry and schema with the mechanism needed by the ticket.
+Example manifest:
+```json
+{json.dumps(EXEMPLAR_MANIFEST, ensure_ascii=False, indent=2)}
+```
+Example logic_code (send as a string with no wrapping fences):
+```python
+{EXEMPLAR_LOGIC_CODE}```
 """
 
-SDK = """Output one JSON object with manifest and logic_code.
-Write ZERO import statements in logic_code, including relative imports. The host inserts the following
-literal prelude before your code. Every name it defines is pre-bound in your global scope.
-```python
-""" + HOST_PRELUDE_CODE + """```
-Pre-bound symbols: """ + ", ".join(sorted(HOST_PRELUDE_SYMBOLS)) + """.
-Start logic_code at the function definitions. Do not repeat the prelude or define the export constants.
-
-manifest = {name, summary, visual_conventions, prompt, example_spec}.
-name is a unique abstract snake_case identifier, 3–48 characters. Use prose for the three text fields.
-prompt describes every IR field, limits, colors and normalized timing. Include every supported top-level
-IR key in the example. The host derives ALLOWED_FIELDS from those keys and sets NAME and example_spec.archetype.
-Provide one complete drawable example with motion and label_events, each {target_id,text,start_frac}.
-Keep topology generic. Domain words are for prose and labels.
-
-ValidationCollector methods: check_fields(row,path,required,optional=""), check_choice(row,path,key,values),
-rows(ir,key), window(row,path,previous=0), structure(row,path,ids), labels(ir,ids,required=()),
-add(condition,message), raise_if_any(name). validate({}) must raise ValueError.
-compile_scene(ir,scene,folder,ctx,geometry,draw_frame) renders a registry from geometry with objects.
-Each labeled object needs id, role and slot [x1,y1,x2,y2]; optional leader [sx,sy,ex,ey]. Use y=110..600
-at 1280x720 with separate label slots. Use scene["duration"] for seconds and normalized fractions for motion.
-Samples(video).frame(t) returns BGR pixels at normalized t. mask(image,color,tolerance=44) selects pixels
-near a #RRGGBB color. Release samples.cap in finally. Return an audit with native Python bool and event records.
-Use an asymmetric example and verify presence, direction, and expected initial and final poses. Host checks
-the encoded 6-second example, then the first-frame freeze, full reverse, and erased main stage.
-Use IR fields for colored paths, visible counts, separation windows and growth. Support local and continued
-separation, and new segments on one or more template paths. Preserve colors and object identity.
-
-Reference interface skeleton for an unrelated moving shape. Substitute your topology and validation.
-The sample IR uses shape {id,label,color}, archetype, and label_events. Follow its import-free form.
-```python
-""" + REFERENCE_LOGIC + """```
-"""
 
 class PrimitiveArchitect:
     def __init__(self, ask):
         self.ask = ask
 
     def synthesize(self, ticket, match, previous, errors):
-        return self.ask("primitive_synthesis",SDK,
+        return self.ask("primitive_synthesis",_author_instruction(),
                         {"ticket":asdict(ticket),"match":match,"previous":previous,"feedback":errors})
 
 
@@ -208,7 +190,12 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
         return {"status":"extend_existing","match":match}
     response = None
     feedback = {"stage":"cross_topic", "detail":feedback} if feedback else None
-    for attempt in range(5):
+    repairs = {"stage_a": 0, "stage_b": 0}
+    repair_for = None
+    for attempt in range(TOTAL_REPAIR_LIMIT + 1):
+        if repair_for in repairs:
+            repairs[repair_for] += 1
+        log("synthesis_attempt", {"attempt": attempt, "repair_for": repair_for, "stage_repairs": dict(repairs)})
         phase = "manifest"
         try:
             raw = architect.synthesize(ticket,match,response,feedback)
@@ -239,12 +226,16 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
             log("conformance",{"attempt":attempt,"name":name,**verification})
             if conformance_passed(verification):
                 break
+            phase = verification.get("failed_stage") or phase
             feedback = {"stage":phase,"report":verification}
         except (ValueError, SyntaxError, TypeError) as exc:
             feedback = {"stage":phase,"error":str(exc)[-12000:]}
         log("rejected",{"attempt":attempt,**feedback})
-    else:
-        raise ValueError(f"Synthesis exhausted four repairs: {json.dumps(feedback,ensure_ascii=False)[-12000:]}")
+        repair_for = feedback["stage"]
+        if attempt == TOTAL_REPAIR_LIMIT or repairs.get(repair_for, 0) >= STAGE_REPAIR_LIMIT:
+            log("repair_budget_exhausted", {"attempt": attempt, "stage": repair_for, "stage_repairs": repairs})
+            raise ValueError(f"Synthesis repair budget exhausted for {repair_for}: "
+                             f"{json.dumps(feedback,ensure_ascii=False)[-12000:]}")
     directory.mkdir(parents=True,exist_ok=True)
     entry = dict(name=name,module_file=name+".py",sha256=hashlib.sha256(source).hexdigest(),
                  status="staging",created_from_gap=asdict(ticket),banned_topic_tokens=list(ticket.banned_topic_tokens),
@@ -262,7 +253,7 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
         manifest["primitives"].append(entry)
         _save_manifest(directory,manifest)
     log("staged",entry)
-    return entry | {"repair_rounds":attempt,"conformance":verification}
+    return entry | {"repair_rounds":attempt,"stage_repairs":repairs,"conformance":verification}
 
 
 def approved_evidence(run, name, sha):

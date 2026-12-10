@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 
 from biology_expert.harness.archetypes import ArchetypeRegistry
-from biology_expert.harness.evolution import (PrimitiveArchitect, audit_registry_governance,
+from biology_expert.harness.evolution import (TOTAL_REPAIR_LIMIT, PrimitiveArchitect, audit_registry_governance,
                                                evolve_primitive, promote_primitive)
 from biology_expert.v6_models import PhaseModels
 
@@ -29,14 +29,24 @@ def main():
         if args.out is None:
             parser.error("--gap requires --out")
         args.out.mkdir(parents=True,exist_ok=False)
-        models = PhaseModels(args.out,limit=8)
+        models = PhaseModels(args.out,limit=TOTAL_REPAIR_LIMIT + 2)
 
         def record(event, payload):
             with (args.out/"evolution.jsonl").open("a",encoding="utf-8") as stream:
                 stream.write(json.dumps({"event":event,"payload":payload},ensure_ascii=False)+"\n")
 
+        def ask(purpose, instruction, context):
+            before = len(models.ledger.rows)
+            try:
+                return models.ask(purpose, instruction, context)
+            finally:
+                for row in models.ledger.rows[before:]:
+                    record("model_usage", {"call_id": row["call_id"], "purpose": purpose,
+                                          "repair_for": (context.get("feedback") or {}).get("stage"),
+                                          "usage": row.get("usage")})
+
         try:
-            result = evolve_primitive(args.gap,PrimitiveArchitect(models.ask),topic=args.topic,log=record,
+            result = evolve_primitive(args.gap,PrimitiveArchitect(ask),topic=args.topic,log=record,
                                      feedback=args.feedback.read_text()[:12000] if args.feedback else None,
                                      replaces=args.replaces,verification_dir=args.out/"conformance")
         except ValueError as exc:
