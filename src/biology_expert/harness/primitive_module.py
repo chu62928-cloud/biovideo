@@ -5,17 +5,9 @@ import re
 from dataclasses import dataclass
 from pprint import pformat
 
-from .evolution_gate import EXPORTS, parse_source, validate_logic, words
+from .evolution_gate import EXPORTS, HOST_PRELUDE_CODE, parse_source, prepare_host_logic, validate_logic, words
 
-HEADER = """import math
-import numpy as np
-from biology_expert.ir_fields import ValidationCollector
-from biology_expert.parametric_scene import Samples, check, compile_scene, fraction, identities, mask, windows
-"""
 MANIFEST_FIELDS = {"name", "summary", "visual_conventions", "prompt", "example_spec"}
-SDK_BINDINGS = {"math", "np", "ValidationCollector", "Samples", "check", "compile_scene",
-                "fraction", "identities", "mask", "windows"}
-
 
 @dataclass(frozen=True)
 class PrimitiveManifest:
@@ -67,45 +59,15 @@ def normalize_manifest(raw, banned_topic_tokens=(), registered_names=()):
     return PrimitiveManifest(name, **text, example_spec=example)
 
 
-def _import_source(node):
-    if isinstance(node, ast.Import):
-        return None
-    if node.level and node.module in ("ir_fields", "parametric_scene", "canvas_geometry"):
-        return "biology_expert." + node.module
-    return node.module
-
-
-def _drop_fixed_imports(tree):
-    standard = ast.parse(HEADER)
-    fixed_modules = {(a.name, a.asname) for node in standard.body if isinstance(node, ast.Import)
-                     for a in node.names}
-    fixed_members = {(_import_source(node), a.name, a.asname)
-                     for node in standard.body if isinstance(node, ast.ImportFrom) for a in node.names}
-    for node in tree.body:
-        if isinstance(node, ast.Import):
-            node.names = [a for a in node.names if (a.name, a.asname) not in fixed_modules]
-        elif isinstance(node, ast.ImportFrom):
-            node.names = [a for a in node.names if (_import_source(node), a.name, a.asname) not in fixed_members]
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            if any((a.asname or a.name.split(".")[0]) in SDK_BINDINGS for a in node.names):
-                raise ValueError("Logic cannot replace a fixed SDK import")
-            if not node.names:
-                continue
-        if isinstance(node, ast.FunctionDef) and node.name in SDK_BINDINGS or isinstance(node, ast.Assign) and any(
-                isinstance(target, ast.Name) and target.id in SDK_BINDINGS for target in node.targets):
-            raise ValueError("Logic cannot replace a fixed SDK binding")
-        yield node
-
-
-def assemble_primitive_module(manifest, logic_code, *, banned_topic_tokens=()):
+def assemble_primitive_module(manifest, logic_code, *, banned_topic_tokens=(), record_stripped=None):
     if isinstance(manifest, dict):
         manifest = normalize_manifest(manifest, banned_topic_tokens)
-    tree = parse_source(logic_code)
-    validate_logic(tree, banned_topic_tokens)
-    tree.body = list(_drop_fixed_imports(tree))
+    tree, stripped = prepare_host_logic(logic_code, banned_topic_tokens)
     constants = "\n".join(f"{key} = {pformat(value, sort_dicts=True)}" for key, value in manifest.exports().items())
-    source = f"{HEADER}\n{constants}\n\n{ast.unparse(tree)}\n"
+    source = f"{HOST_PRELUDE_CODE}\n{constants}\n\n{ast.unparse(tree)}\n"
     parse_source(source)
+    if stripped and record_stripped is not None:
+        record_stripped(stripped)
     return source
 
 
@@ -113,8 +75,12 @@ def read_primitive_metadata(source, banned_topic_tokens=()):
     """Read the unchanged on-disk export format of both current and older plugins."""
     tree = parse_source(source)
     metadata = {}
+    has_prelude = source.startswith(HOST_PRELUDE_CODE)
+    prelude_lines = HOST_PRELUDE_CODE.count("\n") if has_prelude else 0
     logic = []
     for node in tree.body:
+        if node.lineno <= prelude_lines:
+            continue
         if not isinstance(node, ast.Assign) or not any(
                 isinstance(target, ast.Name) and target.id in EXPORTS for target in node.targets):
             logic.append(node)
@@ -136,5 +102,5 @@ def read_primitive_metadata(source, banned_topic_tokens=()):
         raise ValueError("Invalid ALLOWED_FIELDS")
     if not isinstance(example, dict) or example.get("archetype") != name or not example.keys() <= set(fields):
         raise ValueError("Invalid EXAMPLE_SPEC archetype or fields")
-    validate_logic(ast.Module(body=logic, type_ignores=[]), banned_topic_tokens)
+    validate_logic(ast.Module(body=logic, type_ignores=[]), banned_topic_tokens, legacy_imports=not has_prelude)
     return metadata

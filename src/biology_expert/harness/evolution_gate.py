@@ -2,6 +2,21 @@
 import ast
 import re
 
+HOST_PRELUDE_CODE = """import math
+import numpy
+import numpy as np
+from PIL import Image, ImageDraw
+from biology_expert.ir_fields import ValidationCollector
+from biology_expert.parametric_scene import Samples, check, compile_scene, fraction, identities, mask, windows
+"""
+HOST_PRELUDE_SYMBOLS = frozenset(
+    alias.asname or alias.name for node in ast.parse(HOST_PRELUDE_CODE).body for alias in node.names
+)
+DISALLOWED_MODULES = {
+    "os", "sys", "subprocess", "shutil", "socket", "http", "urllib", "requests",
+    "pathlib", "importlib", "ctypes", "pickle", "builtins",
+}
+
 SAFE = {"math", "typing", "dataclasses", "numpy", "PIL", "PIL.ImageDraw"}
 SDK = {"ir_fields", "parametric_scene", "canvas_geometry"}
 DANGEROUS = {"eval", "exec", "compile", "__import__", "open", "getattr", "setattr", "delattr",
@@ -49,15 +64,45 @@ def _check_signature(function, count):
         raise ValueError(f"{function.name} has an incompatible plugin signature")
 
 
+class _ReplaceNestedImports(ast.NodeTransformer):
+    def visit_Import(self, node):
+        return ast.copy_location(ast.Pass(), node)
+
+    visit_ImportFrom = visit_Import
+
+
+def prepare_host_logic(source, banned_topic_tokens=()):
+    tree = parse_source(source)
+    nodes = sorted((node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))),
+                   key=lambda node: (node.lineno, node.col_offset))
+    stripped = []
+    banned = set(banned_topic_tokens)
+    for node in nodes:
+        modules = [member.name for member in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+        statement = ast.unparse(node)
+        if (any(set(module.lower().split(".")) & DISALLOWED_MODULES for module in modules)
+                or any(member.name not in HOST_PRELUDE_SYMBOLS for member in node.names)
+                or any(name not in HOST_PRELUDE_SYMBOLS for name in _bindings(node))):
+            raise ValueError(f"Remove all import statements. Disallowed import {statement} at line {node.lineno}. "
+                             f"Already pre-bound symbols: {', '.join(sorted(HOST_PRELUDE_SYMBOLS))}")
+        if any(words(name) & banned for name in modules + [a.name for a in node.names] + _bindings(node)):
+            raise ValueError(f"Topic-specific token in redundant import at line {node.lineno}: {statement}")
+        stripped.append(statement)
+    tree.body = [node for node in tree.body if not isinstance(node, (ast.Import, ast.ImportFrom))]
+    _ReplaceNestedImports().visit(tree)
+    validate_logic(tree, banned_topic_tokens)
+    return tree, stripped
+
+
 def ast_security_and_hygiene_gate(logic_code, banned_topic_tokens=()):
-    validate_logic(parse_source(logic_code), banned_topic_tokens)
+    prepare_host_logic(logic_code, banned_topic_tokens)
 
 
-def validate_logic(tree, banned_topic_tokens=()):
-    """Validate function, import and literal-constant nodes, without executing them."""
+def validate_logic(tree, banned_topic_tokens=(), *, legacy_imports=False):
+    """Validate generated logic or inspect a pre-prelude registry artifact."""
     banned = set(banned_topic_tokens)
     functions = {}
-    bindings = set()
+    bindings = set() if legacy_imports else set(HOST_PRELUDE_SYMBOLS)
     for node in tree.body:
         if isinstance(node, ast.FunctionDef):
             names = [node.name]
@@ -68,7 +113,7 @@ def validate_logic(tree, banned_topic_tokens=()):
                 ast.literal_eval(node.value)
             except (ValueError, TypeError) as exc:
                 raise ValueError(f"Top-level constants must be literals at line {node.lineno}") from exc
-        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+        elif legacy_imports and isinstance(node, (ast.Import, ast.ImportFrom)):
             names = _bindings(node)
         elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
             continue
@@ -90,6 +135,8 @@ def validate_logic(tree, banned_topic_tokens=()):
                       if isinstance(key, ast.Constant) and key.value in ("label", "text")}
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if not legacy_imports:
+                raise ValueError(f"Unexpected import in assembled logic at line {node.lineno}")
             imports = ([(a.name, 0) for a in node.names] if isinstance(node, ast.Import)
                        else [(node.module or "", node.level)])
             if any(not _import_allowed(module, level) for module, level in imports):

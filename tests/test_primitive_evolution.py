@@ -10,7 +10,7 @@ import pytest
 from biology_expert.diagram_ir import plugin_presentation
 from biology_expert.harness import archetypes, conformance, evolution, evolved_runtime
 from biology_expert.harness.primitive_module import assemble_primitive_module, normalize_manifest, read_primitive_metadata
-from biology_expert.harness.evolution_gate import ast_security_and_hygiene_gate
+from biology_expert.harness.evolution_gate import HOST_PRELUDE_CODE, HOST_PRELUDE_SYMBOLS, ast_security_and_hygiene_gate
 
 # Test-only moving geometry. Tracked plugin logic is authored by the evolution CLI.
 NAME = "test_rect_motion"
@@ -18,9 +18,6 @@ MANIFEST = dict(name=NAME, summary="A colored rectangle translates.", prompt="Pr
                 visual_conventions="One rectangle moving left to right.",
                 example_spec={"color":"#FF8833","label_events":[{"target_id":"shape","text":"Moving shape","start_frac":0}]})
 LOGIC = """
-import math
-import numpy as np
-from biology_expert.parametric_scene import Samples, compile_scene, mask
 
 def validate(ir, *, labels_required=False):
     if not isinstance(ir, dict) or set(ir) != set(ALLOWED_FIELDS):
@@ -255,7 +252,9 @@ def test_typed_manifest_flattens_and_assembles_deterministically(conventions):
     source = assemble_primitive_module(normalized,LOGIC)
     assert source == assemble_primitive_module(dict(reversed(list(raw.items()))),LOGIC)
     assert source.count("import numpy as np") == 1
-    assert sum(isinstance(node,ast.Import) for node in ast.parse(source).body) == 2
+    assert source.startswith(HOST_PRELUDE_CODE)
+    assert not any(isinstance(node,(ast.Import, ast.ImportFrom))
+                   for node in ast.walk(ast.parse(source[len(HOST_PRELUDE_CODE):])))
     assert read_primitive_metadata(source)["VISUAL_CONVENTIONS"] == normalized.visual_conventions
 
 
@@ -269,3 +268,58 @@ def test_manifest_checks_name_and_preserves_nonmechanical_errors():
     with pytest.raises(ValueError,match="nonempty JSON object"):
         normalize_manifest(MANIFEST | {"example_spec":{}})
     assert normalize_manifest(MANIFEST | {"example_spec":{"archetype":"older_name"}}).example_spec["archetype"] == NAME
+
+
+def test_evolution_ignores_outer_envelope_keys(tmp_path, monkeypatch):
+    gap = tmp_path/"gap.json"
+    gap.write_text(json.dumps({"failure_mode": "CAPABILITY_GAP", "trigger_topic": "Two visible paths"}))
+    seen = []
+    events = []
+
+    def ask(purpose, prompt, context):
+        if purpose == "primitive_match":
+            return dict(decision="CREATE_NEW", closest="flow_chain", reason="Requires moving paths")
+        assert HOST_PRELUDE_CODE in prompt and "ZERO import statements" in prompt
+        assert not any(isinstance(node, (ast.Import, ast.ImportFrom))
+                       for node in ast.walk(ast.parse(evolution.REFERENCE_LOGIC)))
+        seen.append(context["previous"])
+        return dict(type="proposal", notes="Ignored", manifest=MANIFEST, logic_code=LOGIC)
+
+    def sandbox(source, operation, **kwargs):
+        assert source == SOURCE.encode() and operation == "verify"
+        return successful_report() if len(seen) > 1 else {"passed": False, "checks": {}}
+
+    monkeypatch.setattr(evolution, "sandbox_call", sandbox)
+    result = evolution.evolve_primitive(gap, evolution.PrimitiveArchitect(ask), directory=tmp_path/"registry",
+                                        log=lambda event, payload: events.append((event, payload)))
+    assert result["status"] == "staging"
+    assert seen == [None, {"manifest": MANIFEST, "logic_code": LOGIC}]
+    assert [p for e, p in events if e == "ignored_envelope_keys"] == [
+        {"attempt": index, "keys": ["notes", "type"]} for index in range(2)]
+
+
+@pytest.mark.skipif(not Path("/root/autodl-tmp/code2biovideo/env").is_dir(), reason="Requires renderer sandbox host")
+def test_redundant_imports_removed_before_real_conformance():
+    imports = ["from .validation import ValidationCollector", "from .scene import compile_scene",
+               "import numpy as np", "from imaginary_sdk import ImageDraw as ImageDraw"]
+    logic = "\n".join(imports) + "\n" + LOGIC
+    stripped = []
+    ast_security_and_hygiene_gate(logic)
+    source = assemble_primitive_module(MANIFEST, logic, record_stripped=stripped.extend)
+    assert stripped == imports
+    assert source == SOURCE
+    assert read_primitive_metadata(source)["NAME"] == NAME
+    report = evolved_runtime.sandbox_call(source.encode(), "verify", primitive_name=NAME)
+    assert conformance.conformance_passed(report), report
+
+
+def test_unsafe_imports_report_the_complete_host_symbol_list():
+    expected = ", ".join(sorted(HOST_PRELUDE_SYMBOLS))
+    rejected = ["import subprocess", "from os import path", "from .validation import nonexistent_fn",
+                "import subprocess as np", "from builtins import check",
+                "from .scene import compile_scene as unknown_alias", "from .scene import *",
+                "import numpy.linalg as np", "def _inner():\n    import os"]
+    for statement in rejected:
+        with pytest.raises(ValueError, match="Remove all import statements. Disallowed import") as error:
+            ast_security_and_hygiene_gate(LOGIC + "\n" + statement)
+        assert f"Already pre-bound symbols: {expected}" in str(error.value)

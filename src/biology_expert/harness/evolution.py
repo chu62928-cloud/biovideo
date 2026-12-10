@@ -11,6 +11,7 @@ from filelock import FileLock
 
 from .archetypes import ArchetypeRegistry
 from .conformance import conformance_passed
+from .evolution_gate import HOST_PRELUDE_CODE, HOST_PRELUDE_SYMBOLS
 from .primitive_module import assemble_primitive_module, normalize_manifest, read_primitive_metadata
 from .evolved_runtime import DEFAULT_PRIMITIVES, SandboxError, sandbox_call
 
@@ -113,33 +114,72 @@ def check_redundancy(ticket, registry, ask, *, max_core_plugins=8, replacing=Non
     return decision | {"merge_review":len(registry.plugin_names()) >= max_core_plugins}
 
 
-SDK = """Output one JSON object with exactly two members: manifest and logic_code.
+REFERENCE_LOGIC = """def validate(ir, *, labels_required=False):
+    check(isinstance(ir, dict) and set(ir) == set(ALLOWED_FIELDS), "Invalid fields")
+    shape = ir["shape"]
+    events = ir["label_events"]
+    identities([shape], events)
+    check(ir["archetype"] == NAME and "color" in shape, "Invalid example")
+    if labels_required:
+        check(any(event["target_id"] == shape["id"] for event in events), "Label the shape")
+    return ir
+
+def compile_ir(ir, scene, folder, ctx):
+    ir = validate(ir, labels_required=bool(scene.get("diagram_labels")))
+    obj = ir["shape"] | {"role": "moving", "slot": [200, 465, 520, 540]}
+    geometry = {"objects": [obj], "ink": obj["color"]}
+    return compile_scene(ir, scene, folder, ctx, geometry, draw_frame)
+
+def draw_frame(draw, r, t):
+    x = 300 + 520 * t
+    draw.ellipse((x, 310, x + 50, 360), fill=r["ink"])
+
+def audit(video, r):
+    samples = Samples(video)
+    try:
+        start = np.where(mask(samples.frame(0), r["ink"]))[1]
+        end = np.where(mask(samples.frame(1), r["ink"]))[1]
+        dx = float(end.mean() - start.mean()) if start.size and end.size else 0.0
+        passed = dx > 410
+        event = {"id": "displacement", "passed": passed, "dx": dx,
+                 "start_pixels": int(start.size), "end_pixels": int(end.size)}
+        return {"passed": passed, "events": [event]}
+    finally:
+        samples.cap.release()
+"""
+
+SDK = """Output one JSON object with manifest and logic_code.
+Write ZERO import statements in logic_code, including relative imports. The host inserts the following
+literal prelude before your code. Every name it defines is pre-bound in your global scope.
+```python
+""" + HOST_PRELUDE_CODE + """```
+Pre-bound symbols: """ + ", ".join(sorted(HOST_PRELUDE_SYMBOLS)) + """.
+Start logic_code at the function definitions. Do not repeat the prelude or define the export constants.
+
 manifest = {name, summary, visual_conventions, prompt, example_spec}.
-name is a unique abstract snake_case identifier, 3–48 characters. Use explanatory prose for the three text fields.
-prompt describes all top-level and nested producer IR keys, limits, colors and normalized timing.
-example_spec is one complete drawable IR with motion and label_events, each {target_id,text,start_frac}.
-Include all supported top-level IR keys in the example. The host derives ALLOWED_FIELDS from those keys
-and writes NAME and example_spec.archetype. Keep topology generic. Domain words are for prose and labels.
-logic_code defines validate(ir, *, labels_required=False), compile_ir(ir, scene, folder, ctx),
-draw_frame(draw, r, t), and audit(video, r), plus optional private helpers and literal constants.
-Fixed imports are math, numpy as np, ValidationCollector, Samples, check, compile_scene, fraction,
-identities, mask, windows. Do not define the module export constants. No filesystem, introspection or decorators.
-validate returns a normalized IR dict; validate({}) must raise ValueError. When labels_required is true,
-require a label for each essential structure. ValidationCollector.check_fields(row,path,required,optional=""),
-check_choice(row,path,key,values), rows(ir,key), window(row,path,previous=0), structure(row,path,ids),
-labels(ir,ids,required=()), add(condition,message), raise_if_any(name).
-compile_scene(ir,scene,folder,ctx,geometry,draw_frame) accepts geometry with objects (each id, role,
-slot [x1,y1,x2,y2] when labeled and optional leader [sx,sy,ex,ey]), saves registry and renders labels.
-Put geometry and labels within y=110..600 at 1280x720. Make label slots separate from the geometry.
-Use scene["duration"] for seconds and normalized fractions for geometry timing. Canvas background is #080D15.
-In audit, Samples(video).frame(t) gives BGR pixels from the encoded clip at normalized t. Use mask(image,color,
-tolerance=44). Close samples.cap.release() in finally. Return {passed:bool,events:[{id,passed,...}]} with
-plain Python types, measured progress and coordinates. Check object presence at intended times and distinguish
-initial and ending pose. A pixel-based audit must accept the rendered example and reject first-frame freeze,
-full reverse, and erased stage; the host performs these video tests.
-Use an example with motion and distinct start/end geometry. Use fields for colored tracks, visible counts,
-windowed separation and growth. Allow local separation followed by reunion as well as continued separation,
-and allow new segments on one or multiple templates. Keep track colors and identities stable.
+name is a unique abstract snake_case identifier, 3–48 characters. Use prose for the three text fields.
+prompt describes every IR field, limits, colors and normalized timing. Include every supported top-level
+IR key in the example. The host derives ALLOWED_FIELDS from those keys and sets NAME and example_spec.archetype.
+Provide one complete drawable example with motion and label_events, each {target_id,text,start_frac}.
+Keep topology generic. Domain words are for prose and labels.
+
+ValidationCollector methods: check_fields(row,path,required,optional=""), check_choice(row,path,key,values),
+rows(ir,key), window(row,path,previous=0), structure(row,path,ids), labels(ir,ids,required=()),
+add(condition,message), raise_if_any(name). validate({}) must raise ValueError.
+compile_scene(ir,scene,folder,ctx,geometry,draw_frame) renders a registry from geometry with objects.
+Each labeled object needs id, role and slot [x1,y1,x2,y2]; optional leader [sx,sy,ex,ey]. Use y=110..600
+at 1280x720 with separate label slots. Use scene["duration"] for seconds and normalized fractions for motion.
+Samples(video).frame(t) returns BGR pixels at normalized t. mask(image,color,tolerance=44) selects pixels
+near a #RRGGBB color. Release samples.cap in finally. Return an audit with native Python bool and event records.
+Use an asymmetric example and verify presence, direction, and expected initial and final poses. Host checks
+the encoded 6-second example, then the first-frame freeze, full reverse, and erased main stage.
+Use IR fields for colored paths, visible counts, separation windows and growth. Support local and continued
+separation, and new segments on one or more template paths. Preserve colors and object identity.
+
+Reference interface skeleton for an unrelated moving shape. Substitute your topology and validation.
+The sample IR uses shape {id,label,color}, archetype, and label_events. Follow its import-free form.
+```python
+""" + REFERENCE_LOGIC + """```
 """
 
 class PrimitiveArchitect:
@@ -171,17 +211,25 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
     for attempt in range(5):
         phase = "manifest"
         try:
-            response = architect.synthesize(ticket,match,response,feedback)
-            if not isinstance(response,dict) or response.keys() != {"manifest","logic_code"}:
-                raise ValueError("Expected an object with exactly manifest and logic_code")
+            raw = architect.synthesize(ticket,match,response,feedback)
+            required = {"manifest", "logic_code"}
+            if not isinstance(raw, dict) or not required <= raw.keys():
+                raise ValueError("Expected an object containing manifest and logic_code")
+            ignored = sorted(raw.keys() - required)
+            if ignored:
+                log("ignored_envelope_keys", {"attempt": attempt, "keys": ignored})
+            response = {key:raw[key] for key in ("manifest", "logic_code")}
             manifest = normalize_manifest(response["manifest"],ticket.banned_topic_tokens,
                                           registered_names | registry.plugin_names())
             name = manifest.name
             if (directory/(name+".py")).exists():
                 raise ValueError("Choose a new abstract plugin name to retain the prior artifact")
             phase = "logic"
-            source = assemble_primitive_module(manifest,response["logic_code"],
-                                               banned_topic_tokens=ticket.banned_topic_tokens).encode()
+            source = assemble_primitive_module(
+                manifest, response["logic_code"], banned_topic_tokens=ticket.banned_topic_tokens,
+                record_stripped=lambda imports: log("stripped_redundant_imports",
+                    {"attempt": attempt, "name": name, "imports": imports}),
+            ).encode()
             log("ast_pass",{"attempt":attempt,"name":name,"sha256":hashlib.sha256(source).hexdigest()})
             phase = "conformance"
             options = {"primitive_name":name}
