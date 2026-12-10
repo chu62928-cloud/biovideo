@@ -36,14 +36,14 @@ def sdk_error_hint(error):
     if isinstance(error, (NameError, AttributeError)):
         hints = match(error.name)
     else:
-        # CPython argument errors normally name the callable. Runtime type errors
-        # inside a trusted helper may only identify it in the traceback.
+        # CPython argument errors normally name the callable.
         callable_name = re.match(r"([A-Za-z_][\w.]*)\(", str(error))
         if callable_name:
             hints = match(callable_name.group(1))
-        if not hints:
-            for frame in reversed(extract_tb(error.__traceback__)):
-                hints = match(frame.name)
-                if hints:
-                    break
+    if not hints:
+        # Exceptions raised inside a trusted helper can omit its name from the message.
+        for frame in reversed(extract_tb(error.__traceback__)):
+            hints = match(frame.name)
+            if hints:
+                break
     return f"Use the live SDK signature: {' or '.join(hints)}." if hints else None

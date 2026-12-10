@@ -624,3 +624,14 @@ Final offline regression across four shards: 97 + 152 + 127 + 125 = 501 passed. 
 基线 `422c870`。作者提示直接读取宿主机公开调用签名和 CI 验证过的通用双轨范例。阶段 A 执行示例校验、对象编译和首末帧内存绘制，运行时符号或参数错误附相应 SDK 签名。阶段 B 执行正片 L0 及三个视频扰动，只有阶段 A 通过才开始。两阶段独立最多四轮修复，总上限八轮。
 
 四组离线回归 160、135、162、152 项，共 609 项通过，0 失败、0 付费 API。runner.py 与基线一致。批次 `runs/live-sdk-neor5c3w` 的 `reproducibility/offline-tests/` 保存离线记录。
+
+
+### 真实进化与跨题验收结果
+
+批次 `runs/live-sdk-neor5c3w`，真实执行代码 `127de27`。复用冻结的 DNA 半保留复制失败诊断。查重命中 CREATE_NEW，最接近 flow_chain。DeepSeek 共 6 次、28,534 词元。查重 970，初稿 4,150，阶段 A 四轮修复 23,414，阶段 B 0。
+
+五份候选均通过 AST 并启动真实沙箱。阶段 A 的五份契约检查耗时 0.001、0.002、0.001、0.001、0.001 秒。四份的白名单漏掉宿主注入的 archetype，一份将字段清单用列表传给要求字符串的校验器。末轮候选名为 `semiconservative_duplex_split`。阶段 A 用完四轮限额，阶段 B 未启动。登记表未新增，DNA 复制与转录制片和晋升均未启动。
+
+随后把运行时 SDK 诊断的调用栈回退扩展到名称、属性和类型错误。使用真实批次原封不动的第二份候选做零 API 沙箱回放，装配 SHA-256 与原批次相同，原错误保留，新增精确的 ValidationCollector.check_fields 签名提示。证据位于 `reproducibility/offline-diagnostic-replay.json`。真实批次结论按原始账本报告。
+
+扩展两项 SDK 诊断回归后，四组全仓最终回归 160、135、164、152 项，共 611 项通过，0 失败、0 付费 API。runner.py 与基线无差异。记录位于 `reproducibility/final-tests/`。

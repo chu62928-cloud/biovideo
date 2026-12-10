@@ -11,6 +11,7 @@ import pytest
 from biology_expert.diagram_ir import plugin_presentation
 from biology_expert.harness import archetypes, conformance, evolution, evolved_runtime
 from biology_expert.harness.sdk_exemplar import EXEMPLAR_LOGIC_CODE, EXEMPLAR_MANIFEST
+from biology_expert.harness.sdk_reference import sdk_error_hint
 from biology_expert.ir_fields import ValidationCollector
 from biology_expert.parametric_scene import Samples, compile_scene, mask
 from biology_expert.harness.primitive_module import assemble_primitive_module, normalize_manifest, read_primitive_metadata
@@ -402,3 +403,13 @@ def test_stage_retry_caps_are_independent_and_bounded(tmp_path, monkeypatch, fai
     else:
         assert evolve()["stage_repairs"] == expected_repairs
         assert len(calls) == 9
+
+
+@pytest.mark.parametrize("args, error_type", [
+    (({}, "shape"), TypeError),
+    (({}, "shape", ["id"]), AttributeError),
+])
+def test_sdk_hint_recovers_signature_from_call_or_traceback(args, error_type):
+    with pytest.raises(error_type) as error:
+        ValidationCollector().check_fields(*args)
+    assert f"ValidationCollector.check_fields{inspect.signature(ValidationCollector.check_fields)}" in sdk_error_hint(error.value)
