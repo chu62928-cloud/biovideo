@@ -60,19 +60,22 @@ def main():
         assert report["passed"],report
         positive = report["metrics"]["registered_motion"]
         assert positive["passed"] is True and positive["events"], f"Positive measured fixture failed: {positive}"
+        measurements = {"positive":positive}
         for name, vf in (("frozen","select=eq(n\\,0),loop=loop=59:size=1:start=0,setpts=N/(30*TB)"),
                          ("reversed","reverse")):
             damaged = root / (name + ".mp4")
             ffmpeg("-y","-i",movie,"-vf",vf,"-an","-threads",1,str(damaged))
             audit = candidate.audit(damaged,registry)
             assert audit["passed"] is False and audit["events"], f"Negative {name} fixture passed: {audit}"
+            measurements[name] = audit
         import pytest
 
         os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
         code = pytest.main(["-q","-p","no:cacheprovider",str(root / "test_generated.py")])
         if code:
             raise SystemExit(code)
-        value = {"passed":True,"trusted_controls":["positive","frozen","reversed"]}
+        value = {"passed":True,"trusted_controls":["positive","frozen","reversed"],
+                 "measurements":measurements}
     else:
         raise ValueError("Unknown primitive operation")
     (root / "response.json").write_text(json.dumps(value,allow_nan=False),encoding="utf-8")

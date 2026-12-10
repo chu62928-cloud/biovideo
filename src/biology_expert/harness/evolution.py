@@ -1,4 +1,5 @@
 """Offline authoring, verification and lifecycle governance for raster primitives."""
+import ast
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -10,7 +11,7 @@ import tempfile
 from filelock import FileLock
 
 from .archetypes import ArchetypeRegistry
-from .evolution_gate import ast_security_and_hygiene_gate
+from .evolution_gate import ast_security_and_hygiene_gate, words
 from .evolved_runtime import DEFAULT_PRIMITIVES, SandboxError, sandbox_call
 
 DEFAULT_MANIFEST = {"version":1,"max_core_plugins":8,"primitives":[]}
@@ -150,6 +151,57 @@ class PrimitiveArchitect:
                         {"ticket":asdict(ticket),"match":match,"previous":previous,"feedback":errors})
 
 
+def align_example_archetype(source, banned_topic_tokens=()):
+    """Repair only the literal self-reference in the authored example."""
+    if not isinstance(source, str) or len(source) > 65_536:
+        raise ValueError("Expected source text within 64 KiB")
+    exports = {}
+    for node in ast.parse(source).body:
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id in ("NAME", "EXAMPLE_SPEC"):
+                if len(node.targets) != 1 or target.id in exports:
+                    raise ValueError(f"Define {target.id} with a single top-level assignment")
+                exports[target.id] = node.value
+    if "NAME" not in exports or "EXAMPLE_SPEC" not in exports:
+        raise ValueError("Define literal NAME and EXAMPLE_SPEC")
+    name = ast.literal_eval(exports["NAME"])
+    banned = set(banned_topic_tokens)
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{2,63}", name):
+        raise ValueError("NAME must be a safe lower-case abstract identifier")
+    if words(name) & banned:
+        raise ValueError(f"Topic-specific NAME tokens: {sorted(words(name) & banned)}")
+    example = exports["EXAMPLE_SPEC"]
+    if not isinstance(example, ast.Dict):
+        raise ValueError("EXAMPLE_SPEC must be a literal dictionary")
+    ast.literal_eval(example)
+    values = [value for key,value in zip(example.keys,example.values)
+              if isinstance(key, ast.Constant) and key.value == "archetype"]
+    if len(values) > 1:
+        raise ValueError("EXAMPLE_SPEC contains duplicate archetype keys")
+    old = values[0] if values else None
+    if old is not None and ast.literal_eval(old) == name:
+        return source
+    if old is not None and any(words(node.value) & banned for node in ast.walk(old)
+                               if isinstance(node, ast.Constant) and isinstance(node.value, str)):
+        raise ValueError("Topic-specific token in EXAMPLE_SPEC archetype")
+
+    data = source.encode("utf-8")
+    # Python AST columns are UTF-8 byte offsets.
+    offsets = [0]
+    for line in data.splitlines(keepends=True):
+        offsets.append(offsets[-1]+len(line))
+    replacement = json.dumps(name).encode()
+    if old is None:
+        start = end = offsets[example.lineno-1]+example.col_offset+1
+        replacement = b'"archetype": '+replacement+b", "
+    else:
+        start = offsets[old.lineno-1]+old.col_offset
+        end = offsets[old.end_lineno-1]+old.end_col_offset
+    return (data[:start]+replacement+data[end:]).decode("utf-8")
+
+
 def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=None,
                      log=lambda *_: None, feedback=None, replaces=None):
     directory = Path(directory)
@@ -166,6 +218,10 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
             if not isinstance(response,dict):
                 raise ValueError("Expected plugin_code and test_code in a JSON object")
             code,test_code = response.get("plugin_code"),response.get("test_code")
+            aligned = align_example_archetype(code,ticket.banned_topic_tokens)
+            if aligned != code:
+                log("example_archetype_aligned",{"attempt":attempt})
+            code = aligned
             meta = ast_security_and_hygiene_gate(code,ticket.banned_topic_tokens)
             ast_security_and_hygiene_gate(test_code,tests=True)
             name = meta["NAME"]

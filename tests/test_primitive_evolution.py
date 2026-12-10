@@ -244,3 +244,19 @@ def test_mismatched_example_name_identifies_actual_and_expected_value():
     wrong = SOURCE.replace('{"archetype":"test_rect_motion"', '{"archetype":"other_shape"')
     with pytest.raises(ValueError,match="other_shape.*test_rect_motion"):
         ast_security_and_hygiene_gate(wrong)
+
+
+def test_alignment_repairs_only_self_reference_before_gate():
+    for draft in (SOURCE.replace('"archetype":"test_rect_motion",',''),
+                  SOURCE.replace('"archetype":"test_rect_motion"', '"archetype":"previous_shape"')):
+        aligned = evolution.align_example_archetype(draft,{"dna"})
+        metadata = ast_security_and_hygiene_gate(aligned,{"dna"})
+        assert metadata["EXAMPLE_SPEC"] == {"archetype":NAME,"color":"#FF8833"}
+        assert aligned.split("def validate",1)[1] == draft.split("def validate",1)[1]
+    with pytest.raises(ValueError,match="Topic-specific"):
+        evolution.align_example_archetype(SOURCE.replace(NAME,"dna_motion"),{"dna"})
+    with pytest.raises(ValueError,match="literal dictionary"):
+        evolution.align_example_archetype(SOURCE.replace('{"archetype":"test_rect_motion","color":"#FF8833"}','[]'))
+    with pytest.raises(ValueError,match="Import denied"):
+        unsafe = evolution.align_example_archetype(SOURCE.replace('"archetype":"test_rect_motion",','')+"\nimport subprocess")
+        ast_security_and_hygiene_gate(unsafe)
