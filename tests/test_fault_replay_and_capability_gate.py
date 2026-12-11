@@ -152,3 +152,27 @@ def test_detects_same_role_collision_in_middle_of_animation():
     assert [(row["t"], row["error"]) for row in result if not row["passed"]] == [
         (.50, "DISJOINT_GROUP_COLLISION")
     ]
+
+
+def test_lesson_returns_structured_gap_before_dispatch(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from biology_expert import product_v6
+
+    monkeypatch.setattr(product_v6, "freeze_facts", lambda *args: {})
+    monkeypatch.setattr(product_v6, "build_morphology_reference",
+                        lambda *args: {"visual_morphology_reference": []})
+    monkeypatch.setattr(product_v6, "verified_events", lambda *args: [])
+    lesson = product_v6.LessonRun(tmp_path, TASK | {"request":"Show a contact transfer", "budget":3},
+                                 models=SimpleNamespace(ledger=SimpleNamespace(summary=lambda: {})))
+
+    def ask(purpose, instruction, context):
+        assert purpose == "lesson_archetype"
+        return {"archetype":"flow_chain", "required_capabilities":["contact_transfer"]}
+
+    monkeypatch.setattr(lesson, "ask", ask)
+    result = lesson.run()
+    assert result["release_status"] == "CAPABILITY_GAP"
+    assert result["failure"]["stage"] == "planning"
+    assert result["failure"]["required_capabilities"] == ["contact_transfer"]
+    assert not (tmp_path/"storyboard.json").exists()
+    assert not (tmp_path/"harness_state.sqlite").exists()

@@ -38,7 +38,12 @@ def sandbox_call(source, operation, payload=None, *, video=None, destination=Non
         package.mkdir()
         (package / (primitive_name + ".py")).write_bytes(source)
         shutil.copyfile(WORKER, job / "worker.py")
-        (job / "request.json").write_text(json.dumps(payload or {}), encoding="utf-8")
+        request = dict(payload or {})
+        if operation == "verify":
+            from .primitive_module import read_primitive_metadata
+            metadata = read_primitive_metadata(source.decode())
+            request["behavior_probes"] = metadata.get("BEHAVIOR_PROBES")
+        (job / "request.json").write_text(json.dumps(request), encoding="utf-8")
         if video is not None:
             shutil.copyfile(video, job / "input.mp4")
         process = subprocess.Popen([sys.executable, str(SANDBOX), str(job), "python",
@@ -69,6 +74,18 @@ def sandbox_call(source, operation, payload=None, *, video=None, destination=Non
                 path = job / name
                 if path.is_file() and not path.is_symlink():
                     shutil.copyfile(path, destination / name)
+            probes = job / "behavior_probes"
+            if probes.is_dir() and not probes.is_symlink():
+                from .behavior_checks import PROBE_NAMES
+                for key in (*PROBE_NAMES, "reduced_full", "dual_local"):
+                    probe = probes / key
+                    if probe.is_dir() and not probe.is_symlink():
+                        out = destination / "behavior_probes" / probe.name
+                        out.mkdir(parents=True)
+                        for name in ("scene.mp4", "object_registry.json"):
+                            path = probe / name
+                            if path.is_file() and not path.is_symlink():
+                                shutil.copyfile(path, out/name)
         elif destination is not None:
             for name in ("diagram_raw.mp4","object_registry.json","diagram_ir.json","diagram_pipeline.json"):
                 path = job / name
@@ -106,7 +123,11 @@ def bind_primitive(source, metadata):
     def audit(video, registry):
         return sandbox_call(source, "audit", {"registry":registry}, video=video)
 
+    from .behavior_checks import PROBE_NAMES
+    probes = metadata.get("BEHAVIOR_PROBES", {})
+    examples = {"default": metadata["EXAMPLE_SPEC"]} | {key: probes[key] for key in PROBE_NAMES if key in probes}
     return ArchetypePlugin(metadata["NAME"],metadata["SUMMARY"],metadata["PROMPT"],
                            validate,compile_ir,audit,metadata["VISUAL_CONVENTIONS"],
-                           {"default":metadata["EXAMPLE_SPEC"]},frozenset(metadata["ALLOWED_FIELDS"]),
-                           fixed_layout=True, source_sha256=hashlib.sha256(source).hexdigest())
+                           examples,frozenset(metadata["ALLOWED_FIELDS"]),
+                           fixed_layout=True, source_sha256=hashlib.sha256(source).hexdigest(),
+                           capabilities=frozenset(metadata.get("CAPABILITIES", ())))

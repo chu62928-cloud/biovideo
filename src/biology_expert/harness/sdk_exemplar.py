@@ -70,3 +70,121 @@ def audit(video, r):
     finally:
         samples.cap.release()
 """
+
+
+# Host-maintained SDK exemplar for independently controlled stages.
+from .behavior_checks import PROBE_NAMES as _PROBE_NAMES
+
+_CONTROL_COLORS = {"reference": "#A8A8A8", "output": "#2588EB"}
+_CONTROL_CAPABILITIES = ["continuous_track", "local_opening", "template_guided_growth", "independent_stage_control"]
+_CONTROL_SPEC = {
+    "opening_mode": "full", "opening": [0.0, 1.0], "local_window": [.12, .88],
+    "growth": [0.0, 1.0], "channels": 2, "colors": _CONTROL_COLORS,
+    "label_events": [
+        {"target_id":"upper", "text":"Upper path", "start_frac": 0},
+        {"target_id":"lower", "text":"Lower path", "start_frac": 0},
+    ],
+}
+_CONTROL_PROBES = {
+    "product_color": _CONTROL_COLORS["output"],
+    "reference_colors": [_CONTROL_COLORS["reference"]],
+    "disjoint_color_counts": {c:2 for c in _CONTROL_COLORS.values()},
+    **dict(zip(_PROBE_NAMES, (
+        _CONTROL_SPEC | {"channels":0, "growth":[0,0]},
+        _CONTROL_SPEC | {"channels":1, "opening_mode":"local", "opening":[1,1], "growth":[.3,1]},
+        _CONTROL_SPEC | {"opening":[1,1], "growth":[.3,1]},
+        _CONTROL_SPEC | {"opening":[1,1], "growth":[1,1]},
+    ))),
+}
+CONTROLLED_EXEMPLAR_MANIFEST = {
+    "name":"paired_path_progress",
+    "summary":"Two paths open together and independently support zero, one, or two growth traces.",
+    "visual_conventions":"Two neutral reference paths remain visible. Colored output grows along the enabled paths.",
+    "prompt":"opening and growth are normalized [start,end] endpoint pairs. opening_mode is full or local. local_window is the normalized affected span. channels is 0, 1, or 2. colors provides reference and output hex colors. Use upper and lower label IDs.",
+    "example_spec":_CONTROL_SPEC,
+    "capabilities":_CONTROL_CAPABILITIES,
+    "behavior_probes":_CONTROL_PROBES,
+}
+
+CONTROLLED_EXEMPLAR_LOGIC = """def validate_payload(payload):
+    c = ValidationCollector()
+    if not c.check_fields(payload, NAME, "opening_mode opening local_window growth channels colors"):
+        c.raise_if_any(NAME)
+    c.check_choice(payload, NAME, "opening_mode", ["full", "local"])
+    n = payload["channels"]
+    c.add(type(n) is int and 0 <= n <= 2, "channels must be an integer from 0 to 2")
+    for key in ("opening", "growth", "local_window"):
+        pair = payload[key]
+        c.add(isinstance(pair, list) and len(pair) == 2 and all(fraction(v) for v in pair),
+              f"{key} requires two fractions")
+    colors = payload["colors"]
+    if c.check_fields(colors, "colors", "reference output"):
+        for key in ("reference", "output"):
+            color = colors[key]
+            c.add(isinstance(color,str) and len(color) == 7 and color[0] == "#"
+                  and all(ch in "0123456789abcdefABCDEF" for ch in color[1:]), f"Invalid {key} color")
+        c.add(colors["reference"] != colors["output"], "Use distinct colors")
+    c.raise_if_any(NAME)
+    c.add(payload["local_window"][0] < payload["local_window"][1], "Inverted local window")
+    c.raise_if_any(NAME)
+    return ["upper", "lower"]
+
+def compile_ir(ir, scene, folder, ctx):
+    spec = validate(ir, labels_required=bool(scene.get("diagram_labels")))
+    ys = {"upper": 313, "lower": 407}
+    slots = allocate_label_slots([
+        {"id": event["target_id"], "text":event["text"],
+         "target":(355, ys[event["target_id"]]), "side":"left"}
+        for event in spec.get("label_events", [])
+    ])
+    objects = [{"id":key, "role":"path"} | slots.get(key, {}) for key in ys]
+    return compile_scene(spec, scene, folder, ctx, {"objects":objects, "control": spec}, draw_frame)
+
+def draw_frame(draw, r, t):
+    spec = r["control"]
+    op = spec["opening"]
+    growth = spec["growth"]
+    opening = op[0] + min(1, t/.9)*(op[1]-op[0])
+    progress = growth[0] + t*(growth[1]-growth[0])
+    start, end = spec["local_window"]
+    for i, sign in enumerate((-1, 1)):
+        path = []
+        for x in range(380, 901):
+            u = (x-380)/520
+            effect = 1
+            if spec["opening_mode"] == "local":
+                effect = max(0, min(1, (u-start)/.015, (end-u)/.015))
+            y = 360 + sign*(32 + 24*opening*effect)
+            path.append((x,y))
+        draw.line(path, fill=spec["colors"]["reference"], width=7)
+        if i < spec["channels"] and progress > 0:
+            trace = [(x,y + 6*sign) for x,y in path[:max(2,round(521*progress))]]
+            draw.line(trace, fill=spec["colors"]["output"], width=5)
+
+def audit(video, r):
+    spec = r["control"]
+    samples = Samples(video)
+    try:
+        observations = []
+        for t in (0, .5, 1):
+            image = samples.frame(t)[184:536, 380:901]
+            ref = np.where(mask(image,spec["colors"]["reference"]))[0]
+            output = np.count_nonzero(mask(image,spec["colors"]["output"]))
+            observations.append((ref.size, float(np.percentile(ref,95)-np.percentile(ref,5)) if ref.size else 0, int(output)))
+        first, middle, last = observations
+        ref = min(row[0] for row in observations) > 300
+        opening = spec["opening"][1]-spec["opening"][0]
+        geometry = abs(opening) <= .2 or (last[1]-first[1])*opening > 5
+        growth = spec["growth"][1]-spec["growth"][0]
+        if spec["channels"] == 0 or max(spec["growth"]) == 0:
+            measured = max(row[2] for row in observations) <= 15
+        elif abs(growth) > .1:
+            measured = (last[2]-first[2])*growth > 50
+        else:
+            measured = min(row[2] for row in observations) >= 25
+        events = [{"id":"reference", "passed":bool(ref and geometry)},
+                  {"id":"output", "passed":bool(measured), "pixels":[first[2],middle[2],last[2]]}]
+        return {"passed":all(event["passed"] for event in events), "events":events}
+    finally:
+        samples.cap.release()
+"""

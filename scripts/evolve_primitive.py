@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -25,6 +26,10 @@ def main():
     parser.add_argument("--benchmarks",nargs="+",type=Path,default=[])
     parser.add_argument("--feedback",type=Path)
     parser.add_argument("--replaces")
+    parser.add_argument("--sealed-terms-file", type=Path,
+                        help="Keep listed holdout terms out of all model requests")
+    parser.add_argument("--require-behavior", action="store_true",
+                        help="Require staged controllable paths to pass all nine host checks")
     parser.add_argument("--architect-model", default=os.environ.get("DEEPSEEK_ARCHITECT_MODEL") or "deepseek-v4-pro",
                         help="DeepSeek model for offline synthesis and repair")
     args = parser.parse_args()
@@ -33,12 +38,18 @@ def main():
             parser.error("--gap requires --out")
         args.out.mkdir(parents=True,exist_ok=False)
         models = PhaseModels(args.out,limit=TOTAL_REPAIR_LIMIT + 2)
+        sealed = [term.strip() for term in args.sealed_terms_file.read_text().splitlines() if term.strip()] if args.sealed_terms_file else []
+        seal = (re.compile(r"\b(?:" + "|".join(re.escape(term) for term in sealed) + r")\b", re.I)
+                if sealed else None)
 
         def record(event, payload):
             with (args.out/"evolution.jsonl").open("a",encoding="utf-8") as stream:
                 stream.write(json.dumps({"event":event,"payload":payload},ensure_ascii=False)+"\n")
 
         def ask(purpose, instruction, context):
+            if seal:
+                instruction = seal.sub("[withheld]", instruction)
+                context = json.loads(seal.sub("[withheld]", json.dumps(context, ensure_ascii=False)))
             before = len(models.ledger.rows)
             try:
                 override = {"architect_model": args.architect_model} if purpose == "primitive_synthesis" else {}
@@ -52,7 +63,8 @@ def main():
                                              "reasoning_tokens", "output_tokens", "answer_tokens") if key in row}})
 
         try:
-            result = evolve_primitive(args.gap,PrimitiveArchitect(ask),topic=args.topic,log=record,
+            result = evolve_primitive(args.gap,PrimitiveArchitect(ask, require_behavior=args.require_behavior),
+                                     topic=args.topic,log=record,
                                      feedback=args.feedback.read_text()[:12000] if args.feedback else None,
                                      replaces=args.replaces,verification_dir=args.out/"conformance")
         except ValueError as exc:

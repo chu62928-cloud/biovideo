@@ -111,6 +111,28 @@ def counterfactual_control(frames, product_color, reference_colors):
     return [dict(variants=variants, reference_pixels=ref_counts, reference_iou=reference_similarity, passed=passed)]
 
 
+def compare_single_changes(frames, product, references):
+    full = frames[PROBE_NAMES[2]][.95]
+    reduced = frames["reduced_full"][.95]
+    local = frames["dual_local"][.95]
+    groups = _groups(reduced, product)
+    same_references = all(int(np.count_nonzero(full[2][color] & reduced[2][color])) /
+                          max(1, int(np.count_nonzero(full[2][color] | reduced[2][color]))) >= .93
+                          for color in references)
+    reference_iou = {}
+    for color in references:
+        first, second = full[2][color], local[2][color]
+        reference_iou[color] = int(np.count_nonzero(first & second)) / max(1, int(np.count_nonzero(first | second)))
+    return [
+        dict(change="channels", groups=groups, reference_stable=same_references,
+             passed=groups["count"] == 1 and 25 <= groups["pixels"] < _count(full, product) and same_references),
+        dict(change="opening_mode", reference_iou=reference_iou,
+             passed=all(.45 <= iou <= 1 for iou in reference_iou.values())
+                    and min(reference_iou.values()) <= .95
+                    and _groups(local, product)["count"] == 2),
+    ]
+
+
 def multi_frame_disjoint_groups(frames, counts, *, times=TIMES[1:], min_gap=6):
     rows = []
     for t in times:

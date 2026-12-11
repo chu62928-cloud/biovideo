@@ -32,7 +32,7 @@ def main():
         renderer.render(root)
         value = renderer.registry
     elif operation == "verify":
-        value = verify(candidate, root, ctx, request.get("example_spec"))
+        value = verify(candidate, root, ctx, request.get("example_spec"), request.get("behavior_probes"))
     else:
         raise ValueError("Unknown primitive operation")
     (root / "response.json").write_text(json.dumps(value, allow_nan=False), encoding="utf-8")

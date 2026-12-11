@@ -575,3 +575,32 @@ def test_architect_model_cli_routes_only_synthesis_and_records_actual_usage(tmp_
         assert record["architect_model"] == "architect-revision"
         assert record["reasoning_tokens"] == 18 and record["output_tokens"] == 42 and record["answer_tokens"] == 24
     assert "architect_model" not in ledger[0] and "architect_model" not in events[0]
+
+
+@pytest.mark.skipif(not Path("/root/autodl-tmp/code2biovideo/env").is_dir(), reason="Requires renderer sandbox host")
+def test_controlled_sdk_exemplar_passes_all_nine_checks(tmp_path):
+    from biology_expert.harness.sdk_exemplar import CONTROLLED_EXEMPLAR_LOGIC, CONTROLLED_EXEMPLAR_MANIFEST
+
+    manifest = CONTROLLED_EXEMPLAR_MANIFEST
+    source = assemble_primitive_module(manifest, CONTROLLED_EXEMPLAR_LOGIC)
+    out = tmp_path / "all-checks"
+    report = evolved_runtime.sandbox_call(source.encode(), "verify", destination=out, primitive_name=manifest["name"])
+    assert conformance.conformance_passed(report, require_behavior=True), {k: v for k,v in report["checks"].items() if not v["passed"]}
+    assert len(report["checks"]) == 9
+    assert len(list((out/"behavior_probes").glob("*/scene.mp4"))) == 6
+    assert set(read_primitive_metadata(source)["CAPABILITIES"]) == set(manifest["capabilities"])
+    assert not conformance.conformance_passed(successful_report(), require_behavior=True)
+
+
+def test_controlled_manifest_does_not_publish_unverified_claims():
+    from biology_expert.harness.sdk_exemplar import CONTROLLED_EXEMPLAR_MANIFEST
+
+    manifest = CONTROLLED_EXEMPLAR_MANIFEST
+    probes = manifest["behavior_probes"]
+    with_extra = manifest | {
+        "capabilities": manifest["capabilities"] + ["unverified_extra"],
+        "behavior_probes": probes | {"disjoint_color_counts": probes["disjoint_color_counts"] | {"#EA7712": 3}},
+    }
+    normalized = normalize_manifest(with_extra)
+    assert set(normalized.capabilities) == set(manifest["capabilities"])
+    assert normalized.behavior_probes["disjoint_color_counts"]["#EA7712"] == 3

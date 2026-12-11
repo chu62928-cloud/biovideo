@@ -24,7 +24,8 @@ DANGEROUS = {"eval", "exec", "compile", "__import__", "open", "getattr", "setatt
              "globals", "locals", "vars", "input", "breakpoint", "help", "print", "load", "save",
              "savez", "savez_compressed", "memmap", "fromfile", "tofile", "ctypeslib", "DataSource",
              "loadtxt", "genfromtxt", "fromregex", "dump", "dumps", "system", "f2py"}
-EXPORTS = {"NAME", "SUMMARY", "VISUAL_CONVENTIONS", "PROMPT", "EXAMPLE_SPEC", "ALLOWED_FIELDS"}
+BASE_EXPORTS = {"NAME", "SUMMARY", "VISUAL_CONVENTIONS", "PROMPT", "EXAMPLE_SPEC", "ALLOWED_FIELDS"}
+EXPORTS = BASE_EXPORTS | {"CAPABILITIES", "BEHAVIOR_PROBES"}
 REQUIRED = {"compile_ir": 4, "draw_frame": 3, "audit": 2}
 
 

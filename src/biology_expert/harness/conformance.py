@@ -9,7 +9,7 @@ from ..scene_critic import l0_check
 from .sdk_reference import sdk_error_hint
 from .behavior_checks import (
     BEHAVIOR_CHECKS, PROBE_NAMES, TIMES, build_stage_roi_mask, counterfactual_control,
-    measure, midstate_hold, multi_frame_disjoint_groups, read_probe, substate_absence,
+    compare_single_changes, measure, midstate_hold, multi_frame_disjoint_groups, read_probe, substate_absence,
 )
 
 CHECKS = ("contract", "positive", "frozen", "reversed", "blank")
@@ -25,15 +25,18 @@ def require_audit(report):
     return report
 
 
-def conformance_passed(report):
+def conformance_passed(report, *, require_behavior=False):
     checks = report.get("checks")
-    return (report.get("passed") is True and isinstance(checks, dict) and checks.keys() == set(CHECKS)
-            and all(isinstance(row, dict) and row.get("passed") is True for row in checks.values()))
+    if report.get("passed") is not True or not isinstance(checks, dict):
+        return False
+    expected = set(CHECKS + BEHAVIOR_CHECKS)
+    allowed = (expected,) if require_behavior else (set(CHECKS), expected)
+    return checks.keys() in allowed and all(isinstance(row, dict) and row.get("passed") is True for row in checks.values())
 
 
 def _run_check(name, check, *, diagnose=False):
     started = monotonic()
-    row = {"check": CHECKS.index(name) + 1, "passed": False, "error": None, "audit_events": []}
+    row = {"check": (CHECKS + BEHAVIOR_CHECKS).index(name) + 1, "passed": False, "error": None, "audit_events": []}
     try:
         check(row)
         row["passed"] = True
@@ -47,7 +50,7 @@ def _run_check(name, check, *, diagnose=False):
 
 
 def _skipped(name, prerequisite):
-    return {"check": CHECKS.index(name) + 1, "passed": False, "error": f"Prerequisite {prerequisite} failed",
+    return {"check": (CHECKS + BEHAVIOR_CHECKS).index(name) + 1, "passed": False, "error": f"Prerequisite {prerequisite} failed",
             "audit_events": [], "elapsed_s": 0, "skipped": True}
 
 
@@ -172,7 +175,74 @@ def full_video_conformance(candidate, root, prepared):
     return results
 
 
-def verify(candidate, root, ctx, example_spec=None):
+def verify_probe_behavior(candidate, root, ctx, scene, probes):
+    products = probes["product_color"]
+    references = probes["reference_colors"]
+    counts = probes["disjoint_color_counts"]
+    palette = tuple(dict.fromkeys((products, *references, *counts)))
+    frames, audits, failures, timings = {}, {}, {}, {}
+
+    def render_probe(name, spec):
+        started = monotonic()
+        try:
+            labels = [e["text"] for e in spec.get("label_events", [])]
+            probe_scene = scene | {"title": "Behavior probe", "diagram_labels": labels, "duration": 3}
+            folder = root/"behavior_probes"/name
+            folder.mkdir(parents=True)
+            payload = validated_primitive_ir(candidate, deepcopy(spec), labels_required=bool(labels))
+            renderer = candidate.compile_ir(payload, probe_scene, folder, ctx)
+            if type(renderer) is not RasterScene:
+                raise ValueError("Use compile_scene to construct probe renderers")
+            video = renderer.render(folder)
+            video = video.rename(folder/"scene.mp4")
+            frames[name] = read_probe(video, renderer.registry, palette)
+            audit = require_audit(candidate.audit(video, deepcopy(renderer.registry)))
+            audits[name] = audit["events"]
+            if audit["passed"] is not True:
+                raise ValueError("Plugin audit rejected its declared probe")
+        except (ValueError, RuntimeError, OSError, TypeError, KeyError) as exc:
+            failures[name] = str(exc)
+        timings[name] = round(monotonic()-started, 3)
+
+    for name in PROBE_NAMES:
+        render_probe(name, probes[name])
+    only, single, dual, hold = PROBE_NAMES
+    # Change only the reference geometry mode and only the channel count in separate trials.
+    render_probe("reduced_full", probes[dual] | {"channels": 1})
+    render_probe("dual_local", probes[dual] | {"opening_mode": "local"})
+
+    def evaluate(name, probes_used, check):
+        row = {"check": (CHECKS + BEHAVIOR_CHECKS).index(name) + 1,
+               "probe_audits": {key: audits.get(key) for key in probes_used},
+               "render_s": {key: timings[key] for key in probes_used}}
+        errors = {key: failures[key] for key in probes_used if key in failures}
+        if errors:
+            row.update(passed=False, error=errors, elapsed_s=0)
+        else:
+            row.update(measure(check))
+        row["elapsed_s"] = round(row["elapsed_s"] + sum(row["render_s"].values()), 3)
+        return row
+
+    def counterfactual():
+        rows = counterfactual_control(frames, products, references)
+        rows += compare_single_changes(frames, products, references)
+        return rows
+
+    # A growth phase may begin with a short initial hold; check after its onset.
+    stable_times = TIMES[1:]
+    return {
+        BEHAVIOR_CHECKS[0]: evaluate(BEHAVIOR_CHECKS[0], (only,),
+                                    lambda: substate_absence(frames[only], (products,), references)),
+        BEHAVIOR_CHECKS[1]: evaluate(BEHAVIOR_CHECKS[1], (only, single, dual, "reduced_full", "dual_local"),
+                                    counterfactual),
+        BEHAVIOR_CHECKS[2]: evaluate(BEHAVIOR_CHECKS[2], (dual,),
+                                    lambda: multi_frame_disjoint_groups(frames[dual], counts, times=stable_times)),
+        BEHAVIOR_CHECKS[3]: evaluate(BEHAVIOR_CHECKS[3], (hold,),
+                                    lambda: midstate_hold(frames[hold], counts)),
+    }
+
+
+def verify(candidate, root, ctx, example_spec=None, probes=None):
     started = monotonic()
     contract, prepared = fast_contract_and_dry_run(candidate, root, ctx, example_spec)
     if contract["passed"]:
@@ -181,5 +251,12 @@ def verify(candidate, root, ctx, example_spec=None):
     else:
         video = {name: _skipped(name, "contract") for name in CHECKS[1:]}
         failed_stage = "stage_a"
+    if probes:
+        if failed_stage is None:
+            video.update(verify_probe_behavior(candidate, root, ctx, prepared[0], probes))
+            if not all(row["passed"] for row in video.values()):
+                failed_stage = "stage_b"
+        else:
+            video.update({name: _skipped(name, failed_stage) for name in BEHAVIOR_CHECKS})
     return {"passed": failed_stage is None, "failed_stage": failed_stage,
             "checks": {"contract": contract, **video}, "elapsed_s": round(monotonic() - started, 3)}

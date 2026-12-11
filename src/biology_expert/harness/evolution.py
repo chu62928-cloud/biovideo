@@ -14,7 +14,8 @@ from .conformance import conformance_passed
 from .evolution_gate import HOST_PRELUDE_CODE, HOST_PRELUDE_SYMBOLS
 from .primitive_module import assemble_primitive_module, normalize_manifest, read_primitive_metadata
 from .evolved_runtime import DEFAULT_PRIMITIVES, SandboxError, sandbox_call
-from .sdk_exemplar import EXEMPLAR_LOGIC_CODE, EXEMPLAR_MANIFEST
+from .sdk_exemplar import (CONTROLLED_EXEMPLAR_LOGIC, CONTROLLED_EXEMPLAR_MANIFEST,
+                           EXEMPLAR_LOGIC_CODE, EXEMPLAR_MANIFEST)
 from .sdk_reference import sdk_signatures
 
 DEFAULT_MANIFEST = {"version":1,"max_core_plugins":8,"primitives":[]}
@@ -80,7 +81,8 @@ def extract_gap_ticket(path, *, topic=None):
     shots = board.get("scenes",[])
     statuses = data.get("scenes",[])
     errors = data.get("tool_errors",[])
-    if any(row.get("status")=="CAPABILITY_GAP" for row in statuses) or data.get("release_status")=="CAPABILITY_GAP":
+    release = data.get("result") or data
+    if any(row.get("status")=="CAPABILITY_GAP" for row in statuses) or release.get("release_status")=="CAPABILITY_GAP":
         mode = "CAPABILITY_GAP"
     elif any("LAYOUT_CONFLICT" in row for row in errors):
         mode = "LAYOUT_CONFLICT"
@@ -99,7 +101,8 @@ def extract_gap_ticket(path, *, topic=None):
     # Preserve identifiers grounded in the diagnostic, and prohibit common molecular nouns across topics.
     symbols = {x.lower() for x in re.findall(r"\b[A-Z][A-Z0-9]{1,9}\b",text)}
     bans = tuple(sorted(BIOLOGY | symbols | set(data.get("banned_topic_tokens",[]))))
-    missing = data.get("missing_topology") or "\n".join(invariants) or "\n".join(
+    failure = release.get("failure") or {}
+    missing = data.get("missing_topology") or "\n".join(invariants) or failure.get("reason") or "\n".join(
         str(s.get("reason") or "") for s in statuses) or "\n".join(errors)
     return GapTicket(str(trigger),mode,next((x for x in observed if isinstance(x,str)),None),
                      str(missing)[:5000],invariants,bans)
@@ -122,7 +125,26 @@ def build_sdk_reference() -> str:
     return "\n".join(f"{name}{signature}" for name, signature in sdk_signatures().items())
 
 
-def _author_instruction():
+def _author_instruction(require_behavior=False):
+    manifest = CONTROLLED_EXEMPLAR_MANIFEST if require_behavior else EXEMPLAR_MANIFEST
+    logic = CONTROLLED_EXEMPLAR_LOGIC if require_behavior else EXEMPLAR_LOGIC_CODE
+    behavior = """
+The manifest must declare capabilities and behavior_probes as in the live example. These probes are
+part of the actual compiler schema. Preserve the names and host-owned meanings of opening_mode
+and channels, including both opening modes with either one or two channels. Opening, the local
+interval, growth, and channel count must be independently controllable. A hold shot starts in the
+specified completed state. audit must check current input parameters, including disabled outputs.
+Use a common distinctive calibration palette on all probes. Keep reference tracks in essentially
+the same positions at t=.95 across end states with partial reference overlap in local mode; settle
+before t=.95 so compression and pose interpolation do not shift the stable reference; only
+the affected span opens in local mode. Give each reference and product track a continuous, visible
+stroke thick enough to survive compression (at least 5 pixels). Use identical reference visual style
+in all variants and let each enabled product trace be attached to its reference while outputs on
+different tracks stay separate in every post-onset sample. The host renders additional independent
+edits to channels and opening_mode. Plan a full positive example with measurable endpoints. The
+controlled example is a calibration fixture. Your candidate must cover the actual ticket's required
+invariants, not just reproduce these fixtures. Avoid colors close to the canvas or label colors.
+""" if require_behavior else ""
     return f"""Output one JSON object with manifest and logic_code.
 Write ZERO import statements in logic_code. The host inserts this prelude verbatim:
 ```python
@@ -167,20 +189,22 @@ The following CI-tested example demonstrates the output structure and the entire
 Replace its geometry and schema with the mechanism needed by the ticket.
 Example manifest:
 ```json
-{json.dumps(EXEMPLAR_MANIFEST, ensure_ascii=False, indent=2)}
+{json.dumps(manifest, ensure_ascii=False, indent=2)}
 ```
 Example logic_code (send as a string with no wrapping fences):
 ```python
-{EXEMPLAR_LOGIC_CODE}```
+{logic}```
+{behavior}
 """
 
 
 class PrimitiveArchitect:
-    def __init__(self, ask):
+    def __init__(self, ask, *, require_behavior=False):
         self.ask = ask
+        self.require_behavior = require_behavior
 
     def synthesize(self, ticket, match, previous, errors):
-        return self.ask("primitive_synthesis",_author_instruction(),
+        return self.ask("primitive_synthesis",_author_instruction(self.require_behavior),
                         {"ticket":asdict(ticket),"match":match,"previous":previous,"feedback":errors})
 
 
@@ -199,6 +223,7 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
     log("match",match | {"ticket":asdict(ticket)})
     if match["decision"] != "CREATE_NEW":
         return {"status":"extend_existing","match":match}
+    require_behavior = getattr(architect, "require_behavior", False)
     response = None
     feedback = {"stage":"cross_topic", "detail":feedback} if feedback else None
     repairs = {"stage_a": 0, "stage_b": 0}
@@ -219,6 +244,8 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
             response = {key:raw[key] for key in ("manifest", "logic_code")}
             manifest = normalize_manifest(response["manifest"],ticket.banned_topic_tokens,
                                           registered_names | registry.plugin_names())
+            if require_behavior and manifest.behavior_probes is None:
+                raise ValueError("Controlled evolution requires all four behavior probes")
             name = manifest.name
             if (directory/(name+".py")).exists():
                 raise ValueError("Choose a new abstract plugin name to retain the prior artifact")
@@ -235,7 +262,7 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
                 options["destination"] = Path(verification_dir)/f"attempt-{attempt}"
             verification = sandbox_call(source,"verify",**options)
             log("conformance",{"attempt":attempt,"name":name,**verification})
-            if conformance_passed(verification):
+            if conformance_passed(verification, require_behavior=bool(manifest.behavior_probes)):
                 break
             phase = verification.get("failed_stage") or phase
             feedback = {"stage":phase,"report":verification}
