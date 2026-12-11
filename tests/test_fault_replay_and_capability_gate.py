@@ -10,7 +10,7 @@ import pytest
 
 from biology_expert.harness.archetypes import ArchetypeRegistry
 from biology_expert.harness.conformance import (
-    PROBE_NAMES, TIMES, build_stage_roi_mask, counterfactual_control, midstate_hold,
+    PROBE_NAMES, TIMES, build_stage_roi_mask, compare_single_changes, counterfactual_control, midstate_hold,
     multi_frame_disjoint_groups, read_probe, substate_absence,
 )
 from biology_expert.harness.evolved_runtime import DEFAULT_PRIMITIVES, sandbox_call
@@ -65,10 +65,20 @@ def test_fafb359_fault_replay(frozen_videos):
 def _scene(channels):
     image = np.zeros((720,1280,3), np.uint8)
     for y in (260, 450):
-        image[y:y+5, 360:780] = (145,145,145)
+        image[y:y+6, 360:780] = (145,145,145)
     for y in (260, 450)[:channels]:
-        image[y+5:y+10, 360:780] = (35,130,245)
+        image[y+6:y+12, 360:780] = (35,130,245)
     return image
+
+
+def _local_opening(image):
+    # Shift both primary colors together so the local span deforms without breaking contact.
+    changed = image.copy()
+    for x in range(360, 780):
+        distance = min(x-360, 779-x)
+        offset = max(0, min(distance-12, 20))
+        changed[:,x] = np.roll(image[:,x], offset, axis=0)
+    return changed
 
 
 def test_paired_contact_is_legal_in_all_four_checks(tmp_path):
@@ -77,12 +87,16 @@ def test_paired_contact_is_legal_in_all_four_checks(tmp_path):
     for name, channels in zip(PROBE_NAMES, (0,1,2,2)):
         video = tmp_path/(name+".mp4")
         writer = cv2.VideoWriter(str(video),cv2.VideoWriter_fourcc(*"mp4v"),10,(1280,720))
+        image = _scene(channels)
+        if name == PROBE_NAMES[1]:
+            image = _local_opening(image)
         for _ in range(8):
-            writer.write(cv2.cvtColor(_scene(channels), cv2.COLOR_RGB2BGR))
+            writer.write(cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
         writer.release()
         frames[name] = read_probe(video, {}, (product,reference))
     assert all(row["passed"] for row in substate_absence(frames[PROBE_NAMES[0]],(product,),(reference,)))
-    assert all(row["passed"] for row in counterfactual_control(frames,product,(reference,)))
+    comparisons = counterfactual_control(frames,product,(reference,))
+    assert all(row["passed"] for row in comparisons), comparisons
     counts = {product:2,reference:2}
     assert all(row["passed"] for row in multi_frame_disjoint_groups(frames[PROBE_NAMES[2]],counts))
     assert all(row["passed"] for row in midstate_hold(frames[PROBE_NAMES[3]],counts))
@@ -176,3 +190,49 @@ def test_lesson_returns_structured_gap_before_dispatch(tmp_path, monkeypatch):
     assert result["failure"]["required_capabilities"] == ["contact_transfer"]
     assert not (tmp_path/"storyboard.json").exists()
     assert not (tmp_path/"harness_state.sqlite").exists()
+
+
+def test_counterfactual_distinguishes_opening_deformation_from_channel_drift():
+    product, reference = "#2382F5", "#919191"
+
+    def probe(image):
+        roi = build_stage_roi_mask(image.shape, {})
+        masks = dict(zip((product, reference), [
+            roi & np.all(image == color, axis=2) for color in ((35,130,245),(145,145,145))
+        ]))
+        return {.95:(image, roi, masks)}
+
+    only, single, dual, _ = PROBE_NAMES
+    frames = {only:probe(_scene(0)), single:probe(_local_opening(_scene(1))), dual:probe(_scene(2)),
+              "reduced_full":probe(_scene(1)), "dual_local":probe(_local_opening(_scene(2)))}
+    rows = counterfactual_control(frames, product, (reference,))
+    assert all(row["passed"] for row in rows)
+    assert rows[2]["reference_iou"][reference] < .45
+    assert all(row["passed"] for row in compare_single_changes(frames, product, (reference,)))
+
+    full_drift = probe(np.roll(_scene(1), 20, axis=0))
+    assert not compare_single_changes(frames | {"reduced_full":full_drift}, product, (reference,))[0]["passed"]
+    rows = counterfactual_control(frames | {only:probe(np.roll(_scene(0), 20, axis=0))}, product, (reference,))
+    assert not rows[1]["passed"]
+
+    missing = _local_opening(_scene(1))
+    missing[300:] = 0
+    rows = counterfactual_control(frames | {single:probe(missing)}, product, (reference,))
+    assert not rows[2]["references_preserved"] and not rows[2]["passed"]
+    rows = compare_single_changes(frames | {"dual_local":probe(_scene(2))}, product, (reference,))
+    assert not rows[1]["passed"]
+
+
+def test_fragmented_primary_tracks_report_painter_order():
+    product = "#2382F5"
+    roi = np.ones((100, 160), dtype=bool)
+    mask = np.zeros_like(roi)
+    for x in (10, 40, 70, 100):
+        mask[30:35, x:x+20] = True
+    pairs = {.95:(None, roi, {product:mask})}
+    row, = multi_frame_disjoint_groups(pairs, {product:1}, times=(.95,))
+    assert row["error"] == "EXTRA_COMPONENT_LEAKAGE"
+    assert row["diagnostic"] == (
+        "Color #2382F5 is fragmented into 4 segments along one axis; "
+        "draw secondary connectors/rungs BEFORE primary tracks so primary strokes stay contiguous."
+    )

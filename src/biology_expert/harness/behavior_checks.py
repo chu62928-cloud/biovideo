@@ -91,24 +91,33 @@ def substate_absence(frames, absent_colors, reference_colors, *, times=TIMES):
     return rows
 
 
+def _compare_references(first, second, colors, *, same_mode):
+    roi = first[1] & second[1]
+    pixels, ious = {}, {}
+    for color in colors:
+        before, after = first[2][color] & roi, second[2][color] & roi
+        pixels[color] = [int(np.count_nonzero(before)), int(np.count_nonzero(after))]
+        ious[color] = int(np.count_nonzero(before & after)) / max(1, int(np.count_nonzero(before | after)))
+    preserved = all(min(v) >= 60 and min(v) / max(v) >= .8 for v in pixels.values())
+    geometry = all(v >= .93 for v in ious.values()) if same_mode else any(v < .95 for v in ious.values())
+    return dict(reference_pixels=pixels, reference_iou=ious, same_opening_mode=same_mode,
+                references_preserved=preserved, passed=preserved and geometry)
+
+
 def counterfactual_control(frames, product_color, reference_colors):
-    end = [frames[name][.95] for name in PROBE_NAMES[:3]]
-    variants = [_groups(frame, product_color) for frame in end]
-    ref_counts = {c: [_count(f, c) for f in end] for c in reference_colors}
-    reference_similarity = {}
-    for c in reference_colors:
-        masks = [f[2][c] for f in end]
-        reference_similarity[c] = [
-            round(int(np.count_nonzero(masks[0] & later)) /
-                  max(1, int(np.count_nonzero(masks[0] | later))), 4)
-            for later in masks[1:]
-        ]
+    only, single, dual = (frames[name][.95] for name in PROBE_NAMES[:3])
+    variants = [_groups(frame, product_color) for frame in (only, single, dual)]
     areas = [row["pixels"] for row in variants]
     passed = ([row["count"] for row in variants] == [0, 1, 2]
-              and areas[0] <= 15 and areas[0] < areas[1] < areas[2]
-              and all(min(v) >= 60 and min(v) / max(v) >= .8 for v in ref_counts.values())
-              and all(min(v) >= .50 for v in reference_similarity.values()))
-    return [dict(variants=variants, reference_pixels=ref_counts, reference_iou=reference_similarity, passed=passed)]
+              and areas[0] <= 15 and areas[0] < areas[1] < areas[2])
+    comparisons = [
+        (PROBE_NAMES[0], PROBE_NAMES[2], only, dual, True),
+        (PROBE_NAMES[0], PROBE_NAMES[1], only, single, False),
+    ]
+    return [dict(variants=variants, passed=passed)] + [
+        dict(probes=[left, right], **_compare_references(before, after, reference_colors, same_mode=same))
+        for left, right, before, after, same in comparisons
+    ]
 
 
 def compare_single_changes(frames, product, references):
@@ -116,21 +125,29 @@ def compare_single_changes(frames, product, references):
     reduced = frames["reduced_full"][.95]
     local = frames["dual_local"][.95]
     groups = _groups(reduced, product)
-    same_references = all(int(np.count_nonzero(full[2][color] & reduced[2][color])) /
-                          max(1, int(np.count_nonzero(full[2][color] | reduced[2][color]))) >= .93
-                          for color in references)
-    reference_iou = {}
-    for color in references:
-        first, second = full[2][color], local[2][color]
-        reference_iou[color] = int(np.count_nonzero(first & second)) / max(1, int(np.count_nonzero(first | second)))
-    return [
-        dict(change="channels", groups=groups, reference_stable=same_references,
-             passed=groups["count"] == 1 and 25 <= groups["pixels"] < _count(full, product) and same_references),
-        dict(change="opening_mode", reference_iou=reference_iou,
-             passed=all(.45 <= iou <= 1 for iou in reference_iou.values())
-                    and min(reference_iou.values()) <= .95
-                    and _groups(local, product)["count"] == 2),
-    ]
+    channels = _compare_references(full, reduced, references, same_mode=True)
+    channels["passed"] &= groups["count"] == 1 and 25 <= groups["pixels"] < _count(full, product)
+    opening = _compare_references(full, local, references, same_mode=False)
+    local_groups = _groups(local, product)
+    opening["passed"] &= local_groups["count"] == 2
+    return [dict(change="channels", groups=groups, **channels),
+            dict(change="opening_mode", groups=local_groups, **opening)]
+
+
+def _fragmentation_diagnostic(color, centers, expected):
+    # Find a band of centers along either axis without changing the geometric verdict.
+    axis_band = 6
+    minimum = min(3, len(centers) - expected + 1)
+    for axis in (0, 1):
+        coordinates = sorted(center[axis] for center in centers)
+        left = 0
+        for right, position in enumerate(coordinates):
+            while position - coordinates[left] > axis_band:
+                left += 1
+            if right - left + 1 >= minimum:
+                return (f"Color {color} is fragmented into {len(centers)} segments along one axis; "
+                        "draw secondary connectors/rungs BEFORE primary tracks so primary strokes stay contiguous.")
+    return None
 
 
 def multi_frame_disjoint_groups(frames, counts, *, times=TIMES[1:], min_gap=6):
@@ -141,7 +158,10 @@ def multi_frame_disjoint_groups(frames, counts, *, times=TIMES[1:], min_gap=6):
             n, gap = result["count"], result["min_gap"]
             error = ("DISJOINT_GROUP_COLLISION" if n < expected or (gap is not None and gap < min_gap)
                      else "EXTRA_COMPONENT_LEAKAGE" if n > expected else None)
-            rows.append(dict(t=t, color=color, expected=expected, **result, error=error, passed=error is None))
+            row = dict(t=t, color=color, expected=expected, **result, error=error, passed=error is None)
+            if n > expected and (hint := _fragmentation_diagnostic(color, result["centers"], expected)):
+                row["diagnostic"] = hint
+            rows.append(row)
     return rows
 
 

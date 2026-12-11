@@ -599,8 +599,9 @@ def test_controlled_manifest_does_not_publish_unverified_claims():
     probes = manifest["behavior_probes"]
     with_extra = manifest | {
         "capabilities": manifest["capabilities"] + ["unverified_extra"],
-        "behavior_probes": probes | {"disjoint_color_counts": probes["disjoint_color_counts"] | {"#EA7712": 3}},
     }
     normalized = normalize_manifest(with_extra)
     assert set(normalized.capabilities) == set(manifest["capabilities"])
-    assert normalized.behavior_probes["disjoint_color_counts"]["#EA7712"] == 3
+    auxiliary_counts = probes["disjoint_color_counts"] | {"#EA7712": 3}
+    with pytest.raises(ValueError, match="Exclude connector, rung"):
+        normalize_manifest(manifest | {"behavior_probes": probes | {"disjoint_color_counts": auxiliary_counts}})

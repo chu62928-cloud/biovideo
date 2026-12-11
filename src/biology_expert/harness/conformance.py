@@ -179,7 +179,7 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
     products = probes["product_color"]
     references = probes["reference_colors"]
     counts = probes["disjoint_color_counts"]
-    palette = tuple(dict.fromkeys((products, *references, *counts)))
+    palette = (products, *references)
     frames, audits, failures, timings = {}, {}, {}, {}
 
     def render_probe(name, spec):
@@ -220,6 +220,9 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
             row.update(passed=False, error=errors, elapsed_s=0)
         else:
             row.update(measure(check))
+            diagnostics = list(dict.fromkeys(item["diagnostic"] for item in row["measurements"] if "diagnostic" in item))
+            if diagnostics:
+                row["diagnostics"] = diagnostics
         row["elapsed_s"] = round(row["elapsed_s"] + sum(row["render_s"].values()), 3)
         return row
 

@@ -134,13 +134,20 @@ part of the actual compiler schema. Preserve the names and host-owned meanings o
 and channels, including both opening modes with either one or two channels. Opening, the local
 interval, growth, and channel count must be independently controllable. A hold shot starts in the
 specified completed state. audit must check current input parameters, including disabled outputs.
-Use a common distinctive calibration palette on all probes. Keep reference tracks in essentially
-the same positions at t=.95 across end states with partial reference overlap in local mode; settle
-before t=.95 so compression and pose interpolation do not shift the stable reference; only
-the affected span opens in local mode. Give each reference and product track a continuous, visible
+Use a common distinctive calibration palette on all probes. Keep reference tracks in the same positions at t=.95 when only channels change in the same opening mode.
+In a different opening mode preserve visible reference area but show an actual change in geometry.
+Settle before t=.95 so compression and pose interpolation do not shift the stable reference.
+Only the affected span opens in local mode. Give each reference and product track a continuous, visible
 stroke thick enough to survive compression (at least 5 pixels). Use identical reference visual style
 in all variants and let each enabled product trace be attached to its reference while outputs on
-different tracks stay separate in every post-onset sample. The host renders additional independent
+different tracks stay separate in every post-onset sample.
+For all raster drawings, compute geometry first. Paint secondary connectors, rungs and dashes
+in a background pass, then paint every continuous primary reference and product stroke on top.
+Do not paint secondary lines over finished primary strokes, even when adding a label guide.
+reference_colors and disjoint_color_counts measure continuous primary groups only. Never declare
+any connector, rung, dash, or decoration color in either field. Every primary color must have a
+declared group count. If both primary tracks share a color, count both as two groups for that color.
+The host renders additional independent
 edits to channels and opening_mode. Plan a full positive example with measurable endpoints. The
 controlled example is a calibration fixture. Your candidate must cover the actual ticket's required
 invariants, not just reproduce these fixtures. Avoid colors close to the canvas or label colors.

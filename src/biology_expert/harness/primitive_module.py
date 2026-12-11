@@ -90,18 +90,18 @@ def _normalize_probes(probes, name, example):
         raise ValueError(f"behavior_probes must contain {sorted(fields)}")
     colors = probes["reference_colors"]
     if not isinstance(colors, (list, tuple)) or not colors or len(colors) > 3:
-        raise ValueError("Declare one to three reference colors")
+        raise ValueError("Declare one to three continuous primary reference colors. Exclude connectors, rungs and decorative colors.")
     palette = [probes["product_color"], *colors]
     if any(not isinstance(c, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", c) for c in palette):
         raise ValueError("Use #RRGGBB probe colors")
     if len({c.upper() for c in palette}) != len(palette):
         raise ValueError("Probe color roles must be distinct")
     counts = probes["disjoint_color_counts"]
-    if (not isinstance(counts, dict) or not set(palette) <= counts.keys()
-            or counts[palette[0]] != 2
-            or any(not isinstance(c, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", c)
-                   or type(n) is not int or not 1 <= n <= 32 for c, n in counts.items())):
-        raise ValueError("Count two product groups, every reference color, and any additional disjoint roles")
+    if not isinstance(counts, dict) or counts.keys() != set(palette):
+        raise ValueError(f"disjoint_color_counts must contain only the primary colors {palette}. "
+                         "Exclude connector, rung and decoration colors from both disjoint_color_counts and reference_colors.")
+    if counts[palette[0]] != 2 or any(type(n) is not int or not 1 <= n <= 32 for n in counts.values()):
+        raise ValueError("Count exactly two product groups and a positive number of groups for each primary reference color.")
     normalized = {key: probes[key] for key in fields - set(PROBE_NAMES)}
     for key, channels in zip(PROBE_NAMES, (0, 1, 2, 2)):
         spec = probes[key]

@@ -75,7 +75,7 @@ def audit(video, r):
 # Host-maintained SDK exemplar for independently controlled stages.
 from .behavior_checks import PROBE_NAMES as _PROBE_NAMES
 
-_CONTROL_COLORS = {"reference": "#A8A8A8", "output": "#2588EB"}
+_CONTROL_COLORS = {"reference": "#A8A8A8", "output": "#2588EB", "connector": "#526370"}
 _CONTROL_CAPABILITIES = ["continuous_track", "local_opening", "template_guided_growth", "independent_stage_control"]
 _CONTROL_SPEC = {
     "opening_mode": "full", "opening": [0.0, 1.0], "local_window": [.12, .88],
@@ -88,7 +88,7 @@ _CONTROL_SPEC = {
 _CONTROL_PROBES = {
     "product_color": _CONTROL_COLORS["output"],
     "reference_colors": [_CONTROL_COLORS["reference"]],
-    "disjoint_color_counts": {c:2 for c in _CONTROL_COLORS.values()},
+    "disjoint_color_counts": {_CONTROL_COLORS[role]: 2 for role in ("reference", "output")},
     **dict(zip(_PROBE_NAMES, (
         _CONTROL_SPEC | {"channels":0, "growth":[0,0]},
         _CONTROL_SPEC | {"channels":1, "opening_mode":"local", "opening":[1,1], "growth":[.3,1]},
@@ -100,7 +100,7 @@ CONTROLLED_EXEMPLAR_MANIFEST = {
     "name":"paired_path_progress",
     "summary":"Two paths open together and independently support zero, one, or two growth traces.",
     "visual_conventions":"Two neutral reference paths remain visible. Colored output grows along the enabled paths.",
-    "prompt":"opening and growth are normalized [start,end] endpoint pairs. opening_mode is full or local. local_window is the normalized affected span. channels is 0, 1, or 2. colors provides reference and output hex colors. Use upper and lower label IDs.",
+    "prompt":"opening and growth are normalized [start,end] endpoint pairs. opening_mode is full or local. local_window is the normalized affected span. channels is 0, 1, or 2. colors provides reference, output and background connector hex colors. Use upper and lower label IDs.",
     "example_spec":_CONTROL_SPEC,
     "capabilities":_CONTROL_CAPABILITIES,
     "behavior_probes":_CONTROL_PROBES,
@@ -118,13 +118,13 @@ CONTROLLED_EXEMPLAR_LOGIC = """def validate_payload(payload):
         c.add(isinstance(pair, list) and len(pair) == 2 and all(fraction(v) for v in pair),
               f"{key} requires two fractions")
     colors = payload["colors"]
-    if c.check_fields(colors, "colors", "reference output"):
-        for key in ("reference", "output"):
+    if c.check_fields(colors, "colors", "reference output connector"):
+        for key in ("reference", "output", "connector"):
             color = colors[key]
             c.add(isinstance(color,str) and len(color) == 7 and color[0] == "#"
                   and all(ch in "0123456789abcdefABCDEF" for ch in color[1:]), f"Invalid {key} color")
-        c.add(colors["reference"] != colors["output"], "Use distinct colors")
     c.raise_if_any(NAME)
+    c.add(len(set(colors.values())) == 3, "Use distinct colors")
     c.add(payload["local_window"][0] < payload["local_window"][1], "Inverted local window")
     c.raise_if_any(NAME)
     return ["upper", "lower"]
@@ -147,6 +147,7 @@ def draw_frame(draw, r, t):
     opening = op[0] + min(1, t/.9)*(op[1]-op[0])
     progress = growth[0] + t*(growth[1]-growth[0])
     start, end = spec["local_window"]
+    paths, traces = [], []
     for i, sign in enumerate((-1, 1)):
         path = []
         for x in range(380, 901):
@@ -156,10 +157,18 @@ def draw_frame(draw, r, t):
                 effect = max(0, min(1, (u-start)/.015, (end-u)/.015))
             y = 360 + sign*(32 + 24*opening*effect)
             path.append((x,y))
-        draw.line(path, fill=spec["colors"]["reference"], width=7)
+        paths.append(path)
         if i < spec["channels"] and progress > 0:
-            trace = [(x,y + 6*sign) for x,y in path[:max(2,round(521*progress))]]
-            draw.line(trace, fill=spec["colors"]["output"], width=5)
+            trace = [(x, y+12*sign) for x,y in path[:max(2,round(521*progress))]]
+            traces.append(trace)
+            for x, y in trace[6::42]:
+                draw.line((x,y-12*sign,x,y), fill=spec["colors"]["connector"], width=2)
+
+    # Paint all secondary connectors before the primary strokes they join.
+    for path in paths:
+        draw.line(path, fill=spec["colors"]["reference"], width=11)
+    for trace in traces:
+        draw.line(trace, fill=spec["colors"]["output"], width=6)
 
 def audit(video, r):
     spec = r["control"]
