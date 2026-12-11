@@ -1144,8 +1144,12 @@ every visual_state or observable contract. Follow grammar_constraints for topolo
 Move a permitted simplification to captions or condition text and use the frozen facts'
 allowed_simplifications. Preserve essential claims. Flag missing essential capabilities instead of
 promising an unrenderable visual. In audit return REVISE when design or any other field violates a limit. Record that finding as blocking.
-When single_channel_side is present, place the active template role and its managed label anchor on that
-upper or lower track, where channels=1 draws its product. Check the role assignment in audit.
+Apply single_channel_side only to scenes that choose channels=1. Place the active template role and its
+managed label anchor on that side. The opposite reference may remain visible and labeled within the same
+label budget. This field places one output when only one is needed. When the storyboard requires two
+outputs, use a registered two-channel mode if available, with its documented shared or separate timing.
+In audit, count actual diagram_labels and additional on-screen labels explicitly promised by the design.
+Entity identities in the style guide do not automatically add on-screen labels.
 For supports_independent_object_translation=false, reject an opening window that shifts along the tracks
 or a separately rendered object that slides over them. If the geometry grammar permits, use a fixed or
 expanding local opening, delayed growth and a stable hold. Describe independent travel in captions only.

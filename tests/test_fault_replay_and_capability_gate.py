@@ -485,7 +485,8 @@ def test_measured_single_channel_side_aligns_registry_planner_and_audit(monkeypa
             assert "independent_stage_control" in prompt
             assert "contact_transfer" in prompt
             return {"archetype":name,"required_capabilities":["continuous_track","template_guided_growth"]}
-        assert "single_channel_side" in prompt and "managed label anchor" in prompt
+        assert "Apply single_channel_side only to scenes that choose channels=1" in prompt
+        assert "managed label anchor" in prompt
         if purpose == "scene_plan":
             board = proposal()
             for shot in board["scenes"]:
@@ -518,3 +519,14 @@ def test_single_channel_measurement_checks_declared_side():
     other = "lower" if observed == "upper" else "upper"
     assert all(row["passed"] for row in single_side_exclusivity(frames, products, references, expected_side=observed))
     assert not any(row["passed"] for row in single_side_exclusivity(frames, products, references, expected_side=other))
+
+
+def test_visual_limits_ignore_negative_lists_and_still_block_affirmative_promises():
+    from biology_expert.harness.visual_limits import explicit_extra_sprite, explicit_object_translation
+
+    exclusions = "No detached sprites, overlays, envelopes, direction arrows or independent object translation are drawn."
+    assert explicit_extra_sprite(exclusions) is None
+    assert explicit_object_translation("This is a fixed local opening, not a sliding window.") is None
+    assert explicit_object_translation("Keep a fixed opening rather than a sliding window.") is None
+    assert explicit_extra_sprite("No arrows, then draw a detached sprite.") == "detached sprite"
+    assert explicit_object_translation("Keep the tracks fixed, but show a sliding window.") == "sliding window"

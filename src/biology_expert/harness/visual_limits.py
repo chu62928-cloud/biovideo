@@ -61,11 +61,22 @@ _TRANSLATION = re.compile(
 )
 
 
+_CLAUSE = re.compile(
+    r"[;\n]|(?<=[.!?])\s+|\b(?:but|however|whereas|instead(?!\s+of))\b"
+    r"|,\s*(?=(?:then|next|show|draw|render|depict|animate)\b)",
+    re.I,
+)
+_NEGATED_ITEM = re.compile(r"\b(?:not(?!\s+only\b)|rather than|instead of)\s+(?:(?:a|an|the|any)\s+)?$", re.I)
+
+
 def _explicit_promise(text, pattern):
-    for clause in re.split(r"[;,\n]|(?<=\.)\s+", text):
-        match = pattern.search(clause)
-        if match and not _OMISSION.search(clause[:match.start()]) and not _OMISSION.search(clause[match.end():match.end()+28]) and not _CAPTION_ONLY.search(clause):
-            return match.group()
+    # A comma can separate items in one negated list. Contrast or a new action ends that scope.
+    for clause in _CLAUSE.split(text):
+        for match in pattern.finditer(clause):
+            before, after = clause[:match.start()], clause[match.end():match.end()+28]
+            if not (_OMISSION.search(before) or _NEGATED_ITEM.search(before)
+                    or _OMISSION.search(after) or _CAPTION_ONLY.search(clause)):
+                return match.group()
     return None
 
 
