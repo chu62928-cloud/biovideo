@@ -1321,8 +1321,16 @@ no dependency is needed."""
     return prompt
 
 
+class CapabilityGap(ValueError):
+    def __init__(self, required, available):
+        self.details = {"required_capabilities": sorted(required),
+                        "available_capabilities": available,
+                        "recommended_interface": {"capabilities": sorted(required)}}
+        super().__init__("No eligible plugin supports the required visual capabilities: " + ", ".join(sorted(required)))
+
+
 def plan(task, facts, ask, event=None, *, morphology_reference=(), event_references=()):
-    from .harness.archetypes import ArchetypeRegistry
+    from .harness.archetypes import ArchetypeRegistry, VISUAL_CAPABILITIES
     registry = ArchetypeRegistry()
     manifest = registry.capability_manifest()
     compiled_names = registry.compiled_plugins()
@@ -1352,9 +1360,30 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
     fastpath = task.get("engine") == "v6" and not require_mixed
     if fastpath:
         capabilities = {key: value["summary"] for key, value in manifest.items()}
+        support = {key: value["capabilities"] for key, value in manifest.items()}
+        strategy = task.get("render_strategy", "auto")
+        if task["backend"] == "manim" or strategy == "grounded_schematic":
+            eligible = compiled_names
+        elif strategy == "natural_motion":
+            eligible = {"natural_motion"}
+        else:
+            eligible = registry.plugin_names()
+        required = frozenset()
         selection_context = {"request": task["request"], "capabilities": capabilities,
+                             "plugin_support": support, "known_visual_requirements": sorted(VISUAL_CAPABILITIES),
                              "render_strategy": task.get("render_strategy", "auto")}
         def selection_problem(reply, choice):
+            nonlocal required
+            requirements = reply.get("required_capabilities", [])
+            if (not isinstance(requirements, list)
+                    or any(not isinstance(key, str) or key not in VISUAL_CAPABILITIES for key in requirements)):
+                return "required_capabilities must be a list of known_visual_requirements."
+            required = frozenset(requirements)
+            matching = registry.compatible_plugins(required, eligible)
+            if required and not matching:
+                raise CapabilityGap(required, {key: support[key] for key in sorted(eligible)})
+            if required and choice not in {"observation_then_mechanism", None} and choice not in matching:
+                return "Required capabilities need one of these plugins: " + ", ".join(sorted(matching))
             if (selection_context["render_strategy"] != "natural_motion"
                     and choice in ("natural_motion", "observation_then_mechanism")
                     and reply.get("explicit_external_macro_observation") is not True):
@@ -1363,7 +1392,14 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
 
         primary = choose_enum(
             ask, "lesson_archetype",
-            "Return JSON with archetype, explicit_external_macro_observation (boolean), and reason. "
+            "Return JSON with archetype, explicit_external_macro_observation (boolean), reason, and "
+            "required_capabilities (array drawn from known_visual_requirements). List only essential capabilities "
+            "that must coexist to show the core mechanism. Use contact_transfer for actual attachment, "
+            "release and deposition between distinct moving or stationary subjects, not for abstract arrows. "
+            "An aperture in a track itself requires continuous_track and local_opening. "
+            "A new path growing along a source path requires template_guided_growth. "
+            "Use an empty array for no additional mechanism requirements. Infer the list even when no plugin "
+            "matches it. Do not replace mechanism requirements with a generic external observation. "
             "Use JSON null for several compiled plugins. Set the flag true only for a requested naked-eye external "
             "observation. Microscopic surface cells and apertures and internal mechanisms require compiled diagrams. "
             "Choose observation_then_mechanism only for a requested external observation followed by an internal explanation.",
@@ -1394,10 +1430,14 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
             chosen = {primary: manifest[primary]}
         else:
             chosen = {key: value for key, value in manifest.items()
-                      if mixed_observation or key in compiled_names}
+                      if (mixed_observation and key == "natural_motion")
+                      or (key in compiled_names and (not required or key in registry.compatible_plugins(required)))}
+        if not chosen or (mixed_observation and required and len(chosen) == 1):
+            raise CapabilityGap(required, support)
         selected_route = "observation_then_mechanism" if mixed_observation else primary or "compiled_plugins"
         plugin_context = {"selected_route": selected_route,
-                          "capability_manifest": {k:v["summary"] for k,v in chosen.items()}}
+                          "capability_manifest": {k:v["summary"] for k,v in chosen.items()},
+                          "required_capabilities": sorted(required)}
         prompt = PLUGIN_PLAN_PROMPT
     else:
         prompt = _legacy_plan_prompt(manifest) + prompt

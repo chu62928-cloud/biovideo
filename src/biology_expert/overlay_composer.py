@@ -132,7 +132,8 @@ def layout_report(elements):
 
 def content_crop(raw):
     # Union the bounds over every decoded frame, including brief edge excursions.
-    scan = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(raw), "-an",
+    scan = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-filter_threads", "1", "-threads", "1",
+                           "-i", str(raw), "-an",
                            "-vf", "format=gray,bbox=min_val=2", "-f", "null", "-"],
                           capture_output=True, check=True, timeout=160)
     log = scan.stderr.decode(errors="replace")
@@ -193,10 +194,11 @@ class OverlayComposer:
         target = folder / "scene.mp4"
         entries = scene.get("symbol_legend", [])
         stage_height = STAGE_HEIGHT - (36 if entries else 0)
-        crop = content_crop(raw) if scene.get("measured_diagram") else None
         if scene.get("flow_layout"):
             # The compiler owns the horizontal margins. Crop only unused vertical space.
-            crop = [0, 96, WIDTH, STAGE_HEIGHT]
+            crop = [0, TITLE_HEIGHT, WIDTH, STAGE_HEIGHT]
+        else:
+            crop = content_crop(raw) if scene.get("measured_diagram") else None
         crop_filter = f"crop={crop[2]}:{crop[3]}:{crop[0]}:{crop[1]}," if crop else ""
         report.update(content_crop=crop, symbol_legend=entries, stage_height=stage_height)
         logo_free_stage = (

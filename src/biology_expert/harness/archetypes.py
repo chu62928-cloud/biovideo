@@ -14,6 +14,13 @@ from ..flow_audit import audit_flow
 from .. import hinge_valve_aperture, spatial_gradient, natural_motion
 
 
+VISUAL_CAPABILITIES = frozenset({
+    "directed_relation", "external_observation", "aperture_change", "continuous_track",
+    "local_opening", "particle_redistribution", "selective_transport", "particle_adhesion",
+    "contact_transfer", "template_guided_growth", "independent_stage_control",
+})
+
+
 @dataclass(frozen=True)
 class ArchetypePlugin:
     name: str
@@ -27,6 +34,7 @@ class ArchetypePlugin:
     allowed_fields: frozenset[str] | None = None
     fixed_layout: bool = False
     source_sha256: str | None = None
+    capabilities: frozenset[str] = field(default_factory=frozenset)
 
 
 def gradient_example(mode):
@@ -84,20 +92,27 @@ class ArchetypeRegistry:
             mode:gradient_example(mode) for mode in ("selective_membrane","equilibrium_exchange")}}
         self.register(ArchetypePlugin("flow_chain", "Visible-contour anchors are solved automatically at compile time. Rigid subjects, directed energy, matter, signal or inhibition, hidden/dim edges and timed role labels.",
                                       FLOW_PROMPT, validate_flow, compile_flow, audit_flow,
-                                      "Rigid silhouettes identify subjects in any pose. Edges of one semantic type share a color. Visible inherited edges are complete at opening; a moving highlight shows forward transmission except on inhibition edges.",{"inherited":flow}, FLOW_FIELDS, fixed_layout=True))
+                                      "Rigid silhouettes identify subjects in any pose. Edges of one semantic type share a color. Visible inherited edges are complete at opening; a moving highlight shows forward transmission except on inhibition edges.",{"inherited":flow}, FLOW_FIELDS, fixed_layout=True,
+                                      capabilities=frozenset({"directed_relation"})))
 
         self.register(ArchetypePlugin(natural_motion.NAME,"One observable natural movement with an independently reviewed opening frame.",
             natural_motion.PROMPT,natural_motion.validate,natural_motion.compile_ir,natural_motion.audit,
-            natural_motion.NATURAL_CONTEXT+" "+natural_motion.LOCKED_CAMERA,{"single_movement":natural_motion.EXAMPLE}, natural_motion.ALLOWED_FIELDS))
+            natural_motion.NATURAL_CONTEXT+" "+natural_motion.LOCKED_CAMERA,{"single_movement":natural_motion.EXAMPLE}, natural_motion.ALLOWED_FIELDS,
+            capabilities=frozenset({"external_observation"})))
         conventions = {
             hinge_valve_aperture.NAME: hinge_valve_aperture.APERTURE_LIMITS + " Textbook 2D cross-sections only. Preserve mechanism_mode across adjacent shots. Every peripheral dot has a label. For curtain_cover the curtain canvas has two main layers: a fixed central reference circle and a curved cover. Up to three peripheral indicator dots are supported. Plan and assess these layers; an additional nested anatomical background is outside this canvas. At value=0 the cover retains a visible rim 8-10% of the reference height, attached to the top; its leader stays attached. Radial apertures stay concentric; paired pores and paired valve leaflets remain symmetric about the fixed reference.",
             spatial_gradient.NAME: spatial_gradient.MODE_GUIDE + " Fixed regions and barriers show particle redistribution. Use this view to explain transport; structural collapse or moving cell outlines require a separate capability.",
+        }
+        abilities = {
+            hinge_valve_aperture.NAME: {"aperture_change"},
+            spatial_gradient.NAME: {"particle_redistribution", "selective_transport"},
         }
         for module, summary in (
             (hinge_valve_aperture, "2D geometric gating mechanisms only. External skin and hair deformation require natural observation. curtain_cover extends a curved cover down from a persistent upper rim and retracts it over a fixed dome. It does not rotate in 3D. radial_aperture scales a concentric opening in a fixed outer ring. paired_pore opens a central gap between symmetric curved sides. hinged_valve rotates one pair of leaflets inside one straight two-wall channel. Three visible tracers pass through the open gate or reverse above the closed gate. Plan one gate, one pair of walls, and one flow direction per shot."),
             (spatial_gradient, spatial_gradient.MODE_GUIDE),
         ):
-            self.register(ArchetypePlugin(module.NAME, summary, module.PROMPT, module.validate, module.compile_ir, module.audit, conventions[module.NAME],examples[module.NAME], module.ALLOWED_FIELDS, fixed_layout=True))
+            self.register(ArchetypePlugin(module.NAME, summary, module.PROMPT, module.validate, module.compile_ir, module.audit, conventions[module.NAME],examples[module.NAME], module.ALLOWED_FIELDS, fixed_layout=True,
+                                          capabilities=frozenset(abilities[module.NAME])))
 
         self._load_evolved(Path(primitive_dir) if primitive_dir is not None else DEFAULT_PRIMITIVES,
                            os.getenv("BIOVIDEO_INCLUDE_STAGING") == "1" if include_staging is None else include_staging)
@@ -156,6 +171,11 @@ class ArchetypeRegistry:
             raise ValueError(f"Duplicate archetype {plugin.name}")
         self.plugins[plugin.name] = plugin
 
+    def compatible_plugins(self, required, eligible=None):
+        return {name for name, plugin in self.plugins.items()
+                if (eligible is None or name in eligible) and required <= plugin.capabilities}
+
     def capability_manifest(self):
-        return {p.name: {"summary": p.capability_summary, "ir_prompt": p.ir_prompt, "visual_conventions":p.visual_conventions,"example_specs":p.example_specs}
+        return {p.name: {"summary": p.capability_summary, "ir_prompt": p.ir_prompt, "visual_conventions":p.visual_conventions,"example_specs":p.example_specs,
+                         "capabilities":sorted(p.capabilities)}
                 for p in self.plugins.values()}

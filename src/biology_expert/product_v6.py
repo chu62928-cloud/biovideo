@@ -21,7 +21,7 @@ from .relative_width import audit as audit_relative_width
 from .scene_critic import contact_sheet, critic, l0_check, l0_feedback, sample_sheet, visual_measurements, repair_sheet, full_review_sheet
 from .scene_relations import align_contour_timing, check_compiled_states, compiled_relations, comparison, observations, prior_leader_paths
 from .event_references import attach_events, verified_events
-from .scene_plan import DIAGRAM, MACRO, GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
+from .scene_plan import CapabilityGap, DIAGRAM, MACRO, GENERATIVE, entity_key, plan, scene_context, scope_entity_style_guide
 from .state import digest
 from .transport import http_status
 from .v6_models import BudgetExhausted, PhaseModels, decode_diagram_response
@@ -287,6 +287,14 @@ class LessonRun:
                 video, media = self.stitch(scenes)
                 if media.get("continuity") and not media["continuity"]["passed"]:
                     video, media = self.repair_cuts(scenes, facts, blueprint, video, media)
+        except CapabilityGap as error:
+            outcome = {"task_state": "RESUMABLE", "release_status": "CAPABILITY_GAP",
+                       "release_approved": False, "generation_status": "NOT_RENDERED",
+                       "failure": {"stage": stage, "reason": str(error), **error.details},
+                       "cost": self.models.ledger.summary()}
+            self.state.event(stage, "CAPABILITY_GAP", outcome["failure"])
+            self.state.finish(outcome)
+            return outcome
         except Exception as error:
             failure = {"stage": stage, "type": type(error).__name__, "reason": str(error)[:1400]}
             self.state.event(stage, "FAILED", failure)

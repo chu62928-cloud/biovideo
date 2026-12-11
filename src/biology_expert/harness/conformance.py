@@ -7,6 +7,10 @@ from ..overlay_composer import FPS, STAGE_HEIGHT, TITLE_HEIGHT, WIDTH, OverlayCo
 from ..parametric_scene import RasterScene, Samples
 from ..scene_critic import l0_check
 from .sdk_reference import sdk_error_hint
+from .behavior_checks import (
+    BEHAVIOR_CHECKS, PROBE_NAMES, TIMES, build_stage_roi_mask, counterfactual_control,
+    measure, midstate_hold, multi_frame_disjoint_groups, read_probe, substate_absence,
+)
 
 CHECKS = ("contract", "positive", "frozen", "reversed", "blank")
 DURATION = 6
