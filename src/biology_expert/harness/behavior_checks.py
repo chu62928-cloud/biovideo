@@ -8,8 +8,10 @@ from ..overlay_composer import ZONES
 from ..parametric_scene import Samples
 
 LEGACY_BEHAVIOR_CHECKS = ("substate_absence", "counterfactual_control", "multi_frame_disjoint_groups", "midstate_hold")
-BEHAVIOR_CHECKS = (*LEGACY_BEHAVIOR_CHECKS, "single_side_exclusivity", "connector_integrity")
+BEHAVIOR_CHECKS = (*LEGACY_BEHAVIOR_CHECKS, "single_side_exclusivity", "connector_integrity", "delayed_onset_gating")
 TIMES = (.05, .25, .50, .75, .95)
+DELAYED_PROBE = "delayed_onset_spec"
+DELAYED_TIMES = (.05, .35, .95)
 PROBE_NAMES = ("separate_only_spec", "single_channel_local_spec", "dual_channel_full_spec", "hold_completed_spec")
 
 
@@ -40,12 +42,12 @@ def build_stage_roi_mask(frame_shape, object_registry):
     return roi.astype(bool)
 
 
-def read_probe(video, registry, palette):
+def read_probe(video, registry, palette, *, times=TIMES):
     """Use nearest distinct declared colors to make assignments mutually exclusive."""
     samples = Samples(video)
     try:
         frames = {}
-        for t in TIMES:
+        for t in times:
             image = cv2.cvtColor(samples.frame(t), cv2.COLOR_BGR2RGB)
             roi = build_stage_roi_mask(image.shape, registry)
             scores = []
@@ -233,6 +235,28 @@ def connector_integrity(only, local, color, references, *, local_window=None):
             row["diagnostic"] = ("Keep visible connectors on both flanks of the local opening, including the last sample. "
                                  "Draw the initially paired full tracks with connectors and remove most connectors after separation.")
     return rows
+
+
+def delayed_onset_gating(frames, product, references, expected, connector=None):
+    initial, before, complete = (frames[t] for t in DELAYED_TIMES)
+    early_ref = _compare_references(initial, before, references, same_mode=True)
+    late_ref = _compare_references(initial, complete, references, same_mode=False)
+    early_product = [_count(frame, product) for frame in (initial, before)]
+    early_connectors = [_count(frame, connector) for frame in (initial, before)] if connector else []
+    early = dict(times=list(DELAYED_TIMES[:2]), product_pixels=early_product,
+                 reference_iou=early_ref["reference_iou"], connector_pixels=early_connectors,
+                 passed=early_ref["references_preserved"] and all(iou >= .95 for iou in early_ref["reference_iou"].values())
+                 and max(early_product) <= 15 and all(n >= 40 for n in early_connectors))
+    final = _groups(complete, product)
+    late = dict(t=DELAYED_TIMES[-1], expected_product_groups=expected, product=final,
+                reference_iou=late_ref["reference_iou"],
+                passed=late_ref["references_preserved"] and min(late_ref["reference_iou"].values()) < .90
+                and final["count"] == expected and final["pixels"] > 15)
+    if not early["passed"]:
+        early["diagnostic"] = "Hold the initial pose and keep products absent before both declared onset windows."
+    if not late["passed"]:
+        late["diagnostic"] = "Complete both actions by their declared end times, keep the final opening, and draw the exact number of products."
+    return [early, late]
 
 
 def measure(operation):

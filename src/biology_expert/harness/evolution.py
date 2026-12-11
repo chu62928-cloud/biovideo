@@ -11,6 +11,7 @@ from filelock import FileLock
 
 from .archetypes import ArchetypeRegistry
 from .conformance import conformance_passed
+from .behavior_checks import DELAYED_PROBE
 from .evolution_gate import HOST_PRELUDE_CODE, HOST_PRELUDE_SYMBOLS
 from .primitive_module import assemble_primitive_module, normalize_manifest, read_primitive_metadata
 from .evolved_runtime import DEFAULT_PRIMITIVES, SandboxError, sandbox_call
@@ -110,7 +111,9 @@ def extract_gap_ticket(path, *, topic=None):
 
 
 def check_redundancy(ticket, registry, ask, *, max_core_plugins=8, replacing=None):
-    available = {name: row["summary"] for name,row in registry.capability_manifest().items() if name != replacing}
+    core = registry.core_plugin_names()
+    available = {name: row["summary"] for name,row in registry.capability_manifest().items()
+                 if name in core and name != replacing}
     decision = ask("primitive_match",
                    "Assess topology only. Return JSON {decision:CREATE_NEW|EXTEND_EXISTING,closest,reason}. "
                    "Existing primitives must express all required visible relationships to qualify. "
@@ -119,7 +122,7 @@ def check_redundancy(ticket, registry, ask, *, max_core_plugins=8, replacing=Non
     if (not isinstance(decision,dict) or decision.get("decision") not in ("CREATE_NEW","EXTEND_EXISTING")
             or decision.get("closest") not in available):
         raise ValueError("Primitive matching requires a valid decision and installed closest primitive")
-    return decision | {"merge_review":len(registry.plugin_names()) >= max_core_plugins}
+    return decision | {"merge_review":len(available) >= max_core_plugins}
 
 
 def build_sdk_reference() -> str:
@@ -135,6 +138,14 @@ part of the actual compiler schema. Preserve the names and host-owned meanings o
 and channels, including both opening modes with either one or two channels. Opening, the local
 interval, growth, and channel count must be independently controllable. A hold shot starts in the
 specified completed state. audit must check current input parameters, including disabled outputs.
+Use exact optional normalized independent opening_window and growth_window keys, default [0,1].
+Each window has strictly increasing endpoints. Before or at its start hold the initial endpoint exactly,
+after or at its end hold the final endpoint exactly, and interpolate inside the window.
+Provide delayed_onset_spec with opening=[0,1], growth=[0,1], one or two output channels, and two
+delayed windows that start after .35 and end by .95. Audit the measured frames near the actual
+window boundaries, including the initial hold and stable final pose.
+Validate color conflicts with both colors.<field> names and offending hex values. Check RGB maximum
+channel difference >= 60 between primary and connector colors so the host can distinguish them.
 Use a common distinctive calibration palette on all probes. Keep reference tracks in the same positions at t=.95 when only channels change in the same opening mode.
 In a different opening mode preserve visible reference area but show an actual change in geometry.
 Settle before t=.95 so compression and pose interpolation do not shift the stable reference.
@@ -194,7 +205,7 @@ supports_extra_sprites, supports_direction_arrows and supports_independent_objec
 grammar_constraints as a list of short generic strings. Only declare controls the actual compiler accepts.
 Do not promise separate colors when tracks or traces share a palette slot, additional shapes or arrows
 when the renderer lacks them, or managed labels for objects the validation does not return. Use an abstract snake_case
-name of 3–48 characters. Describe every business field in prompt and include all top-level business
+name of 3–48 characters that is absent from reserved_names, including archived names. Describe every business field in prompt and include all top-level business
 fields and label_events in the example. Use the same label target IDs in the example and geometry.
 Use scene["duration"] for seconds and normalized fractions for drawing. Make a simple but
 representative example with start and end poses that can be distinguished using pixel measurements.
@@ -225,7 +236,8 @@ class PrimitiveArchitect:
 
     def synthesize(self, ticket, match, previous, errors):
         return self.ask("primitive_synthesis",_author_instruction(self.require_behavior),
-                        {"ticket":asdict(ticket),"match":match,"previous":previous,"feedback":errors})
+                        {"ticket":asdict(ticket),"match":match,"reserved_names":match.get("reserved_names", []),
+                         "previous":previous,"feedback":errors})
 
 
 def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=None,
@@ -237,13 +249,14 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
     if replaces and not any(entry["name"] == replaces and entry["status"] == "staging"
                             for entry in saved["primitives"]):
         raise ValueError("Only an existing staged primitive can be superseded")
-    registry = ArchetypeRegistry(include_staging=True,primitive_dir=directory)
+    registry = ArchetypeRegistry(include_staging=False,primitive_dir=directory)
     match = check_redundancy(ticket,registry,architect.ask,max_core_plugins=saved["max_core_plugins"],
                              replacing=replaces)
     log("match",match | {"ticket":asdict(ticket)})
     if match["decision"] != "CREATE_NEW":
         return {"status":"extend_existing","match":match}
     require_behavior = getattr(architect, "require_behavior", False)
+    match = match | {"reserved_names": sorted(registered_names | registry.plugin_names())}
     response = None
     feedback = {"stage":"cross_topic", "detail":feedback} if feedback else None
     repairs = {"stage_a": 0, "stage_b": 0}
@@ -269,6 +282,8 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
                 raise ValueError("Declare explicit visual_limits for the proposed primitive")
             if require_behavior and manifest.behavior_probes is None:
                 raise ValueError("Controlled evolution requires all four behavior probes")
+            if require_behavior and DELAYED_PROBE not in manifest.behavior_probes:
+                raise ValueError("Controlled evolution requires delayed_onset_spec for Check 12")
             if require_behavior and "connector_color" not in manifest.behavior_probes:
                 raise ValueError("Controlled paired-path evolution requires a distinct connector_color for Check 11")
             name = manifest.name

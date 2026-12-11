@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from pprint import pformat
 
-from .behavior_checks import PROBE_NAMES
+from .behavior_checks import DELAYED_PROBE, PROBE_NAMES
 from .visual_limits import validate_visual_limits
 from .evolution_gate import (BASE_EXPORTS, BEHAVIOR_EXPORTS, EXPORTS, HOST_PRELUDE_CODE, LEGACY_HOST_PRELUDE_CODE,
                              uses_host_labels, parse_source, prepare_host_logic, validate_logic, words)
@@ -90,7 +90,7 @@ def _text(value):
 
 def _normalize_probes(probes, name, example):
     fields = {"product_color", "reference_colors", "disjoint_color_counts", *PROBE_NAMES}
-    if not isinstance(probes, dict) or probes.keys() - {"connector_color"} != fields:
+    if not isinstance(probes, dict) or probes.keys() - {"connector_color", DELAYED_PROBE} != fields:
         raise ValueError(f"behavior_probes must contain {sorted(fields)}")
     colors = probes["reference_colors"]
     if not isinstance(colors, (list, tuple)) or not colors or len(colors) > 3:
@@ -119,6 +119,21 @@ def _normalize_probes(probes, name, example):
                 or spec.get("opening_mode") != ("local" if key == PROBE_NAMES[1] else "full")):
             raise ValueError(f"{key} must use the example schema, channels={channels} and the required opening_mode")
         normalized[key] = spec | {"archetype": name}
+    if DELAYED_PROBE in probes:
+        spec = probes[DELAYED_PROBE]
+        if (not isinstance(spec, dict) or not spec.keys() <= example.keys()
+                or type(spec.get("channels")) is not int or spec["channels"] not in (1, 2)
+                or spec.get("opening_mode") not in ("full", "local")):
+            raise ValueError("delayed_onset_spec must use the example schema and channels=1 or 2")
+        for key in ("opening", "growth"):
+            if spec.get(key) != [0, 1]:
+                raise ValueError(f"delayed_onset_spec.{key} must be [0, 1]")
+            pair = spec.get(key + "_window")
+            if (not isinstance(pair, list) or len(pair) != 2
+                    or not all(type(value) in (float, int) for value in pair)
+                    or not .35 < pair[0] < pair[1] <= .95):
+                raise ValueError(f"delayed_onset_spec.{key}_window must start after .35 and finish by .95")
+        normalized[DELAYED_PROBE] = spec | {"archetype": name}
     return json.loads(json.dumps(normalized, allow_nan=False))
 
 
@@ -155,7 +170,7 @@ def normalize_manifest(raw, banned_topic_tokens=(), registered_names=()):
         probes = _normalize_probes(raw["behavior_probes"], name, example)
     limits = validate_visual_limits(raw["visual_limits"]) if "visual_limits" in raw else None
     if limits is not None:
-        specs = [example, *(probes[name] for name in PROBE_NAMES)] if probes else [example]
+        specs = [example, *(probes[name] for name in (*PROBE_NAMES, DELAYED_PROBE) if name in probes)] if probes else [example]
         if any(isinstance(spec.get("label_events"), list) and len(spec["label_events"]) > limits["max_managed_labels"]
                for spec in specs):
             raise ValueError("Example or behavior probe exceeds visual_limits.max_managed_labels")

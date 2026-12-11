@@ -11,7 +11,7 @@ import pytest
 from biology_expert.harness.archetypes import ArchetypeRegistry
 from biology_expert.harness.conformance import (
     PROBE_NAMES, TIMES, build_stage_roi_mask, compare_single_changes, connector_integrity,
-    counterfactual_control, midstate_hold, multi_frame_disjoint_groups, read_probe,
+    counterfactual_control, delayed_onset_gating, midstate_hold, multi_frame_disjoint_groups, read_probe,
     single_side_exclusivity, substate_absence,
 )
 from biology_expert.harness.evolved_runtime import DEFAULT_PRIMITIVES, sandbox_call
@@ -354,3 +354,77 @@ def test_samples_retries_without_leaking_capture(monkeypatch, failures, opens, s
     assert len(opened) == (2 if success else 4)
     assert [cap.releases for cap in opened] == [1]*len(opened)
     assert delays == ([.25] if success else [.25,.6,1.2])
+
+
+def test_delayed_onset_gating_blocks_a_compiler_that_starts_at_zero():
+    reference, product, connector = "#AAAAAA", "#2288FF", "#667777"
+
+    def render(t, *, ignores_windows):
+        image = np.zeros((160,240,3), dtype=np.uint8)
+        roi = np.ones(image.shape[:2], dtype=bool)
+        ref, output, links = [np.zeros_like(roi) for _ in range(3)]
+        started = ignores_windows or t >= .45
+        delta = 15 if started else 0
+        ref[38-delta:43-delta,20:220] = ref[117+delta:122+delta,20:220] = True
+        if ignores_windows or t >= .55:
+            output[23:27,25:160] = True
+        if not started:
+            links[43:117,28:30] = links[43:117,208:210] = True
+        return image, roi, {reference:ref, product:output, connector:links}
+
+    def rows(ignores_windows):
+        frames = {t:render(t, ignores_windows=ignores_windows) for t in (.05,.35,.95)}
+        return delayed_onset_gating(frames, product, [reference], 1, connector)
+
+    assert all(row["passed"] for row in rows(False))
+    always_on, complete = rows(True)
+    assert not always_on["passed"] and min(always_on["product_pixels"]) > 15
+    assert not complete["passed"]
+
+
+def test_optional_arrow_does_not_exclude_a_matching_mechanism():
+    def ask(purpose, instruction, context):
+        if purpose == "lesson_archetype":
+            return {"archetype":"hinge_valve_aperture", "required_capabilities":["aperture_change"],
+                    "required_visual_features":["supports_direction_arrows"]}
+        assert purpose == "scene_plan"
+        assert context["selected_route"] == "hinge_valve_aperture"
+        assert not context["visual_limits"]["hinge_valve_aperture"]["supports_direction_arrows"]
+        raise PlanReached()
+    with pytest.raises(PlanReached):
+        plan(TASK | {"request":"Explain the staged change"}, {}, ask)
+
+
+def test_host_blocks_explicit_extra_sprite_even_on_auditor_pass():
+    from test_scope_calibration import FACTS, TASK as PLAN_TASK, proposal
+    from biology_expert.harness.visual_limits import explicit_extra_sprite
+
+    assert explicit_extra_sprite("Draw a separate detached block")
+    assert not explicit_extra_sprite("Do not draw a separate detached block.")
+    assert not explicit_extra_sprite("The separate detached block is mentioned only in the caption.")
+    planned = 0
+    events = []
+
+    def ask(purpose, prompt, context):
+        nonlocal planned
+        if purpose == "lesson_archetype":
+            return {"archetype":"hinge_valve_aperture"}
+        if purpose == "scene_plan":
+            result = proposal()
+            for shot in result["scenes"]:
+                shot["archetype"]="hinge_valve_aperture"
+                shot.pop("unsupported_reason", None)
+            if not planned:
+                result["scenes"][0]["states"][0]["visual_state"]="Draw an independent violet oval around the structure."
+            else:
+                assert "supports_extra_sprites=false" in str(context["feedback"])
+                result["scenes"][0]["states"][0]["visual_state"]="Show the original structure."
+            planned += 1
+            return result
+        assert purpose == "scene_plan_review"
+        return {"decision":"PASS","blocker_issues":[]}
+
+    result = plan(PLAN_TASK | {"engine":"v6"}, FACTS, ask, lambda *event:events.append(event))
+    assert planned == 2 and result["review"]["decision"] == "PASS"
+    audits = [event[1] for event in events if event[0] == "scene_plan_review"]
+    assert audits == ["REVISE","PASS"]

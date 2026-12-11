@@ -76,8 +76,8 @@ def sandbox_call(source, operation, payload=None, *, video=None, destination=Non
                     shutil.copyfile(path, destination / name)
             probes = job / "behavior_probes"
             if probes.is_dir() and not probes.is_symlink():
-                from .behavior_checks import PROBE_NAMES
-                for key in (*PROBE_NAMES, "reduced_full", "dual_local"):
+                from .behavior_checks import DELAYED_PROBE, PROBE_NAMES
+                for key in (*PROBE_NAMES, DELAYED_PROBE, "reduced_full", "dual_local"):
                     probe = probes / key
                     if probe.is_dir() and not probe.is_symlink():
                         out = destination / "behavior_probes" / probe.name
@@ -124,9 +124,9 @@ def bind_primitive(source, metadata):
     def audit(video, registry):
         return sandbox_call(source, "audit", {"registry":registry}, video=video)
 
-    from .behavior_checks import PROBE_NAMES
+    from .behavior_checks import DELAYED_PROBE, PROBE_NAMES
     probes = metadata.get("BEHAVIOR_PROBES", {})
-    examples = {"default": metadata["EXAMPLE_SPEC"]} | {key: probes[key] for key in PROBE_NAMES if key in probes}
+    examples = {"default": metadata["EXAMPLE_SPEC"]} | {key: probes[key] for key in (*PROBE_NAMES, DELAYED_PROBE) if key in probes}
     demonstrated_labels = max((len(events) for spec in examples.values()
                                if isinstance(events := spec.get("label_events"), list)), default=0)
     limits = metadata.get("VISUAL_LIMITS") or legacy_visual_limits(demonstrated_labels or 5)

@@ -72,6 +72,7 @@ def aperture_example(mode, reference, moving, *auxiliary, flow_cue=None):
 class ArchetypeRegistry:
     def __init__(self, include_staging=None, *, primitive_dir=None):
         self.plugins = {}
+        self.staging_names = set()
         flow=dict(archetype="flow_chain",nodes=[dict(id=k,entity_name=k,role_label="",visual_kind="symbol")
                                                for k in ("source","target")],
                   edges=[{"from":"source","to":"target","edge_type":"energy","start_frac":0,
@@ -177,6 +178,8 @@ class ArchetypeRegistry:
                         raise ValueError("Registry visual_limits differ from the hashed module declaration")
                     metadata["VISUAL_LIMITS"] = limits
                 self.register(bind_primitive(source,metadata))
+                if entry["status"] == "staging":
+                    self.staging_names.add(name)
             except (ValueError, SyntaxError, TypeError, OSError) as exc:
                 logger.warning("Evolved primitive %s refused: %s",name,exc)
         for path in directory.glob("*.py"):
@@ -188,6 +191,9 @@ class ArchetypeRegistry:
 
     def plugin_names(self):
         return set(self.plugins)
+
+    def core_plugin_names(self):
+        return self.plugin_names() - self.staging_names
 
     def register(self, plugin):
         if plugin.name in self.plugins:

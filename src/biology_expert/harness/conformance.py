@@ -8,9 +8,9 @@ from ..parametric_scene import RasterScene, Samples
 from ..scene_critic import l0_check
 from .sdk_reference import sdk_error_hint
 from .behavior_checks import (
-    BEHAVIOR_CHECKS, LEGACY_BEHAVIOR_CHECKS, PROBE_NAMES, TIMES, build_stage_roi_mask, counterfactual_control,
+    BEHAVIOR_CHECKS, LEGACY_BEHAVIOR_CHECKS, DELAYED_PROBE, DELAYED_TIMES, PROBE_NAMES, TIMES, build_stage_roi_mask, counterfactual_control,
     compare_single_changes, connector_integrity, measure, midstate_hold, multi_frame_disjoint_groups,
-    read_probe, single_side_exclusivity, substate_absence,
+    delayed_onset_gating, read_probe, single_side_exclusivity, substate_absence,
 )
 
 CHECKS = ("contract", "positive", "frozen", "reversed", "blank")
@@ -31,7 +31,7 @@ def conformance_passed(report, *, require_behavior=False):
     if report.get("passed") is not True or not isinstance(checks, dict):
         return False
     expected = set(CHECKS + BEHAVIOR_CHECKS)
-    allowed = (expected,) if require_behavior else (set(CHECKS), set(CHECKS + LEGACY_BEHAVIOR_CHECKS), expected)
+    allowed = (expected,) if require_behavior else (set(CHECKS), set(CHECKS + LEGACY_BEHAVIOR_CHECKS), set(CHECKS + BEHAVIOR_CHECKS[:-1]), expected)
     return checks.keys() in allowed and all(isinstance(row, dict) and row.get("passed") is True for row in checks.values())
 
 
@@ -184,7 +184,7 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
     palette = (products, *references, connector) if connector else (products, *references)
     frames, audits, failures, timings = {}, {}, {}, {}
 
-    def render_probe(name, spec):
+    def render_probe(name, spec, times=TIMES):
         started = monotonic()
         try:
             labels = [e["text"] for e in spec.get("label_events", [])]
@@ -197,7 +197,7 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
                 raise ValueError("Use compile_scene to construct probe renderers")
             video = renderer.render(folder)
             video = video.rename(folder/"scene.mp4")
-            frames[name] = read_probe(video, renderer.registry, palette)
+            frames[name] = read_probe(video, renderer.registry, palette, times=times)
             audit = require_audit(candidate.audit(video, deepcopy(renderer.registry)))
             audits[name] = audit["events"]
             if audit["passed"] is not True:
@@ -208,6 +208,8 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
 
     for name in PROBE_NAMES:
         render_probe(name, probes[name])
+    if DELAYED_PROBE in probes:
+        render_probe(DELAYED_PROBE, probes[DELAYED_PROBE], DELAYED_TIMES)
     only, single, dual, hold = PROBE_NAMES
     # Change only the reference geometry mode and only the channel count in separate trials.
     render_probe("reduced_full", probes[dual] | {"channels": 1})
@@ -235,7 +237,7 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
 
     # A growth phase may begin with a short initial hold; check after its onset.
     stable_times = TIMES[1:]
-    return {
+    checks = {
         BEHAVIOR_CHECKS[0]: evaluate(BEHAVIOR_CHECKS[0], (only,),
                                     lambda: substate_absence(frames[only], (products,), references)),
         BEHAVIOR_CHECKS[1]: evaluate(BEHAVIOR_CHECKS[1], (only, single, dual, "reduced_full", "dual_local"),
@@ -252,6 +254,11 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
             if connector else dict(check=11, passed=True, applicable=False, elapsed_s=0,
                                    reason="No connector color was declared")),
     }
+    if DELAYED_PROBE in probes:
+        checks[BEHAVIOR_CHECKS[-1]] = evaluate(BEHAVIOR_CHECKS[-1], (DELAYED_PROBE,),
+            lambda: delayed_onset_gating(frames[DELAYED_PROBE], products, references,
+                                         probes[DELAYED_PROBE]["channels"], connector))
+    return checks
 
 
 def verify(candidate, root, ctx, example_spec=None, probes=None):
@@ -269,6 +276,6 @@ def verify(candidate, root, ctx, example_spec=None, probes=None):
             if not all(row["passed"] for row in video.values()):
                 failed_stage = "stage_b"
         else:
-            video.update({name: _skipped(name, failed_stage) for name in BEHAVIOR_CHECKS})
+            video.update({name: _skipped(name, failed_stage) for name in (BEHAVIOR_CHECKS if DELAYED_PROBE in probes else BEHAVIOR_CHECKS[:-1])})
     return {"passed": failed_stage is None, "failed_stage": failed_stage,
             "checks": {"contract": contract, **video}, "elapsed_s": round(monotonic() - started, 3)}

@@ -29,7 +29,7 @@ def main():
     parser.add_argument("--sealed-terms-file", type=Path,
                         help="Keep listed holdout terms out of all model requests")
     parser.add_argument("--require-behavior", action="store_true",
-                        help="Require staged controllable paths to pass all eleven host checks")
+                        help="Require staged controllable paths to pass all twelve host checks")
     parser.add_argument("--architect-model", default=os.environ.get("DEEPSEEK_ARCHITECT_MODEL") or "deepseek-v4-pro",
                         help="DeepSeek model for offline synthesis and repair")
     args = parser.parse_args()

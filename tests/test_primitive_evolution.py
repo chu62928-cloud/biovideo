@@ -578,7 +578,7 @@ def test_architect_model_cli_routes_only_synthesis_and_records_actual_usage(tmp_
 
 
 @pytest.mark.skipif(not Path("/root/autodl-tmp/code2biovideo/env").is_dir(), reason="Requires renderer sandbox host")
-def test_controlled_sdk_exemplar_passes_all_eleven_checks(tmp_path):
+def test_controlled_sdk_exemplar_passes_all_twelve_checks(tmp_path):
     from biology_expert.harness.sdk_exemplar import CONTROLLED_EXEMPLAR_LOGIC, CONTROLLED_EXEMPLAR_MANIFEST
 
     manifest = CONTROLLED_EXEMPLAR_MANIFEST
@@ -586,11 +586,16 @@ def test_controlled_sdk_exemplar_passes_all_eleven_checks(tmp_path):
     out = tmp_path / "all-checks"
     report = evolved_runtime.sandbox_call(source.encode(), "verify", destination=out, primitive_name=manifest["name"])
     assert conformance.conformance_passed(report, require_behavior=True), {k: v for k,v in report["checks"].items() if not v["passed"]}
-    assert len(report["checks"]) == 11
+    assert len(report["checks"]) == 12
     assert report["checks"]["connector_integrity"]["measurements"]
-    assert len(list((out/"behavior_probes").glob("*/scene.mp4"))) == 6
+    assert all(row["passed"] for row in report["checks"]["delayed_onset_gating"]["measurements"])
+    assert len(list((out/"behavior_probes").glob("*/scene.mp4"))) == 7
     assert set(read_primitive_metadata(source)["CAPABILITIES"]) == set(manifest["capabilities"])
     assert not conformance.conformance_passed(successful_report(), require_behavior=True)
+    example = manifest["example_spec"]
+    ir = example | {"archetype":manifest["name"], "colors":example["colors"] | {"connector":"#A8A8A8"}}
+    with pytest.raises(ValueError, match=r"colors.reference \(#A8A8A8\) and colors.connector \(#A8A8A8\).*RGB channel diff >= 60"):
+        evolved_runtime.sandbox_call(source.encode(),"validate",{"ir":ir},primitive_name=manifest["name"])
 
 
 def test_controlled_manifest_does_not_publish_unverified_claims():
@@ -606,3 +611,31 @@ def test_controlled_manifest_does_not_publish_unverified_claims():
     auxiliary_counts = probes["disjoint_color_counts"] | {"#EA7712": 3}
     with pytest.raises(ValueError, match="Exclude connector, rung"):
         normalize_manifest(manifest | {"behavior_probes": probes | {"disjoint_color_counts": auxiliary_counts}})
+
+
+def test_reserved_names_include_archived_and_staging_but_redundancy_excludes_them(tmp_path, monkeypatch):
+    directory = tmp_path/"registry"
+    directory.mkdir()
+    stage(directory)
+    manifest = directory/"registry_manifest.json"
+    contents = json.loads(manifest.read_text())
+    contents["primitives"].append({"name":"prior_shape", "module_file":"prior_shape.py", "status":"archived"})
+    manifest.write_text(json.dumps(contents))
+    gap = tmp_path/"gap.json"
+    gap.write_text(json.dumps({"trigger_topic":"A track changes", "failure_mode":"L1_UNEXPRESSIBLE",
+                               "missing_topology":"Hold, then open"}))
+
+    def ask(purpose, instruction, context):
+        if purpose == "primitive_match":
+            assert NAME not in context["installed"] and "prior_shape" not in context["installed"]
+            return {"decision":"CREATE_NEW","closest":"flow_chain","reason":"Timed motion"}
+        assert NAME in context["reserved_names"] and "prior_shape" in context["reserved_names"]
+        assert "reserved_names" in instruction
+        # Valid model payload with an unoccupied name, using the ordinary assembler.
+        return {"manifest": MANIFEST | {"name":"timed_track_motion"}, "logic_code": LOGIC}
+
+    monkeypatch.setattr(evolution,"sandbox_call",lambda *args,**kwargs: successful_report())
+    result = evolution.evolve_primitive(gap, evolution.PrimitiveArchitect(ask), directory=directory, replaces=NAME)
+    assert result["name"] == "timed_track_motion"
+    assert result["status"] == "staging"
+    assert [row["status"] for row in json.loads(manifest.read_text())["primitives"]] == ["archived","archived","staging"]

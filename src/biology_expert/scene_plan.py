@@ -1143,7 +1143,11 @@ is false, omit that unsupported graphical element or motion from design, entity_
 every visual_state or observable contract. Follow grammar_constraints for topology and motion.
 Move a permitted simplification to captions or condition text and use the frozen facts'
 allowed_simplifications. Preserve essential claims. Flag missing essential capabilities instead of
-promising an unrenderable visual. In audit return REVISE when design or any other field violates a limit.
+promising an unrenderable visual. In audit return REVISE when design or any other field violates a limit. Record that finding as blocking.
+For supports_extra_sprites=false, independently scan geometry in entity_style_guide, every visual_state
+and the observable_contract. Treat even a small separately rendered envelope, detached moving block or
+overlay sprite as a blocker unless the primitive explicitly declares that layer. Remove that visual promise
+from every affected field. Keep the fact in a caption or condition strip using permitted simplifications.
 """
 
 
@@ -1325,6 +1329,39 @@ no dependency is needed."""
     return prompt
 
 
+def visual_limit_blockers(storyboard, plugin_limits):
+    from .harness.visual_limits import explicit_extra_sprite
+
+    def texts(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for key, child in value.items():
+                if key not in {"forbidden_errors", "allowed_simplifications", "claim_ids", "subject_ids"}:
+                    yield from texts(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from texts(child)
+
+    blockers = []
+    for index, shot in enumerate(storyboard["scenes"], 1):
+        plugin = shot.get("archetype")
+        if shot.get("modality_route") != DIAGRAM or plugin_limits.get(plugin, {}).get("supports_extra_sprites") is not False:
+            continue
+        styles = scope_entity_style_guide(shot, storyboard.get("entity_style_guide", []))
+        fields = {"design":shot.get("design"), "entity_style_guide":[e["geometry"] for e in styles],
+                  "visual_state":[state.get("visual_state") for state in shot.get("states", [])],
+                  "observable_contract":shot.get("observable_contract")}
+        sid = shot.get("scene_id", f"scene_{index:02}")
+        for field, value in fields.items():
+            match = next((match for text in texts(value) if (match := explicit_extra_sprite(text))), None)
+            if match:
+                blockers.append(f"{sid} {field}: {plugin} has supports_extra_sprites=false. "
+                                f"Remove the visual promise '{match}' and keep the supported geometry. "
+                                "Explain the context in captions or condition strips using permitted simplifications.")
+    return blockers
+
+
 class CapabilityGap(ValueError):
     def __init__(self, required, available):
         self.details = {"required_capabilities": sorted(required),
@@ -1375,13 +1412,14 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
         else:
             eligible = registry.plugin_names()
         required = frozenset()
+        preferences = frozenset()
         matching = set(eligible)
         selection_context = {"request": task["request"], "capabilities": capabilities,
                              "plugin_support": support, "known_visual_requirements": sorted(VISUAL_CAPABILITIES),
                              "visual_limits": plugin_limits, "known_visual_features": FLAG_KEYS,
                              "render_strategy": task.get("render_strategy", "auto")}
         def selection_problem(reply, choice):
-            nonlocal required, matching
+            nonlocal required, matching, preferences
             requirements = reply.get("required_capabilities", [])
             if (not isinstance(requirements, list)
                     or any(not isinstance(key, str) or key not in VISUAL_CAPABILITIES for key in requirements)):
@@ -1390,11 +1428,11 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
             features = reply.get("required_visual_features", [])
             if not isinstance(features, list) or any(not isinstance(key, str) or key not in FLAG_KEYS for key in features):
                 return "required_visual_features must be a list of known_visual_features."
-            matching = {name for name in registry.compatible_plugins(required, eligible)
-                        if all(plugin_limits[name][feature] for feature in features)}
-            if (required or features) and not matching:
-                raise CapabilityGap(required | set(features), {key: support[key] for key in sorted(eligible)})
-            if (required or features) and choice not in {"observation_then_mechanism", None} and choice not in matching:
+            preferences = frozenset(features)
+            matching = registry.compatible_plugins(required, eligible)
+            if required and not matching:
+                raise CapabilityGap(required, {key: support[key] for key in sorted(eligible)})
+            if required and choice not in {"observation_then_mechanism", None} and choice not in matching:
                 return "Required capabilities need one of these plugins: " + ", ".join(sorted(matching))
             if (selection_context["render_strategy"] != "natural_motion"
                     and choice in ("natural_motion", "observation_then_mechanism")
@@ -1406,12 +1444,13 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
             ask, "lesson_archetype",
             "Return JSON with archetype, explicit_external_macro_observation (boolean), reason, and "
             "required_capabilities (array drawn from known_visual_requirements) and required_visual_features (array drawn from known_visual_features). "
-            "Use the visual limits. Require an extra graphic feature only if the request explicitly depends on it and no schematic simplification covers it. "
-            "List only essential capabilities "
-            "that must coexist to show the core mechanism. Use contact_transfer for actual attachment, "
-            "release and deposition between distinct moving or stationary subjects, not for abstract arrows. "
-            "An aperture in a track itself requires continuous_track and local_opening. "
-            "A new path growing along a source path requires template_guided_growth. "
+            "Use required_capabilities for essential topology. Use required_visual_features only for optional styling, "
+            "including directional arrows in a physical scene. Compare styling only among plugins that already express the mechanism. "
+            "A directed_relation is for a requested abstract edge or signal graph. A physical geometry change needs its own topology even if it could also be summarized by arrows. "
+            "Use contact_transfer for actual attachment, release and deposition between distinct subjects. "
+            "An opening within a continuous track requires continuous_track and local_opening. "
+            "New paths that grow along existing source paths require continuous_track and template_guided_growth "
+            "even when the requested lesson contains several successive phases. "
             "Use an empty array for no additional mechanism requirements. Infer the list even when no plugin "
             "matches it. Do not replace mechanism requirements with a generic external observation. "
             "Use JSON null for several compiled plugins. Set the flag true only for a requested naked-eye external "
@@ -1443,9 +1482,11 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
         if primary:
             chosen = {primary: manifest[primary]}
         else:
-            chosen = {key: value for key, value in manifest.items()
-                      if (mixed_observation and key == "natural_motion")
-                      or (key in compiled_names and key in matching)}
+            ranked = sorted(matching & compiled_names,
+                            key=lambda key: (-sum(plugin_limits[key][flag] for flag in preferences), key))
+            chosen = {key: manifest[key] for key in ranked}
+            if mixed_observation:
+                chosen["natural_motion"] = manifest["natural_motion"]
         if not chosen or (mixed_observation and len(chosen) == 1):
             raise CapabilityGap(required, support)
         selected_route = "observation_then_mechanism" if mixed_observation else primary or "compiled_plugins"
@@ -1705,14 +1746,18 @@ coherent, explain the dependency in replan_reason.""",
         if conflicts:
             audit["decision"] = "REVISE"
             audit["blocker_issues"].extend(conflicts)
+        limit_blockers = visual_limit_blockers(storyboard, plugin_limits)
+        if limit_blockers:
+            audit["decision"] = "REVISE"
+            audit["blocker_issues"].extend(limit_blockers)
         if event:
             event("scene_plan_review", audit["decision"], {"attempt": attempt, "semantic_review_round": semantic_reviews, **quota, **audit})
         if audit["decision"] == "PASS":
             if any(c.get("support") for c in facts["claims"]):
                 attach_evidence_questions(storyboard, facts, ask, event)
             return storyboard | {"review": audit}
-        scoped = repair_scope(raw_audit, storyboard)
-        if conflicts and (scoped or not raw_audit.get("blocker_issues")):
+        scoped = [] if limit_blockers else repair_scope(raw_audit, storyboard)
+        if conflicts and not limit_blockers and (scoped or not raw_audit.get("blocker_issues")):
             for conflict in conflicts:
                 sid = conflict.split(":", 1)[0]
                 scoped.extend((sid, field) for field in ("observable_contract.relations",
