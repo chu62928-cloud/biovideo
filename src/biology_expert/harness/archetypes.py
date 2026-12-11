@@ -6,6 +6,7 @@ from pathlib import Path
 from dataclasses import dataclass, field
 
 from .primitive_module import read_primitive_metadata
+from .visual_limits import legacy_visual_limits, validate_visual_limits, visual_limits
 from .evolved_runtime import DEFAULT_PRIMITIVES, bind_primitive
 from typing import Callable
 
@@ -35,6 +36,7 @@ class ArchetypePlugin:
     fixed_layout: bool = False
     source_sha256: str | None = None
     capabilities: frozenset[str] = field(default_factory=frozenset)
+    visual_limits: dict = field(default_factory=legacy_visual_limits)
 
 
 def gradient_example(mode):
@@ -93,12 +95,18 @@ class ArchetypeRegistry:
         self.register(ArchetypePlugin("flow_chain", "Visible-contour anchors are solved automatically at compile time. Rigid subjects, directed energy, matter, signal or inhibition, hidden/dim edges and timed role labels.",
                                       FLOW_PROMPT, validate_flow, compile_flow, audit_flow,
                                       "Rigid silhouettes identify subjects in any pose. Edges of one semantic type share a color. Visible inherited edges are complete at opening; a moving highlight shows forward transmission except on inhibition edges.",{"inherited":flow}, FLOW_FIELDS, fixed_layout=True,
-                                      capabilities=frozenset({"directed_relation"})))
+                                      capabilities=frozenset({"directed_relation"}),
+                                      visual_limits=visual_limits(5, 5, 5, extras=True, arrows=True, grammar=[
+                                          "Use rigid nodes connected by directed edges. Animate transfers using the edge vocabulary."
+                                      ])))
 
         self.register(ArchetypePlugin(natural_motion.NAME,"One observable natural movement with an independently reviewed opening frame.",
             natural_motion.PROMPT,natural_motion.validate,natural_motion.compile_ir,natural_motion.audit,
             natural_motion.NATURAL_CONTEXT+" "+natural_motion.LOCKED_CAMERA,{"single_movement":natural_motion.EXAMPLE}, natural_motion.ALLOWED_FIELDS,
-            capabilities=frozenset({"external_observation"})))
+            capabilities=frozenset({"external_observation"}),
+            visual_limits=visual_limits(0, 0, 0, translation=True, grammar=[
+                "Plan one externally observable movement in natural footage. Omit programmatic labels, arrows and overlays."
+            ])))
         conventions = {
             hinge_valve_aperture.NAME: hinge_valve_aperture.APERTURE_LIMITS + " Textbook 2D cross-sections only. Preserve mechanism_mode across adjacent shots. Every peripheral dot has a label. For curtain_cover the curtain canvas has two main layers: a fixed central reference circle and a curved cover. Up to three peripheral indicator dots are supported. Plan and assess these layers; an additional nested anatomical background is outside this canvas. At value=0 the cover retains a visible rim 8-10% of the reference height, attached to the top; its leader stays attached. Radial apertures stay concentric; paired pores and paired valve leaflets remain symmetric about the fixed reference.",
             spatial_gradient.NAME: spatial_gradient.MODE_GUIDE + " Fixed regions and barriers show particle redistribution. Use this view to explain transport; structural collapse or moving cell outlines require a separate capability.",
@@ -107,12 +115,22 @@ class ArchetypeRegistry:
             hinge_valve_aperture.NAME: {"aperture_change"},
             spatial_gradient.NAME: {"particle_redistribution", "selective_transport"},
         }
+        limits = {
+            hinge_valve_aperture.NAME: visual_limits(4, 1, 5, grammar=[
+                conventions[hinge_valve_aperture.NAME],
+                "Use geometric aperture or cover movement and supported peripheral cues. Do not add a diagram arrow."
+            ]),
+            spatial_gradient.NAME: visual_limits(3, 2, 5, arrows=True, grammar=[
+                conventions[spatial_gradient.NAME],
+                "Label both fixed compartments and all species. Use an optional barrier and a net-flow arrow only when appropriate to the phase."
+            ]),
+        }
         for module, summary in (
             (hinge_valve_aperture, "2D geometric gating mechanisms only. External skin and hair deformation require natural observation. curtain_cover extends a curved cover down from a persistent upper rim and retracts it over a fixed dome. It does not rotate in 3D. radial_aperture scales a concentric opening in a fixed outer ring. paired_pore opens a central gap between symmetric curved sides. hinged_valve rotates one pair of leaflets inside one straight two-wall channel. Three visible tracers pass through the open gate or reverse above the closed gate. Plan one gate, one pair of walls, and one flow direction per shot."),
             (spatial_gradient, spatial_gradient.MODE_GUIDE),
         ):
             self.register(ArchetypePlugin(module.NAME, summary, module.PROMPT, module.validate, module.compile_ir, module.audit, conventions[module.NAME],examples[module.NAME], module.ALLOWED_FIELDS, fixed_layout=True,
-                                          capabilities=frozenset(abilities[module.NAME])))
+                                          capabilities=frozenset(abilities[module.NAME]), visual_limits=limits[module.NAME]))
 
         self._load_evolved(Path(primitive_dir) if primitive_dir is not None else DEFAULT_PRIMITIVES,
                            os.getenv("BIOVIDEO_INCLUDE_STAGING") == "1" if include_staging is None else include_staging)
@@ -153,6 +171,11 @@ class ArchetypeRegistry:
                 metadata = read_primitive_metadata(source.decode("utf-8"),entry.get("banned_topic_tokens",[]))
                 if metadata["NAME"] != name:
                     raise ValueError("Registered name differs from plugin NAME")
+                if "visual_limits" in entry:
+                    limits = validate_visual_limits(entry["visual_limits"])
+                    if "VISUAL_LIMITS" in metadata and metadata["VISUAL_LIMITS"] != limits:
+                        raise ValueError("Registry visual_limits differ from the hashed module declaration")
+                    metadata["VISUAL_LIMITS"] = limits
                 self.register(bind_primitive(source,metadata))
             except (ValueError, SyntaxError, TypeError, OSError) as exc:
                 logger.warning("Evolved primitive %s refused: %s",name,exc)
@@ -177,5 +200,5 @@ class ArchetypeRegistry:
 
     def capability_manifest(self):
         return {p.name: {"summary": p.capability_summary, "ir_prompt": p.ir_prompt, "visual_conventions":p.visual_conventions,"example_specs":p.example_specs,
-                         "capabilities":sorted(p.capabilities)}
+                         "capabilities":sorted(p.capabilities),"visual_limits":p.visual_limits}
                 for p in self.plugins.values()}

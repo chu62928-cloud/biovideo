@@ -578,7 +578,7 @@ def test_architect_model_cli_routes_only_synthesis_and_records_actual_usage(tmp_
 
 
 @pytest.mark.skipif(not Path("/root/autodl-tmp/code2biovideo/env").is_dir(), reason="Requires renderer sandbox host")
-def test_controlled_sdk_exemplar_passes_all_nine_checks(tmp_path):
+def test_controlled_sdk_exemplar_passes_all_eleven_checks(tmp_path):
     from biology_expert.harness.sdk_exemplar import CONTROLLED_EXEMPLAR_LOGIC, CONTROLLED_EXEMPLAR_MANIFEST
 
     manifest = CONTROLLED_EXEMPLAR_MANIFEST
@@ -586,7 +586,8 @@ def test_controlled_sdk_exemplar_passes_all_nine_checks(tmp_path):
     out = tmp_path / "all-checks"
     report = evolved_runtime.sandbox_call(source.encode(), "verify", destination=out, primitive_name=manifest["name"])
     assert conformance.conformance_passed(report, require_behavior=True), {k: v for k,v in report["checks"].items() if not v["passed"]}
-    assert len(report["checks"]) == 9
+    assert len(report["checks"]) == 11
+    assert report["checks"]["connector_integrity"]["measurements"]
     assert len(list((out/"behavior_probes").glob("*/scene.mp4"))) == 6
     assert set(read_primitive_metadata(source)["CAPABILITIES"]) == set(manifest["capabilities"])
     assert not conformance.conformance_passed(successful_report(), require_behavior=True)

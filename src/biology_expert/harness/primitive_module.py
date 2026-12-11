@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from pprint import pformat
 
 from .behavior_checks import PROBE_NAMES
-from .evolution_gate import (BASE_EXPORTS, EXPORTS, HOST_PRELUDE_CODE, LEGACY_HOST_PRELUDE_CODE,
+from .visual_limits import validate_visual_limits
+from .evolution_gate import (BASE_EXPORTS, BEHAVIOR_EXPORTS, EXPORTS, HOST_PRELUDE_CODE, LEGACY_HOST_PRELUDE_CODE,
                              uses_host_labels, parse_source, prepare_host_logic, validate_logic, words)
 
 MANIFEST_FIELDS = {"name", "summary", "visual_conventions", "prompt", "example_spec"}
@@ -61,6 +62,7 @@ class PrimitiveManifest:
     example_spec: dict
     capabilities: tuple[str, ...] = ()
     behavior_probes: dict | None = None
+    visual_limits: dict | None = None
 
     def exports(self, host_fields=()):
         fields = self.example_spec.keys() - set(host_fields)
@@ -68,6 +70,8 @@ class PrimitiveManifest:
                        PROMPT=self.prompt, EXAMPLE_SPEC=self.example_spec, ALLOWED_FIELDS=tuple(sorted(fields)))
         if self.behavior_probes:
             exports.update(CAPABILITIES=self.capabilities, BEHAVIOR_PROBES=self.behavior_probes)
+        if self.visual_limits is not None:
+            exports["VISUAL_LIMITS"] = self.visual_limits
         return exports
 
 
@@ -86,7 +90,7 @@ def _text(value):
 
 def _normalize_probes(probes, name, example):
     fields = {"product_color", "reference_colors", "disjoint_color_counts", *PROBE_NAMES}
-    if not isinstance(probes, dict) or probes.keys() != fields:
+    if not isinstance(probes, dict) or probes.keys() - {"connector_color"} != fields:
         raise ValueError(f"behavior_probes must contain {sorted(fields)}")
     colors = probes["reference_colors"]
     if not isinstance(colors, (list, tuple)) or not colors or len(colors) > 3:
@@ -102,7 +106,12 @@ def _normalize_probes(probes, name, example):
                          "Exclude connector, rung and decoration colors from both disjoint_color_counts and reference_colors.")
     if counts[palette[0]] != 2 or any(type(n) is not int or not 1 <= n <= 32 for n in counts.values()):
         raise ValueError("Count exactly two product groups and a positive number of groups for each primary reference color.")
-    normalized = {key: probes[key] for key in fields - set(PROBE_NAMES)}
+    normalized = {key: probes[key] for key in probes.keys() - set(PROBE_NAMES)}
+    if "connector_color" in probes:
+        connector = probes["connector_color"]
+        if (not isinstance(connector, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", connector)
+                or connector.upper() in {c.upper() for c in palette}):
+            raise ValueError("behavior_probes.connector_color must be distinct from the primary palette")
     for key, channels in zip(PROBE_NAMES, (0, 1, 2, 2)):
         spec = probes[key]
         if (not isinstance(spec, dict) or not spec.keys() <= example.keys()
@@ -115,7 +124,7 @@ def _normalize_probes(probes, name, example):
 
 def normalize_manifest(raw, banned_topic_tokens=(), registered_names=()):
     extended = MANIFEST_FIELDS | {"behavior_probes", "capabilities"}
-    if not isinstance(raw, dict) or raw.keys() not in (MANIFEST_FIELDS, extended):
+    if not isinstance(raw, dict) or raw.keys() - {"visual_limits"} not in (MANIFEST_FIELDS, extended):
         raise ValueError(f"manifest must contain {sorted(MANIFEST_FIELDS)} with both optional behavior fields")
     name = raw["name"]
     if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{2,47}", name):
@@ -144,7 +153,16 @@ def normalize_manifest(raw, banned_topic_tokens=(), registered_names=()):
         # Only the capabilities actually checked by this profile enter the production registry.
         capabilities = tuple(sorted(tested))
         probes = _normalize_probes(raw["behavior_probes"], name, example)
-    return PrimitiveManifest(name, **text, example_spec=example, capabilities=capabilities, behavior_probes=probes)
+    limits = validate_visual_limits(raw["visual_limits"]) if "visual_limits" in raw else None
+    if limits is not None:
+        specs = [example, *(probes[name] for name in PROBE_NAMES)] if probes else [example]
+        if any(isinstance(spec.get("label_events"), list) and len(spec["label_events"]) > limits["max_managed_labels"]
+               for spec in specs):
+            raise ValueError("Example or behavior probe exceeds visual_limits.max_managed_labels")
+        if probes and (len(probes["reference_colors"]) > limits["max_reference_colors"] or limits["max_output_colors"] < 1):
+            raise ValueError("Behavior probe primary palette exceeds visual_limits color bounds")
+    return PrimitiveManifest(name, **text, example_spec=example, capabilities=capabilities,
+                             behavior_probes=probes, visual_limits=limits)
 
 
 def assemble_primitive_module(manifest, logic_code, *, banned_topic_tokens=(), record_stripped=None):
@@ -183,7 +201,7 @@ def read_primitive_metadata(source, banned_topic_tokens=()):
         if len(node.targets) != 1 or node.targets[0].id in metadata:
             raise ValueError("Use one assignment per exported constant")
         metadata[node.targets[0].id] = ast.literal_eval(node.value)
-    if metadata.keys() not in (BASE_EXPORTS, EXPORTS):
+    if metadata.keys() - {"VISUAL_LIMITS"} not in (BASE_EXPORTS, BASE_EXPORTS | BEHAVIOR_EXPORTS):
         raise ValueError("Missing plugin SDK exports")
     name = metadata["NAME"]
     if (not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{2,63}", name)
@@ -212,5 +230,7 @@ def read_primitive_metadata(source, banned_topic_tokens=()):
         raise ValueError("Invalid EXAMPLE_SPEC archetype or fields")
     if "BEHAVIOR_PROBES" in metadata:
         metadata["BEHAVIOR_PROBES"] = _normalize_probes(metadata["BEHAVIOR_PROBES"], name, example)
+    if "VISUAL_LIMITS" in metadata:
+        metadata["VISUAL_LIMITS"] = validate_visual_limits(metadata["VISUAL_LIMITS"])
     validate_logic(ast.Module(body=logic, type_ignores=[]), banned_topic_tokens, legacy_imports=not prelude)
     return metadata

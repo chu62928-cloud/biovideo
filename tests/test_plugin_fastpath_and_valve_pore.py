@@ -157,13 +157,15 @@ def test_tracer_color_validation(color, reason):
 
 def test_director_auditor_and_registry_agree_on_aperture_limits():
     plugin = ArchetypeRegistry().plugins[hinge.NAME]
-    for prompt in (plugin.visual_conventions, scene_plan.PLUGIN_PLAN_PROMPT, scene_plan.PLUGIN_AUDIT_PROMPT):
-        assert "Do not promise nested organelles" in prompt
-        assert "particle migration across a wall" in prompt
-        assert "macroscopic net-flow arrow" in prompt
-        assert "Do not add an auxiliary dot as a tracer legend" in prompt
-        assert "paired_pore has a dark opening" in prompt
-    assert "return REVISE when design" in scene_plan.PLUGIN_AUDIT_PROMPT
+    grammar = " ".join(plugin.visual_limits["grammar_constraints"])
+    for text in ("Do not promise nested organelles", "particle migration across a wall",
+                 "macroscopic net-flow arrow", "Do not add an auxiliary dot as a tracer legend",
+                 "paired_pore has a dark opening"):
+        assert text in grammar
+    for prompt in (scene_plan.PLUGIN_PLAN_PROMPT, scene_plan.PLUGIN_AUDIT_PROMPT):
+        assert "visual_limits" in prompt
+        assert "return REVISE when design" in prompt
+        assert "paired_pore has a dark opening" not in prompt
 
 
 def test_paired_pore_decoded_endpoints(tmp_path):

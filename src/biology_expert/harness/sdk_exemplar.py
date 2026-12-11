@@ -5,6 +5,12 @@ EXEMPLAR_MANIFEST = {
     "summary": "Colored markers travel on two fixed parallel tracks.",
     "visual_conventions": "Each marker keeps its color. The host places labels in the safe margins.",
     "prompt": "Use exactly two tracks with distinct hex colors and one label event per track.",
+    "visual_limits": {
+        "max_reference_colors": 1, "max_output_colors": 2, "max_managed_labels": 2,
+        "supports_extra_sprites": False, "supports_direction_arrows": False,
+        "supports_independent_object_translation": False,
+        "grammar_constraints": ["Keep two fixed tracks. Move one colored marker along each track."],
+    },
     "example_spec": {
         "tracks": [
             {"id": "upper", "label": "Upper track", "color": "#FF8A35"},
@@ -86,6 +92,7 @@ _CONTROL_SPEC = {
     ],
 }
 _CONTROL_PROBES = {
+    "connector_color": _CONTROL_COLORS["connector"],
     "product_color": _CONTROL_COLORS["output"],
     "reference_colors": [_CONTROL_COLORS["reference"]],
     "disjoint_color_counts": {_CONTROL_COLORS[role]: 2 for role in ("reference", "output")},
@@ -104,6 +111,16 @@ CONTROLLED_EXEMPLAR_MANIFEST = {
     "example_spec":_CONTROL_SPEC,
     "capabilities":_CONTROL_CAPABILITIES,
     "behavior_probes":_CONTROL_PROBES,
+    "visual_limits":{
+        "max_reference_colors":1, "max_output_colors":1, "max_managed_labels":2,
+        "supports_extra_sprites":False, "supports_direction_arrows":False,
+        "supports_independent_object_translation":False,
+        "grammar_constraints":[
+            "Draw two reference tracks in one shared color and grow one or two traces in one shared output color.",
+            "Keep a single active trace on its own track. Preserve paired flanks outside a local opening.",
+            "Use two managed path labels. Explain auxiliary shapes and cues in captions."
+        ],
+    },
 }
 
 CONTROLLED_EXEMPLAR_LOGIC = """def validate_payload(payload):
@@ -163,6 +180,12 @@ def draw_frame(draw, r, t):
             traces.append(trace)
             for x, y in trace[6::42]:
                 draw.line((x,y-12*sign,x,y), fill=spec["colors"]["connector"], width=2)
+
+    # Draw inter-track connectors only where the reference tracks remain paired.
+    for index in range(12, len(paths[0])-12, 28):
+        u = index/520
+        if opening <= .15 or (spec["opening_mode"] == "local" and (u < start or u > end)):
+            draw.line((paths[0][index], paths[1][index]), fill=spec["colors"]["connector"], width=3)
 
     # Paint all secondary connectors before the primary strokes they join.
     for path in paths:

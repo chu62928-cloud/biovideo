@@ -37,7 +37,8 @@ def test_scene_plan_review_is_stateless_across_revisions():
             return proposal(markers[index])
         assert context["mixed_observation"] is False
         assert set(context) == {"mixed_observation", "capability_manifest", "task", "fact_sheet", "current_proposal", "current_generative_scenes",
-                                "max_generative_scenes", "remaining_generative_slots"}
+                                "max_generative_scenes", "remaining_generative_slots", "visual_limits"}
+        assert context["visual_limits"] == {}
         assert context["remaining_generative_slots"] == (
             context["max_generative_scenes"] - context["current_generative_scenes"])
         assert context["current_proposal"]["scenes"][0]["title"] == markers[index]

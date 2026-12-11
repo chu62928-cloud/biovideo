@@ -1,6 +1,7 @@
 """Trusted parameterized raster renderer. The model supplies data only."""
 import re
 import subprocess
+from time import sleep
 
 import cv2
 import numpy as np
@@ -233,13 +234,32 @@ class RasterScene:
 
 class Samples:
     def __init__(self, video):
-        self.cap = cv2.VideoCapture(str(video))
-        self.count = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        path = str(video)
+        for delay in (0, .25, .6, 1.2):
+            if delay:
+                sleep(delay)
+            cap = cv2.VideoCapture(path)
+            usable = False
+            try:
+                if cap.isOpened():
+                    count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+                    ok, first = cap.read()
+                    usable = count > 0 and ok and first is not None and first.shape[:2] == (HEIGHT, WIDTH)
+                    if usable:
+                        self.cap, self.count, self._first = cap, count, first
+                        return
+            finally:
+                if not usable:
+                    cap.release()
+        raise ValueError("Invalid decoded frame: unable to open the video and read its first frame")
 
     def frame(self, t):
-        self.cap.set(cv2.CAP_PROP_POS_FRAMES, round(np.clip(t,0,1)*(self.count-1)))
+        index = round(np.clip(t, 0, 1)*(self.count-1))
+        if index == 0:
+            return self._first.copy()
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, index)
         ok, image = self.cap.read()
-        check(ok and image.shape[:2] == (HEIGHT,WIDTH), "Invalid decoded frame")
+        check(ok and image is not None and image.shape[:2] == (HEIGHT, WIDTH), "Invalid decoded frame")
         return image
 
     def labels(self, registry):

@@ -8,8 +8,9 @@ from ..parametric_scene import RasterScene, Samples
 from ..scene_critic import l0_check
 from .sdk_reference import sdk_error_hint
 from .behavior_checks import (
-    BEHAVIOR_CHECKS, PROBE_NAMES, TIMES, build_stage_roi_mask, counterfactual_control,
-    compare_single_changes, measure, midstate_hold, multi_frame_disjoint_groups, read_probe, substate_absence,
+    BEHAVIOR_CHECKS, LEGACY_BEHAVIOR_CHECKS, PROBE_NAMES, TIMES, build_stage_roi_mask, counterfactual_control,
+    compare_single_changes, connector_integrity, measure, midstate_hold, multi_frame_disjoint_groups,
+    read_probe, single_side_exclusivity, substate_absence,
 )
 
 CHECKS = ("contract", "positive", "frozen", "reversed", "blank")
@@ -30,7 +31,7 @@ def conformance_passed(report, *, require_behavior=False):
     if report.get("passed") is not True or not isinstance(checks, dict):
         return False
     expected = set(CHECKS + BEHAVIOR_CHECKS)
-    allowed = (expected,) if require_behavior else (set(CHECKS), expected)
+    allowed = (expected,) if require_behavior else (set(CHECKS), set(CHECKS + LEGACY_BEHAVIOR_CHECKS), expected)
     return checks.keys() in allowed and all(isinstance(row, dict) and row.get("passed") is True for row in checks.values())
 
 
@@ -179,7 +180,8 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
     products = probes["product_color"]
     references = probes["reference_colors"]
     counts = probes["disjoint_color_counts"]
-    palette = (products, *references)
+    connector = probes.get("connector_color")
+    palette = (products, *references, connector) if connector else (products, *references)
     frames, audits, failures, timings = {}, {}, {}, {}
 
     def render_probe(name, spec):
@@ -242,6 +244,13 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
                                     lambda: multi_frame_disjoint_groups(frames[dual], counts, times=stable_times)),
         BEHAVIOR_CHECKS[3]: evaluate(BEHAVIOR_CHECKS[3], (hold,),
                                     lambda: midstate_hold(frames[hold], counts)),
+        BEHAVIOR_CHECKS[4]: evaluate(BEHAVIOR_CHECKS[4], (single, "reduced_full"),
+                                    lambda: [dict(probe=key, **row) for key in (single, "reduced_full")
+                                             for row in single_side_exclusivity(frames[key], products, references)]),
+        BEHAVIOR_CHECKS[5]: (evaluate(BEHAVIOR_CHECKS[5], (only, single), lambda: connector_integrity(
+            frames[only], frames[single], connector, references, local_window=probes[single].get("local_window")))
+            if connector else dict(check=11, passed=True, applicable=False, elapsed_s=0,
+                                   reason="No connector color was declared")),
     }
 
 

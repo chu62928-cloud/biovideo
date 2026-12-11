@@ -17,6 +17,7 @@ from .evolved_runtime import DEFAULT_PRIMITIVES, SandboxError, sandbox_call
 from .sdk_exemplar import (CONTROLLED_EXEMPLAR_LOGIC, CONTROLLED_EXEMPLAR_MANIFEST,
                            EXEMPLAR_LOGIC_CODE, EXEMPLAR_MANIFEST)
 from .sdk_reference import sdk_signatures
+from .visual_limits import legacy_visual_limits
 
 DEFAULT_MANIFEST = {"version":1,"max_core_plugins":8,"primitives":[]}
 BIOLOGY = {"dna","rna","mrna","trna","rrna","helix","replication","transcription","pollen","bee","stigma",
@@ -141,6 +142,12 @@ Only the affected span opens in local mode. Give each reference and product trac
 stroke thick enough to survive compression (at least 5 pixels). Use identical reference visual style
 in all variants and let each enabled product trace be attached to its reference while outputs on
 different tracks stay separate in every post-onset sample.
+With one output channel, paint the entire output only on its assigned reference side. It must not cross
+the reference midline or form an enclosing box. Declare connector_color separately from all primary colors.
+Render visible connectors between paired references at the beginning of a full separation. Remove them
+after separation. Keep connectors in both flanks outside a local opening through the end of the clip.
+Use the exact top-level field opening_mode in every spec and in logic: full in the separate-only, dual
+and hold probes, local in the single-channel probe. Do not rename it.
 For all raster drawings, compute geometry first. Paint secondary connectors, rungs and dashes
 in a background pass, then paint every continuous primary reference and product stroke on top.
 Do not paint secondary lines over finished primary strokes, even when adding a label guide.
@@ -181,7 +188,12 @@ Never compute label slot coordinates in the plugin. Reserve x=324..956 and y=184
 1280x720 canvas for your mechanism. Filter leader objects out of drawing and audit loops.
 Call compile_scene with the validated payload, scene, folder, ctx, and geometry.
 
-manifest contains name, summary, visual_conventions, prompt and example_spec. Use an abstract snake_case
+manifest contains name, summary, visual_conventions, prompt, example_spec and visual_limits.
+visual_limits contains integer max_reference_colors, max_output_colors and max_managed_labels, boolean
+supports_extra_sprites, supports_direction_arrows and supports_independent_object_translation, and
+grammar_constraints as a list of short generic strings. Only declare controls the actual compiler accepts.
+Do not promise separate colors when tracks or traces share a palette slot, additional shapes or arrows
+when the renderer lacks them, or managed labels for objects the validation does not return. Use an abstract snake_case
 name of 3–48 characters. Describe every business field in prompt and include all top-level business
 fields and label_events in the example. Use the same label target IDs in the example and geometry.
 Use scene["duration"] for seconds and normalized fractions for drawing. Make a simple but
@@ -206,9 +218,10 @@ Example logic_code (send as a string with no wrapping fences):
 
 
 class PrimitiveArchitect:
-    def __init__(self, ask, *, require_behavior=False):
+    def __init__(self, ask, *, require_behavior=False, require_visual_limits=False):
         self.ask = ask
         self.require_behavior = require_behavior
+        self.require_visual_limits = require_visual_limits or require_behavior
 
     def synthesize(self, ticket, match, previous, errors):
         return self.ask("primitive_synthesis",_author_instruction(self.require_behavior),
@@ -241,7 +254,8 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
         log("synthesis_attempt", {"attempt": attempt, "repair_for": repair_for, "stage_repairs": dict(repairs)})
         phase = "manifest"
         try:
-            raw = architect.synthesize(ticket,match,response,feedback)
+            attempt_feedback = feedback | {"repair_round": attempt} if feedback and attempt else feedback
+            raw = architect.synthesize(ticket,match,response,attempt_feedback)
             required = {"manifest", "logic_code"}
             if not isinstance(raw, dict) or not required <= raw.keys():
                 raise ValueError("Expected an object containing manifest and logic_code")
@@ -251,8 +265,12 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
             response = {key:raw[key] for key in ("manifest", "logic_code")}
             manifest = normalize_manifest(response["manifest"],ticket.banned_topic_tokens,
                                           registered_names | registry.plugin_names())
+            if getattr(architect, "require_visual_limits", False) and manifest.visual_limits is None:
+                raise ValueError("Declare explicit visual_limits for the proposed primitive")
             if require_behavior and manifest.behavior_probes is None:
                 raise ValueError("Controlled evolution requires all four behavior probes")
+            if require_behavior and "connector_color" not in manifest.behavior_probes:
+                raise ValueError("Controlled paired-path evolution requires a distinct connector_color for Check 11")
             name = manifest.name
             if (directory/(name+".py")).exists():
                 raise ValueError("Choose a new abstract plugin name to retain the prior artifact")
@@ -284,6 +302,7 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
     directory.mkdir(parents=True,exist_ok=True)
     entry = dict(name=name,module_file=name+".py",sha256=hashlib.sha256(source).hexdigest(),
                  status="staging",created_from_gap=asdict(ticket),banned_topic_tokens=list(ticket.banned_topic_tokens),
+                 visual_limits=manifest.visual_limits or legacy_visual_limits(),
                  generalization_topics=[],telemetry={"uses":0,"l0_pass_rate":None,"l1_pass_rate":None})
     with FileLock(str(directory/"registry_manifest.lock")):
         manifest = _manifest(directory)

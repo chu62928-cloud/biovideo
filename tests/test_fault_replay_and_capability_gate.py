@@ -10,8 +10,9 @@ import pytest
 
 from biology_expert.harness.archetypes import ArchetypeRegistry
 from biology_expert.harness.conformance import (
-    PROBE_NAMES, TIMES, build_stage_roi_mask, compare_single_changes, counterfactual_control, midstate_hold,
-    multi_frame_disjoint_groups, read_probe, substate_absence,
+    PROBE_NAMES, TIMES, build_stage_roi_mask, compare_single_changes, connector_integrity,
+    counterfactual_control, midstate_hold, multi_frame_disjoint_groups, read_probe,
+    single_side_exclusivity, substate_absence,
 )
 from biology_expert.harness.evolved_runtime import DEFAULT_PRIMITIVES, sandbox_call
 from biology_expert.harness.primitive_module import read_primitive_metadata
@@ -236,3 +237,120 @@ def test_fragmented_primary_tracks_report_painter_order():
         "Color #2382F5 is fragmented into 4 segments along one axis; "
         "draw secondary connectors/rungs BEFORE primary tracks so primary strokes stay contiguous."
     )
+
+
+def test_plugin_visual_limits_bind_plan_validation_and_audit(tmp_path, monkeypatch):
+    from biology_expert.harness import archetypes
+    from biology_expert.harness.visual_limits import visual_limits
+    from test_primitive_evolution import NAME, stage
+    from test_scope_calibration import FACTS, TASK, proposal
+
+    directory = tmp_path/"primitives"
+    directory.mkdir()
+    stage(directory, "core")
+    limits = visual_limits(1, 1, 1, grammar=["Use a one-hue fixed reference with a moving trace."])
+    manifest = directory/"registry_manifest.json"
+    contents = json.loads(manifest.read_text())
+    contents["primitives"][0]["visual_limits"] = limits
+    manifest.write_text(json.dumps(contents))
+    monkeypatch.setattr(archetypes, "DEFAULT_PRIMITIVES", directory)
+    board = proposal()
+    for shot in board["scenes"]:
+        shot["archetype"] = NAME
+        shot["diagram_labels"] = ["Reference", "Trace"]
+        shot.pop("unsupported_reason", None)
+
+    calls = []
+
+    def ask(purpose, prompt, context):
+        calls.append(purpose)
+        assert context["visual_limits"][NAME] == limits
+        if purpose == "lesson_archetype":
+            return {"archetype": NAME}
+        if purpose == "scene_plan":
+            assert "max_managed_labels" in prompt
+            return board
+        if purpose == "scene_plan_structure_repair":
+            errors = context["feedback"]["errors"]
+            assert all(e["field"] == "diagram_labels" and "at most 1" in e["expected"] for e in errors)
+            return {"edits": [{"scene_id": sid, "field": field, "value": ["Reference and Trace"]}
+                              for sid, field in context["allowed_fields"]]}
+        assert purpose == "scene_plan_review"
+        assert "supports_extra_sprites" in prompt
+        assert all(len(shot["diagram_labels"]) == 1 for shot in context["current_proposal"]["scenes"])
+        return {"decision": "PASS", "blocker_issues": []}
+
+    plan(TASK | {"engine":"v6"}, FACTS, ask)
+    assert calls == ["lesson_archetype","scene_plan","scene_plan_structure_repair","scene_plan_review"]
+
+
+def _probe_frames(*, loop=False, drop_flanks=False, separate=False):
+    reference, output, connector = "#AAAAAA", "#2288FF", "#667777"
+    frames = {}
+    for t in TIMES:
+        roi = np.ones((160, 240), dtype=bool)
+        ref, product, links = [np.zeros_like(roi) for _ in range(3)]
+        ref[38:43, 20:220] = ref[117:122, 20:220] = True
+        product[47:51, 30:200] = not separate
+        if loop and t >= .25:
+            product[110:114, 30:200] = True
+            product[47:114, 30:34] = product[47:114, 196:200] = True
+        if (not separate or t == .05) and not (drop_flanks and t == .95):
+            links[43:117, 28:30] = links[43:117, 208:210] = True
+        frames[t] = None, roi, {reference:ref, output:product, connector:links}
+    return frames
+
+
+def test_single_side_exclusivity_rejects_cross_track_loop():
+    args = ("#2288FF", ("#AAAAAA",))
+    assert all(row["passed"] for row in single_side_exclusivity(_probe_frames(), *args))
+    rows = single_side_exclusivity(_probe_frames(loop=True), *args)
+    assert all(not row["passed"] and min(row["lower_px"],row["upper_px"]) > 15 for row in rows)
+
+
+def test_connector_integrity_rejects_missing_final_flanks():
+    only = _probe_frames(separate=True)
+    args = ("#667777", ("#AAAAAA",))
+    assert all(row["passed"] for row in connector_integrity(only, _probe_frames(), *args, local_window=(.2,.8)))
+    bad = connector_integrity(only, _probe_frames(drop_flanks=True), *args, local_window=(.2,.8))
+    assert [row["t"] for row in bad if not row["passed"]] == [.95]
+
+
+@pytest.mark.parametrize("failures,opens,success",[(1,False,True),(1,True,True),(4,False,False),(4,True,False)])
+def test_samples_retries_without_leaking_capture(monkeypatch, failures, opens, success):
+    from biology_expert import parametric_scene as raster
+
+    opened = []
+    delays = []
+    class Capture:
+        def __init__(self, _):
+            self.bad = len(opened) < failures
+            self.releases = 0
+            opened.append(self)
+
+        def isOpened(self):
+            return not self.bad or opens
+
+        def get(self, _):
+            return 2
+
+        def read(self):
+            return (False,None) if self.bad else (True,np.zeros((720,1280,3), np.uint8))
+
+        def release(self):
+            self.releases += 1
+
+    monkeypatch.setattr(raster.cv2, "VideoCapture", Capture)
+    monkeypatch.setattr(raster, "sleep", delays.append)
+    if success:
+        samples = raster.Samples("unavailable-before-retry.mp4")
+        try:
+            assert samples.count == 2 and samples.frame(0).shape == (720,1280,3)
+        finally:
+            samples.cap.release()
+    else:
+        with pytest.raises(ValueError, match="Invalid decoded frame"):
+            raster.Samples("damaged.mp4")
+    assert len(opened) == (2 if success else 4)
+    assert [cap.releases for cap in opened] == [1]*len(opened)
+    assert delays == ([.25] if success else [.25,.6,1.2])

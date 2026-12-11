@@ -29,7 +29,7 @@ def main():
     parser.add_argument("--sealed-terms-file", type=Path,
                         help="Keep listed holdout terms out of all model requests")
     parser.add_argument("--require-behavior", action="store_true",
-                        help="Require staged controllable paths to pass all nine host checks")
+                        help="Require staged controllable paths to pass all eleven host checks")
     parser.add_argument("--architect-model", default=os.environ.get("DEEPSEEK_ARCHITECT_MODEL") or "deepseek-v4-pro",
                         help="DeepSeek model for offline synthesis and repair")
     args = parser.parse_args()
@@ -39,7 +39,7 @@ def main():
         args.out.mkdir(parents=True,exist_ok=False)
         models = PhaseModels(args.out,limit=TOTAL_REPAIR_LIMIT + 2)
         sealed = [term.strip() for term in args.sealed_terms_file.read_text().splitlines() if term.strip()] if args.sealed_terms_file else []
-        seal = (re.compile(r"\b(?:" + "|".join(re.escape(term) for term in sealed) + r")\b", re.I)
+        seal = (re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(re.escape(term) for term in sealed) + r")(?![A-Za-z0-9])", re.I)
                 if sealed else None)
 
         def record(event, payload):
@@ -63,7 +63,8 @@ def main():
                                              "reasoning_tokens", "output_tokens", "answer_tokens") if key in row}})
 
         try:
-            result = evolve_primitive(args.gap,PrimitiveArchitect(ask, require_behavior=args.require_behavior),
+            result = evolve_primitive(args.gap,PrimitiveArchitect(ask, require_behavior=args.require_behavior,
+                                                                 require_visual_limits=True),
                                      topic=args.topic,log=record,
                                      feedback=args.feedback.read_text()[:12000] if args.feedback else None,
                                      replaces=args.replaces,verification_dir=args.out/"conformance")

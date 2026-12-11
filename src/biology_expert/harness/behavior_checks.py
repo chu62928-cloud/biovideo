@@ -7,7 +7,8 @@ import numpy as np
 from ..overlay_composer import ZONES
 from ..parametric_scene import Samples
 
-BEHAVIOR_CHECKS = ("substate_absence", "counterfactual_control", "multi_frame_disjoint_groups", "midstate_hold")
+LEGACY_BEHAVIOR_CHECKS = ("substate_absence", "counterfactual_control", "multi_frame_disjoint_groups", "midstate_hold")
+BEHAVIOR_CHECKS = (*LEGACY_BEHAVIOR_CHECKS, "single_side_exclusivity", "connector_integrity")
 TIMES = (.05, .25, .50, .75, .95)
 PROBE_NAMES = ("separate_only_spec", "single_channel_local_spec", "dual_channel_full_spec", "hold_completed_spec")
 
@@ -181,6 +182,57 @@ def midstate_hold(frames, counts):
         ]
     return groups + [dict(stage_similarity=min(similarity), foreground_iou=ious,
                           passed=min(similarity) >= .995 and all(min(v) >= .9 for v in ious.values()))]
+
+
+def single_side_exclusivity(frames, product, references):
+    rows = []
+    for t in TIMES[1:]:
+        masks = frames[t][2]
+        reference = np.logical_or.reduce([masks[color] for color in references])
+        reference_y = np.where(reference)[0]
+        product_y = np.where(masks[product])[0]
+        if reference_y.size < 60:
+            rows.append(dict(t=t, passed=False, diagnostic="The primary reference tracks must be visible."))
+            continue
+        # The midpoint of the outer reference edges remains defined when a local opening joins the flanks.
+        mid = (int(reference_y.min()) + int(reference_y.max())) / 2
+        upper = int(np.count_nonzero(product_y < mid))
+        lower = int(np.count_nonzero(product_y > mid))
+        passed = min(upper, lower) <= 15 and max(upper, lower) >= 100
+        row = dict(t=t, y_mid=mid, upper_px=upper, lower_px=lower, passed=passed)
+        if not passed:
+            row["diagnostic"] = "Draw at least 100 product pixels on one template side and at most 15 on the opposite side. Remove bridging strokes and loops."
+        rows.append(row)
+    return rows
+
+
+def connector_integrity(only, local, color, references, *, local_window=None):
+    start = _count(only[.05], color)
+    end = _count(only[.95], color)
+    rows = [dict(probe="separate_only_spec", initial_px=start, final_px=end, passed=start >= 40 and end <= start*.5)]
+    for t in TIMES[1:]:
+        frame = local[t]
+        count = _count(frame, color)
+        row = dict(probe="single_channel_local_spec", t=t, pixels=count, passed=count >= 40)
+        if (isinstance(local_window, (list, tuple)) and len(local_window) == 2
+                and all(type(v) in (int, float) for v in local_window)
+                and 0 < local_window[0] < local_window[1] < 1):
+            ref = np.logical_or.reduce([frame[2][key] for key in references])
+            xs = np.where(ref)[1]
+            if xs.size:
+                lo, hi = int(xs.min()), int(xs.max())
+                left, right = (round(lo + (hi-lo)*v) for v in local_window)
+                connector = frame[2][color]
+                left_px = int(np.count_nonzero(connector[:,:left]))
+                right_px = int(np.count_nonzero(connector[:,right:]))
+                row.update(left_flank_px=left_px, right_flank_px=right_px,
+                           passed=row["passed"] and min(left_px,right_px) >= 10)
+        rows.append(row)
+    for row in rows:
+        if not row["passed"]:
+            row["diagnostic"] = ("Keep visible connectors on both flanks of the local opening, including the last sample. "
+                                 "Draw the initially paired full tracks with connectors and remove most connectors after separation.")
+    return rows
 
 
 def measure(operation):

@@ -58,9 +58,13 @@ def test_null_primary_uses_pure_plugin_planner_and_auditor():
 def test_audit_explains_normalized_diagrams_and_compiler_fields():
     prompt = scene_plan.PLUGIN_AUDIT_PROMPT
     for rule in ("Never return REVISE because continuity_from_scene_id is null on a compiled diagram",
-                 "Never request selective_membrane as an archetype",
+                 "Follow grammar_constraints for topology and motion",
                  "Never require show_arrow or arrow_scale as structured storyboard state fields"):
         assert rule in prompt
+    from biology_expert.harness.archetypes import ArchetypeRegistry
+    limits = ArchetypeRegistry().capability_manifest()["spatial_gradient"]["visual_limits"]
+    assert 'The archetype is always "spatial_gradient".' in limits["grammar_constraints"][0]
+    assert "field_mode values" in limits["grammar_constraints"][0]
 
 
 @pytest.mark.parametrize("scope_repair", [False, True])

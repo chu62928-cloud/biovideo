@@ -112,6 +112,7 @@ class SandboxedRasterScene(RasterScene):
 
 def bind_primitive(source, metadata):
     from .archetypes import ArchetypePlugin
+    from .visual_limits import legacy_visual_limits
 
     def validate(ir):
         return sandbox_call(source, "validate", {"ir":ir})
@@ -126,8 +127,12 @@ def bind_primitive(source, metadata):
     from .behavior_checks import PROBE_NAMES
     probes = metadata.get("BEHAVIOR_PROBES", {})
     examples = {"default": metadata["EXAMPLE_SPEC"]} | {key: probes[key] for key in PROBE_NAMES if key in probes}
+    demonstrated_labels = max((len(events) for spec in examples.values()
+                               if isinstance(events := spec.get("label_events"), list)), default=0)
+    limits = metadata.get("VISUAL_LIMITS") or legacy_visual_limits(demonstrated_labels or 5)
     return ArchetypePlugin(metadata["NAME"],metadata["SUMMARY"],metadata["PROMPT"],
                            validate,compile_ir,audit,metadata["VISUAL_CONVENTIONS"],
                            examples,frozenset(metadata["ALLOWED_FIELDS"]),
                            fixed_layout=True, source_sha256=hashlib.sha256(source).hexdigest(),
-                           capabilities=frozenset(metadata.get("CAPABILITIES", ())))
+                           capabilities=frozenset(metadata.get("CAPABILITIES", ())),
+                           visual_limits=limits)
