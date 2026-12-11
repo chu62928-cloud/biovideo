@@ -38,6 +38,16 @@ class ArchetypePlugin:
     capabilities: frozenset[str] = field(default_factory=frozenset)
     visual_limits: dict = field(default_factory=legacy_visual_limits)
 
+    def draft_schema(self):
+        if self.source_sha256 is None:
+            return None
+        example = {key: value for key, value in self.example_specs["default"].items() if key != "archetype"}
+        fields = (self.allowed_fields or frozenset()) | example.keys()
+        return {
+            "allowed_top_level_keys": sorted(fields - {"archetype"}),
+            "example_spec_json": json.dumps(example, ensure_ascii=False, separators=(",", ":")),
+        }
+
 
 def gradient_example(mode):
     exchange = mode=="equilibrium_exchange"

@@ -180,7 +180,8 @@ def dispatch(lesson,board,facts):
     from ..preflight import preflight_env_check
     preflight_env_check(root, lesson.task)
     services = LessonServices(lesson,facts)
-    modules = [Path(__file__).with_name("archetypes.py"), *[Path(__file__).parents[1]/name for name in
+    modules = [*[Path(__file__).with_name(name) for name in ("archetypes.py","tools.py","producer_agent.py")],
+               *[Path(__file__).parents[1]/name for name in
                ("natural_motion.py","wan_visual_engine.py","visual_spec.py","flow_chain.py","flow_scene.py","rigid_sprite.py","overlay_composer.py","parametric_scene.py","hinge_valve_aperture.py","spatial_gradient.py","flow_audit.py","scene_critic.py")]]
     evolved = {plugin.name:plugin.source_sha256 for plugin in registry.plugins.values() if plugin.source_sha256}
     if evolved:

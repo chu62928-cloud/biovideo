@@ -6,14 +6,24 @@ from pathlib import Path
 from jsonschema import validate
 
 from ..flow_chain import LayoutConflict
+from ..scene_plan import locked_layer_palette
 from ..state import digest
-from ..v6_state import load
 
 
-PALETTE = ("#CBD5E1", "#94A3B8", "#334155", "#2588EB", "#22C55E", "#F59E0B",
-           "#E11D48", "#A855F7", "#FDE047", "#67E8F9", "#FB7185", "#D8B4FE")
+PALETTE = ("#CBD5E1", "#94A3B8", "#334155", "#E2E8F0", "#1E293B", "#22C55E", "#F59E0B",
+           "#E11D48", "#2588EB", "#A855F7", "#FDE047", "#67E8F9", "#FB7185", "#D8B4FE")
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 COLOR_CONTRAST_ERROR = re.compile(r"must be distinct|rgb channel diff|colou?r (?:contrast|separation)", re.I)
+COLOR_FIELD = re.compile(r"\bcolors\.([\w-]+)")
+DRAFT_STRUCTURE_ERROR = re.compile(r"missing=|extra=|requires two fractions|\bexpected\b|\brequires?\b|\bmust be\b", re.I)
+AUXILIARY_ROLES = {"connector", "auxiliary", "grid", "divider", "guide", "accent"}
+PRIMARY_ROLES = {"reference", "output", "primary", "main"}
+SCHEMA_ANCHOR_RULE = (
+    "Use ONLY these exact keys and value types; do not invent extra keys. "
+    "Submit them inside update_scene_spec.spec. The host binds archetype. "
+    "Read state_windows and event_windows as tool feedback. Put timing values in the schema's own fields. "
+)
+
 
 HANDOFF_RULES = (
     "For a same-primitive cut use previous_scene_handoff. Start each carried state at its prior terminal value. "
@@ -53,7 +63,68 @@ def _rgb(value):
     return None
 
 
-def validate_draft(plugin, ir):
+def _rgb_distance(left, right):
+    return max(abs(a-b) for a,b in zip(left, right))
+
+
+def _contrasting_colors(used):
+    canvas = _rgb("#080D15")
+    for color in PALETTE:
+        rgb = _rgb(color)
+        if _rgb_distance(rgb, canvas) >= 45 and all(_rgb_distance(rgb, other) >= 80 for other in used):
+            yield color
+
+
+def _locked_color_keys(colors, palette):
+    if isinstance(palette, dict):
+        names = set(palette)
+        unnamed_rgb = {_rgb(value) for key, value in palette.items() if key not in colors}
+    else:
+        names, unnamed_rgb = set(), set()
+        for row in palette:
+            if isinstance(row, str):
+                if row in colors:
+                    names.add(row)
+                else:
+                    unnamed_rgb.add(_rgb(row))
+            elif isinstance(row, dict):
+                key = row.get("key", row.get("entity_name"))
+                if isinstance(key, str) and key in colors:
+                    names.add(key)
+                else:
+                    unnamed_rgb.add(_rgb(row.get("color")))
+    unnamed_rgb.discard(None)
+    return {key for key, value in colors.items() if key in names or _rgb(value) in unnamed_rgb}
+
+
+def _repair_palette(colors, error, palette):
+    rgb_values = {key: rgb for key, value in colors.items() if (rgb := _rgb(value)) is not None}
+    conflict_keys = set()
+    for line in str(error).splitlines():
+        if COLOR_CONTRAST_ERROR.search(line):
+            conflict_keys.update(COLOR_FIELD.findall(line))
+    if not conflict_keys:
+        for left, left_rgb in rgb_values.items():
+            conflict_keys.update(key for key, rgb in rgb_values.items()
+                                 if left != key and _rgb_distance(left_rgb, rgb) < 65)
+
+    locked = _locked_color_keys(colors, palette)
+    auxiliary, unlocked = [], []
+    for key in sorted((conflict_keys & rgb_values.keys()) - locked):
+        role = set(re.split(r"[_-]", key.casefold()))
+        if role & AUXILIARY_ROLES:
+            auxiliary.append(key)
+        elif locked and not role & PRIMARY_ROLES:
+            unlocked.append(key)
+    for key in auxiliary + unlocked:
+        used = [rgb for other, rgb in rgb_values.items() if other != key]
+        replacement = next(_contrasting_colors(used), None)
+        if replacement and replacement != colors[key]:
+            return key, replacement
+    return None
+
+
+def validate_draft(plugin, ir, *, locked_palette=(), auto_adjusted_colors=None):
     errors = []
     for key, initial_and_final in ir.items():
         if key.endswith("_window") or not _numeric_pair(initial_and_final):
@@ -67,24 +138,49 @@ def validate_draft(plugin, ir):
             )
     if errors:
         raise ValueError("\n".join(errors))
-    try:
-        return plugin.validate(ir)
-    except ValueError as error:
-        colors = ir.get("colors")
-        if not isinstance(colors, dict) or not COLOR_CONTRAST_ERROR.search(str(error)):
-            raise
+    original = ir
+    adjustments = {}
+    first_error = last_error = None
+    for attempt in range(3):
+        try:
+            validated = plugin.validate(ir)
+        except ValueError as error:
+            last_error = error
+            if first_error is None:
+                first_error = error
+            colors = ir.get("colors")
+            if attempt == 2 or not isinstance(colors, dict) or not COLOR_CONTRAST_ERROR.search(str(error)):
+                break
+            repair = _repair_palette(colors, error, locked_palette)
+            if repair is None:
+                break
+            key, replacement = repair
+            adjustments[key] = {"from":original["colors"][key], "to":replacement}
+            ir = ir | {"colors": colors | {key:replacement}}
+        else:
+            if auto_adjusted_colors is not None:
+                auto_adjusted_colors.update(adjustments)
+            return validated
+
+    message = str(first_error)
+    if first_error is not last_error and str(last_error) != message:
+        message += "\nValidation after the auxiliary color adjustment also reported:\n" + str(last_error)
+    colors = original.get("colors")
+    if isinstance(colors, dict) and COLOR_CONTRAST_ERROR.search(message):
         used = [rgb for value in colors.values() if (rgb := _rgb(value)) is not None]
-        if not used:
-            raise
-        options = []
-        for color in PALETTE:
-            rgb = _rgb(color)
-            if all(max(abs(a-b) for a, b in zip(rgb, other)) >= 80 for other in used):
-                options.append(color)
-        if not options:
-            raise
-        raise ValueError(f"{error}\nSuggested high-contrast replacement hex values "
-                         f"(RGB diff >= 80 against current colors): {json.dumps(options[:3])}") from error
+        if used:
+            options = list(_contrasting_colors(used))[:3]
+            if options:
+                message += ("\nSuggested high-contrast replacement hex values "
+                            f"(RGB diff >= 80 against current colors): {json.dumps(options)}")
+    if DRAFT_STRUCTURE_ERROR.search(message):
+        anchor = plugin.draft_schema() if hasattr(plugin, "draft_schema") else None
+        if anchor is not None:
+            message += ("\nAllowed top-level spec keys: " + json.dumps(anchor["allowed_top_level_keys"])
+                        + "\nExample spec (JSON): " + anchor["example_spec_json"])
+    if message == str(first_error):
+        raise first_error
+    raise ValueError(message) from first_error
 
 
 def schema(**fields):
@@ -123,6 +219,10 @@ RESULTS = {
         "additionalProperties":False},
     "escalate_to_director": schema(ok={"const":True},contract={"type":"object"}),
     "declare_gap_and_stop": schema(ok={"const":True}),
+}
+RESULTS["update_scene_spec"]["properties"]["auto_adjusted_colors"] = {
+    "type":"object",
+    "additionalProperties":schema(**{"from":TEXT,"to":TEXT}),
 }
 
 
@@ -188,7 +288,15 @@ class SceneTools:
                 raise ValueError("Conflicting archetypes in tool arguments and spec")
             spec = spec | {"archetype": archetype}
         stripped = sorted((spec.keys() & ENVELOPE_KEYS) - plugin.allowed_fields) if plugin.allowed_fields is not None else []
-        draft = {"archetype":archetype,"spec":validate_draft(plugin, {k:v for k,v in spec.items() if k not in stripped})}
+        full_contract = json.loads(self.ledger.scene(sid)["contract"])
+        palette = full_contract.get("locked_layer_palette")
+        if palette is None:
+            guide = full_contract.get("entity_style_guide", [])
+            palette = locked_layer_palette(full_contract, guide)
+        adjusted = {}
+        valid = validate_draft(plugin, {k:v for k,v in spec.items() if k not in stripped},
+                               locked_palette=palette, auto_adjusted_colors=adjusted)
+        draft = {"archetype":archetype,"spec":valid}
         self._draft_change(sid,"draft",draft)
         fp = self.runner.fingerprint(sid)
         state_windows = [{k:state[k] for k in ("state_id","start_frac","end_frac") if k in state}
@@ -202,7 +310,8 @@ class SceneTools:
                 event_windows.append({"event":f"{group}[{index}]"} | {
                     k:row[k] for k in ("id","from","to","node_id","target_id","start_frac","end_frac") if k in row})
         return {"ok":True,"candidate_fingerprint":fp,"previously_rejected":self.ledger.is_rejected_fingerprint(sid,fp),
-                "state_windows":state_windows,"event_windows":event_windows,"stripped_envelope_keys":stripped}
+                "state_windows":state_windows,"event_windows":event_windows,"stripped_envelope_keys":stripped} | (
+                    {"auto_adjusted_colors":adjusted} if adjusted else {})
 
     def render_and_check_l0(self,sid):
         fp = self.runner.fingerprint(sid)

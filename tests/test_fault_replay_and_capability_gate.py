@@ -530,3 +530,120 @@ def test_visual_limits_ignore_negative_lists_and_still_block_affirmative_promise
     assert explicit_object_translation("Keep a fixed opening rather than a sliding window.") is None
     assert explicit_extra_sprite("No arrows, then draw a detached sprite.") == "detached sprite"
     assert explicit_object_translation("Keep the tracks fixed, but show a sliding window.") == "sliding window"
+
+
+@pytest.fixture
+def evolved_draft_host(tmp_path):
+    from test_harness_loop import Fixture
+    from biology_expert.v6_state import save
+
+    host = Fixture(tmp_path)
+    host.registry = ArchetypeRegistry(include_staging=True)
+    name = "paired_window_tracks"
+    host.plugin = host.registry.plugins[name]
+    host.colors = {"reference":"#7A8CA3","output":"#2E7DD1","connector":"#526370"}
+    save(tmp_path/"storyboard.json", {"scenes":[{"scene_id":"a", "archetype":name,
+        "locked_layer_palette":[{"entity_name":"Reference","color":"#7A8CA3"},
+                               {"entity_name":"Output","color":"#2E7DD1"}]}]})
+    host.restart()
+    return host
+
+
+def test_evolved_auxiliary_color_is_repaired_and_logged(evolved_draft_host):
+    host = evolved_draft_host
+    spec = host.plugin.example_specs["default"] | {"colors":host.colors}
+    result = host.tool("a", "update_scene_spec", archetype=host.plugin.name, spec=spec)
+
+    assert result["ok"], result
+    repair = result["auto_adjusted_colors"]
+    assert repair == {"connector":{"from":"#526370","to":"#CBD5E1"}}
+    saved = host.runner.inspect("a")["draft"]["spec"]
+    assert saved["colors"] == host.colors | {"connector":"#CBD5E1"}
+    assert spec["colors"]["connector"] == "#526370"
+    rgb = bytes.fromhex(repair["connector"]["to"][1:])
+    assert max(abs(a-b) for a,b in zip(rgb, bytes.fromhex("080D15"))) >= 45
+    for color in ("#7A8CA3", "#2E7DD1"):
+        assert max(abs(a-b) for a,b in zip(rgb, bytes.fromhex(color[1:]))) >= 80
+    logged = host.runner.ledger.db.execute("SELECT result_json FROM tool_invocations").fetchone()[0]
+    assert json.loads(logged)["auto_adjusted_colors"] == repair
+
+
+@pytest.mark.parametrize("extra, expected", [
+    ({"state_windows":[]}, "missing=[], extra=['state_windows']"),
+    ({"growth":[0.0, 0.5, 1.0]}, "growth requires two fractions"),
+])
+def test_evolved_schema_feedback_preserves_validation_message(evolved_draft_host, extra, expected):
+    host = evolved_draft_host
+    spec = host.plugin.example_specs["default"] | extra
+    result = host.tool("a", "update_scene_spec", archetype=host.plugin.name, spec=spec)
+    assert result["ok"] is False
+    text = result["error"]
+    assert expected in text
+    original, keys, example = text.rsplit("\n", 2)
+    assert expected in original
+    assert json.loads(keys.removeprefix("Allowed top-level spec keys: ")) == sorted(host.plugin.example_specs["default"].keys() - {"archetype"})
+    payload = json.loads(example.removeprefix("Example spec (JSON): "))
+    assert payload["opening"] == [0.0, 1.0] and payload["growth"] == [0.0, 1.0]
+    assert payload["opening_window"] == [0, .9] and payload["growth_window"] == [0, 1]
+    assert payload["label_events"] and "archetype" not in payload and "state_windows" not in payload
+    assert not host.runner.inspect("a")["draft"]
+
+
+def test_evolved_primary_color_collision_is_preserved(evolved_draft_host):
+    host = evolved_draft_host
+    colors = {"reference":"#7A8CA3","output":"#7A8CA3","connector":"#F59E0B"}
+    spec = host.plugin.example_specs["default"] | {"colors":colors}
+    result = host.tool("a", "update_scene_spec", archetype=host.plugin.name, spec=spec)
+    assert result["ok"] is False
+    assert "colors.reference (#7A8CA3) and colors.output (#7A8CA3) must be distinct (RGB channel diff >= 60)" in result["error"]
+    assert "Suggested high-contrast replacement hex values" in result["error"]
+    assert not host.runner.inspect("a")["draft"]
+
+
+def test_evolved_producer_first_prompt_anchors_schema(evolved_draft_host, monkeypatch):
+    host = evolved_draft_host
+    name = host.plugin.name
+    calls = []
+
+    def ask(purpose, prompt, context, sid):
+        assert "Use ONLY these exact keys and value types; do not invent extra keys." in prompt
+        anchor = context["spec_schema"]
+        assert anchor["allowed_top_level_keys"] == sorted(host.plugin.example_specs["default"].keys() - {"archetype"})
+        assert "label_events" in anchor["allowed_top_level_keys"]
+        assert json.loads(anchor["example_spec_json"]) == {
+            key:value for key,value in host.plugin.example_specs["default"].items() if key!="archetype"
+        }
+        calls.append(purpose)
+        return {"tool":"declare_gap_and_stop","arguments":{"scene_id":sid,
+                "missing_capability":"test stub","evidence":"no production"}}
+
+    monkeypatch.setattr(host,"ask",ask)
+    assert host.runner.inspect("a")["contract"]["archetype"] == name
+    host.runner.producer.run(host.runner,"a")
+    assert calls == ["scene_producer"]
+
+
+def test_failed_color_adjustment_keeps_every_original_error(evolved_draft_host):
+    from dataclasses import replace
+    from biology_expert.harness.tools import validate_draft
+
+    host = evolved_draft_host
+    spec = host.plugin.example_specs["default"] | {"colors":host.colors,"growth":[0]}
+    bad_growth = "1. growth requires two fractions"
+    bad_color = "2. colors.reference (#7A8CA3) and colors.connector (#526370) must be distinct (RGB channel diff >= 60)"
+    attempts = []
+
+    def validate_candidate(ir):
+        attempts.append(ir["colors"]["connector"])
+        if ir["colors"]["connector"] == "#526370":
+            raise ValueError(f"{bad_growth}\n{bad_color}")
+        raise ValueError(bad_growth)
+
+    adjustments = {}
+    with pytest.raises(ValueError) as failure:
+        validate_draft(replace(host.plugin, validate=validate_candidate), spec, auto_adjusted_colors=adjustments)
+    assert str(failure.value).startswith(f"{bad_growth}\n{bad_color}\n")
+    assert "Suggested high-contrast replacement hex values" in str(failure.value)
+    assert "Example spec (JSON)" in str(failure.value)
+    assert attempts == ["#526370","#CBD5E1"]
+    assert adjustments == {} and spec["colors"]["connector"] == "#526370"
