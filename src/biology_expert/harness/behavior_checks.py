@@ -1,4 +1,5 @@
 """Host measurements of declared behavior on decoded scene frames."""
+from math import ceil, floor
 from time import monotonic
 
 import cv2
@@ -8,7 +9,9 @@ from ..overlay_composer import ZONES
 from ..parametric_scene import Samples
 
 LEGACY_BEHAVIOR_CHECKS = ("substate_absence", "counterfactual_control", "multi_frame_disjoint_groups", "midstate_hold")
-BEHAVIOR_CHECKS = (*LEGACY_BEHAVIOR_CHECKS, "single_side_exclusivity", "connector_integrity", "delayed_onset_gating")
+LOCAL_OUTPUT_CHECK = "local_output_confinement"
+BEHAVIOR_CHECKS = (*LEGACY_BEHAVIOR_CHECKS, "single_side_exclusivity", "connector_integrity",
+                   "delayed_onset_gating", LOCAL_OUTPUT_CHECK)
 TIMES = (.05, .25, .50, .75, .95)
 DELAYED_PROBE = "delayed_onset_spec"
 DELAYED_TIMES = (.05, .35, .95)
@@ -221,9 +224,7 @@ def connector_integrity(only, local, color, references, *, local_window=None):
         frame = local[t]
         count = _count(frame, color)
         row = dict(probe="single_channel_local_spec", t=t, pixels=count, passed=count >= 40)
-        if (isinstance(local_window, (list, tuple)) and len(local_window) == 2
-                and all(type(v) in (int, float) for v in local_window)
-                and 0 < local_window[0] < local_window[1] < 1):
+        if valid_local_window(local_window):
             ref = np.logical_or.reduce([frame[2][key] for key in references])
             xs = np.where(ref)[1]
             if xs.size:
@@ -239,6 +240,62 @@ def connector_integrity(only, local, color, references, *, local_window=None):
         if not row["passed"]:
             row["diagnostic"] = ("Keep visible connectors on both flanks of the local opening, including the last sample. "
                                  "Draw the initially paired full tracks with connectors and remove most connectors after separation.")
+    return rows
+
+
+def valid_local_window(window):
+    return (isinstance(window, (list, tuple)) and len(window) == 2
+            and all(type(value) in (float, int) for value in window)
+            and 0 < window[0] < window[1] < 1)
+
+
+def local_output_confinement(frames, product, references, window, connector=None, *, full_control=None):
+    if not valid_local_window(window):
+        return [dict(passed=False, diagnostic="Supply local_window as two increasing fractions strictly inside [0, 1].")]
+
+    rows = []
+    for t in TIMES[1:]:
+        _, roi, masks = frames[t]
+        reference = roi & np.logical_or.reduce([masks[color] for color in references])
+        columns = np.flatnonzero(np.any(reference, axis=0))
+        if columns.size < 2:
+            rows.append(dict(t=t, passed=False, diagnostic="The reference tracks need a visible horizontal extent."))
+            continue
+        lo, hi = int(columns[0]), int(columns[-1])
+        width = hi - lo
+        nominal_left, nominal_right = (lo + width * fraction for fraction in window)
+        padding = floor(width * .03)
+        left = ceil(nominal_left) - padding
+        right = floor(nominal_right) + padding
+        if connector is not None:
+            paired = np.flatnonzero(np.any(roi & masks[connector], axis=0))
+            left_rungs = paired[paired < nominal_left]
+            right_rungs = paired[paired > nominal_right]
+            if left_rungs.size:
+                left = max(left, int(left_rungs[-1]) + 1)
+            if right_rungs.size:
+                right = min(right, int(right_rungs[0]) - 1)
+
+        output = roi & masks[product]
+        left_px = int(np.count_nonzero(output[:, :left]))
+        open_px = int(np.count_nonzero(output[:, left:right+1]))
+        right_px = int(np.count_nonzero(output[:, right+1:]))
+        row = dict(t=t, reference_x_bounds=[lo, hi], open_span_x=[left, right],
+                   left_flank_output_px=left_px, right_flank_output_px=right_px, open_span_output_px=open_px,
+                   passed=max(left_px, right_px) <= 15 and open_px >= 100)
+        if not row["passed"]:
+            row["diagnostic"] = ("Draw output only along the exposed template within local_window. "
+                                 "Keep output off both closed flanks and visibly present within the opening.")
+        rows.append(row)
+
+    if full_control is not None:
+        final = TIMES[-1]
+        local_px = _count(frames[final], product)
+        full_px = _count(full_control[final], product)
+        row = dict(t=final, local_output_px=local_px, reduced_full_output_px=full_px, passed=local_px < full_px)
+        if not row["passed"]:
+            row["diagnostic"] = "Completed local output must occupy strictly fewer pixels than its full-mode control."
+        rows.append(row)
     return rows
 
 

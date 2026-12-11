@@ -108,7 +108,7 @@ _CONTROL_PROBES = {
 CONTROLLED_EXEMPLAR_MANIFEST = {
     "name":"paired_path_progress",
     "summary":"Two paths open together and independently support zero, one, or two growth traces.",
-    "visual_conventions":"Two neutral reference paths remain visible. Colored output grows along the enabled paths.",
+    "visual_conventions":"Two neutral reference paths remain visible. Colored output grows on the exposed inner side of each enabled path, inside local_window in local mode.",
     "prompt":"opening and growth are normalized [start,end] endpoint pairs. opening_window and growth_window independently control the normalized onset and completion time, default [0,1]. opening_mode is full or local. local_window is the normalized affected span. channels is 0, 1, or 2. colors provides reference, output and background connector hex colors. Use upper and lower label IDs.",
     "example_spec":_CONTROL_SPEC,
     "capabilities":_CONTROL_CAPABILITIES,
@@ -119,7 +119,7 @@ CONTROLLED_EXEMPLAR_MANIFEST = {
         "supports_independent_object_translation":False,
         "grammar_constraints":[
             "Draw two reference tracks in one shared color and grow one or two traces in one shared output color.",
-            "Keep a single active trace on its own track. Preserve paired flanks outside a local opening.",
+            "Keep each trace on its own exposed inner side. In local mode confine outputs to local_window and preserve paired flanks.",
             "Use two managed path labels. Explain auxiliary shapes and cues in captions."
         ],
     },
@@ -179,6 +179,9 @@ def draw_frame(draw, r, t):
     opening = op[0] + at_window(t, spec.get("opening_window", [0,1]))*(op[1]-op[0])
     progress = growth[0] + at_window(t, spec.get("growth_window", [0,1]))*(growth[1]-growth[0])
     start, end = spec["local_window"]
+    local = spec["opening_mode"] == "local"
+    first_x = math.ceil(520*start)+3 if local else 0
+    last_x = math.floor(520*end)-3 if local else 520
     paths, traces = [], []
     for i, sign in enumerate((-1, 1)):
         path = []
@@ -190,11 +193,12 @@ def draw_frame(draw, r, t):
             y = 360 + sign*(32 + 24*opening*effect)
             path.append((x,y))
         paths.append(path)
-        if i < spec["channels"] and progress > 0:
-            trace = [(x, y+12*sign) for x,y in path[:max(2,round(521*progress))]]
+        if i < spec["channels"] and progress > 0 and last_x > first_x:
+            length = max(2, round((last_x-first_x+1)*progress))
+            trace = [(x, y-12*sign) for x,y in path[first_x:first_x+length]]
             traces.append(trace)
             for x, y in trace[6::42]:
-                draw.line((x,y-12*sign,x,y), fill=spec["colors"]["connector"], width=2)
+                draw.line((x,y+12*sign,x,y), fill=spec["colors"]["connector"], width=2)
 
     # Draw inter-track connectors only where the reference tracks remain paired.
     for index in range(12, len(paths[0])-12, 28):

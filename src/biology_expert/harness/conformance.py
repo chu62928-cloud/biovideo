@@ -10,7 +10,8 @@ from .sdk_reference import sdk_error_hint
 from .behavior_checks import (
     BEHAVIOR_CHECKS, LEGACY_BEHAVIOR_CHECKS, DELAYED_PROBE, DELAYED_TIMES, PROBE_NAMES, TIMES, build_stage_roi_mask, counterfactual_control,
     compare_single_changes, connector_integrity, measure, midstate_hold, multi_frame_disjoint_groups,
-    delayed_onset_gating, read_probe, single_side_exclusivity, substate_absence,
+    LOCAL_OUTPUT_CHECK, delayed_onset_gating, local_output_confinement, read_probe,
+    single_side_exclusivity, substate_absence,
 )
 
 CHECKS = ("contract", "positive", "frozen", "reversed", "blank")
@@ -31,7 +32,10 @@ def conformance_passed(report, *, require_behavior=False):
     if report.get("passed") is not True or not isinstance(checks, dict):
         return False
     expected = set(CHECKS + BEHAVIOR_CHECKS)
-    allowed = (expected,) if require_behavior else (set(CHECKS), set(CHECKS + LEGACY_BEHAVIOR_CHECKS), set(CHECKS + BEHAVIOR_CHECKS[:-1]), expected)
+    allowed = (expected,) if require_behavior else (
+        set(CHECKS), set(CHECKS + LEGACY_BEHAVIOR_CHECKS), set(CHECKS + BEHAVIOR_CHECKS[:-2]),
+        expected - {LOCAL_OUTPUT_CHECK}, expected - {"delayed_onset_gating"}, expected,
+    )
     return checks.keys() in allowed and all(isinstance(row, dict) and row.get("passed") is True for row in checks.values())
 
 
@@ -213,7 +217,8 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
     only, single, dual, hold = PROBE_NAMES
     # Change only the reference geometry mode and only the channel count in separate trials.
     render_probe("reduced_full", probes[dual] | {"channels": 1})
-    render_probe("dual_local", probes[dual] | {"opening_mode": "local"})
+    dual_local = probes[dual] | {"opening_mode": "local"}
+    render_probe("dual_local", dual_local)
 
     def evaluate(name, probes_used, check):
         row = {"check": (CHECKS + BEHAVIOR_CHECKS).index(name) + 1,
@@ -265,9 +270,17 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
         if len(sides) == 1:
             side_check["single_channel_side"] = sides.pop()
     if DELAYED_PROBE in probes:
-        checks[BEHAVIOR_CHECKS[-1]] = evaluate(BEHAVIOR_CHECKS[-1], (DELAYED_PROBE,),
+        checks["delayed_onset_gating"] = evaluate("delayed_onset_gating", (DELAYED_PROBE,),
             lambda: delayed_onset_gating(frames[DELAYED_PROBE], products, references,
                                          probes[DELAYED_PROBE]["channels"], connector))
+    checks[LOCAL_OUTPUT_CHECK] = evaluate(LOCAL_OUTPUT_CHECK, (single, "dual_local", "reduced_full"),
+        lambda: [
+            *[dict(probe=single, **row) for row in local_output_confinement(
+                frames[single], products, references, probes[single].get("local_window"),
+                connector, full_control=frames["reduced_full"])],
+            *[dict(probe="dual_local", **row) for row in local_output_confinement(
+                frames["dual_local"], products, references, dual_local.get("local_window"), connector)],
+        ])
     return checks
 
 
@@ -286,6 +299,7 @@ def verify(candidate, root, ctx, example_spec=None, probes=None):
             if not all(row["passed"] for row in video.values()):
                 failed_stage = "stage_b"
         else:
-            video.update({name: _skipped(name, failed_stage) for name in (BEHAVIOR_CHECKS if DELAYED_PROBE in probes else BEHAVIOR_CHECKS[:-1])})
+            video.update({name: _skipped(name, failed_stage) for name in BEHAVIOR_CHECKS
+                          if name != "delayed_onset_gating" or DELAYED_PROBE in probes})
     return {"passed": failed_stage is None, "failed_stage": failed_stage,
             "checks": {"contract": contract, **video}, "elapsed_s": round(monotonic() - started, 3)}

@@ -238,3 +238,41 @@ def test_approved_handoff_reaches_producer_and_cut_director(fx, monkeypatch):
     assert director_calls == ["harness_director_revision"]
     fx.runner.producer.run(fx.runner, "b")
     assert initial_calls == ["b","b"]
+
+
+def test_saved_and_duplicate_drafts_point_to_render_until_candidate_exists(fx):
+    args = {"archetype":"mock_aperture","spec":{"version":1}}
+    first = fx.tool("a","update_scene_spec",**args)
+    assert first["next_tool"] == "render_and_check_l0" and not first["draft_already_saved"]
+    assert "Draft validated and saved (unrendered)" in first["message"]
+    duplicate = fx.tool("a","update_scene_spec",**args)
+    assert duplicate["next_tool"] == "render_and_check_l0" and duplicate["draft_already_saved"]
+    assert "Your next tool call MUST be render_and_check_l0" in duplicate["message"]
+    fx.tool("a","render_and_check_l0")
+    assert "next_tool" not in fx.tool("a","update_scene_spec",**args)
+
+
+def test_producer_injects_normalized_anchors_and_renders_a_duplicate_unrendered_draft(fx, monkeypatch):
+    states = [{"state_id":"s1","start":0,"end":2},{"state_id":"s2","start":2,"end":4}]
+    expected = [{"state_id":"s1","start_s":0,"end_s":2,"start_frac":0.0,"end_frac":0.5},
+                {"state_id":"s2","start_s":2,"end_s":4,"start_frac":0.5,"end_frac":1.0}]
+    scene = {"scene_id":"a","archetype":"mock_aperture","states":states,"duration":4}
+    save(fx.root/"storyboard.json",{"scenes":[scene,{"scene_id":"b"}]})
+    fx.restart()
+    asks = []
+
+    def ask(purpose, prompt, context, sid):
+        assert context["state_time_anchors"] == expected
+        assert "*_window[0]" in prompt and "start_frac" in prompt
+        if asks:
+            assert context["observations"][-1]["result"]["next_tool"] == "render_and_check_l0"
+        asks.append(sid)
+        return {"tool":"update_scene_spec","arguments":{"scene_id":"a","archetype":"mock_aperture",
+                    "spec":{"value":[0,1],"value_window":[.5,1]}}}
+
+    monkeypatch.setattr(fx,"ask",ask)
+    fx.verdicts = ["PASS"]
+    fx.runner.producer.run(fx.runner,"a")
+    assert asks == ["a","a"]
+    assert fx.trace == [("render","a"),("review","a")]
+    assert fx.runner.ledger.scene("a")["status"] == "APPROVED"

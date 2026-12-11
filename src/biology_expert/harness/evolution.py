@@ -11,7 +11,7 @@ from filelock import FileLock
 
 from .archetypes import ArchetypeRegistry
 from .conformance import conformance_passed
-from .behavior_checks import DELAYED_PROBE
+from .behavior_checks import DELAYED_PROBE, PROBE_NAMES, valid_local_window
 from .evolution_gate import HOST_PRELUDE_CODE, HOST_PRELUDE_SYMBOLS
 from .primitive_module import assemble_primitive_module, normalize_manifest, read_primitive_metadata
 from .evolved_runtime import DEFAULT_PRIMITIVES, SandboxError, sandbox_call
@@ -149,7 +149,14 @@ channel difference >= 60 between primary and connector colors so the host can di
 Use a common distinctive calibration palette on all probes. Keep reference tracks in the same positions at t=.95 when only channels change in the same opening mode.
 In a different opening mode preserve visible reference area but show an actual change in geometry.
 Settle before t=.95 so compression and pose interpolation do not shift the stable reference.
-Only the affected span opens in local mode. Give each reference and product track a continuous, visible
+In local mode, each enabled output grows from the left edge of local_window toward its right edge
+along the exposed inner side of its own reference. Keep all product pixels off the closed left and right
+flanks and do not loop around the outside. In full mode allow growth over the entire separated track.
+Check 13 measures both local channel variants at .25, .50, .75 and .95. It permits up to 15 output pixels
+on each flank and requires at least 100 pixels inside the opening. At .95, single-channel local output
+must occupy strictly fewer pixels than single-channel full output. Supply a valid local_window in both
+the single local and dual full probes, because the host also trials the dual probe in local mode.
+Give each reference and product track a continuous, visible
 stroke thick enough to survive compression (at least 5 pixels). Use identical reference visual style
 in all variants and let each enabled product trace be attached to its reference while outputs on
 different tracks stay separate in every post-onset sample.
@@ -286,6 +293,9 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
                 raise ValueError("Controlled evolution requires delayed_onset_spec for Check 12")
             if require_behavior and "connector_color" not in manifest.behavior_probes:
                 raise ValueError("Controlled paired-path evolution requires a distinct connector_color for Check 11")
+            if require_behavior and not all(valid_local_window(manifest.behavior_probes[key].get("local_window"))
+                                            for key in PROBE_NAMES[1:3]):
+                raise ValueError("Check 13 requires valid local_window fractions on the single-local and dual-full probes")
             name = manifest.name
             if (directory/(name+".py")).exists():
                 raise ValueError("Choose a new abstract plugin name to retain the prior artifact")

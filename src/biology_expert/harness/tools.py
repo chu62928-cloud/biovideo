@@ -33,6 +33,34 @@ HANDOFF_RULES = (
 )
 
 
+DRAFT_TO_RENDER = (
+    "Draft validated and saved (unrendered). Call render_and_check_l0 next to render and evaluate this draft; "
+    "do not call update_scene_spec again before rendering."
+)
+DUPLICATE_UNRENDERED_DRAFT = (
+    "This exact draft is already saved on disk and has NOT been rendered yet. "
+    "Your next tool call MUST be render_and_check_l0."
+)
+TIME_ANCHOR_RULE = (
+    "Use state_time_anchors as the timeline for this shot. Example specs demonstrate field types, not action timing. "
+    "For an action that starts in a later state, set its *_window[0] to that state's start_frac. "
+    "Use the intended completion boundary for *_window[1] and retain the initial pose until onset. "
+)
+
+
+def state_time_anchors(contract):
+    duration = contract.get("duration")
+    if type(duration) not in (int, float) or duration <= 0:
+        return []
+    return [
+        {"state_id": state["state_id"], "start_s": state["start"], "end_s": state["end"],
+         "start_frac": round(state["start"] / duration, 6),
+         "end_frac": round(state["end"] / duration, 6)}
+        for state in (contract.get("states") or contract.get("state_time_anchors") or [])
+        if "state_id" in state and "start" in state and "end" in state
+    ]
+
+
 def _numeric_pair(value):
     return (isinstance(value, list) and len(value) == 2
             and all(type(item) is int or (type(item) is float and math.isfinite(item)) for item in value))
@@ -220,10 +248,10 @@ RESULTS = {
     "escalate_to_director": schema(ok={"const":True},contract={"type":"object"}),
     "declare_gap_and_stop": schema(ok={"const":True}),
 }
-RESULTS["update_scene_spec"]["properties"]["auto_adjusted_colors"] = {
-    "type":"object",
-    "additionalProperties":schema(**{"from":TEXT,"to":TEXT}),
-}
+RESULTS["update_scene_spec"]["properties"].update(
+    auto_adjusted_colors={"type":"object","additionalProperties":schema(**{"from":TEXT,"to":TEXT})},
+    message=TEXT, next_tool={"const":"render_and_check_l0"}, draft_already_saved={"type":"boolean"},
+)
 
 
 class SceneTools:
@@ -267,9 +295,11 @@ class SceneTools:
     def _draft_change(self,sid,column,value):
         assert column in {"draft","sprites"}
         encoded = json.dumps(value,sort_keys=True)
-        if json.loads(self.ledger.scene(sid)[column]) != value:
-            self.ledger.db.execute(f"""UPDATE scenes SET {column}=?,status='NEEDS_PRODUCE',
-                active_candidate_id=NULL,approved_candidate_id=NULL,updated_at=unixepoch() WHERE scene_id=?""",(encoded,sid))
+        if json.loads(self.ledger.scene(sid)[column]) == value:
+            return False
+        self.ledger.db.execute(f"""UPDATE scenes SET {column}=?,status='NEEDS_PRODUCE',
+            active_candidate_id=NULL,approved_candidate_id=NULL,updated_at=unixepoch() WHERE scene_id=?""",(encoded,sid))
+        return True
 
     def update_scene_spec(self,sid,archetype,spec):
         plugin = self.runner.registry.plugins[archetype]
@@ -297,10 +327,17 @@ class SceneTools:
         valid = validate_draft(plugin, {k:v for k,v in spec.items() if k not in stripped},
                                locked_palette=palette, auto_adjusted_colors=adjusted)
         draft = {"archetype":archetype,"spec":valid}
-        self._draft_change(sid,"draft",draft)
+        changed = self._draft_change(sid,"draft",draft)
         fp = self.runner.fingerprint(sid)
-        state_windows = [{k:state[k] for k in ("state_id","start_frac","end_frac") if k in state}
-                         for state in contract.get("states",[])]
+        rejected = self.ledger.is_rejected_fingerprint(sid,fp)
+        rendered = self.ledger.db.execute(
+            "SELECT 1 FROM candidates WHERE scene_id=? AND candidate_fingerprint=? LIMIT 1", (sid,fp)).fetchone()
+        render_hint = {}
+        if not rejected and not rendered:
+            render_hint = {"next_tool":"render_and_check_l0","draft_already_saved":not changed,
+                           "message":DRAFT_TO_RENDER if changed else DUPLICATE_UNRENDERED_DRAFT}
+        state_windows = [{k: state[k] for k in ("state_id","start_frac","end_frac")}
+                         for state in state_time_anchors(full_contract)]
         event_windows = []
         for group in ("transitions","edges","phases","node_events","label_events","flow_cue"):
             rows = draft["spec"].get(group) or []
@@ -309,9 +346,9 @@ class SceneTools:
             for index,row in enumerate(rows):
                 event_windows.append({"event":f"{group}[{index}]"} | {
                     k:row[k] for k in ("id","from","to","node_id","target_id","start_frac","end_frac") if k in row})
-        return {"ok":True,"candidate_fingerprint":fp,"previously_rejected":self.ledger.is_rejected_fingerprint(sid,fp),
+        return {"ok":True,"candidate_fingerprint":fp,"previously_rejected":rejected,
                 "state_windows":state_windows,"event_windows":event_windows,"stripped_envelope_keys":stripped} | (
-                    {"auto_adjusted_colors":adjusted} if adjusted else {})
+                    {"auto_adjusted_colors":adjusted} if adjusted else {}) | render_hint
 
     def render_and_check_l0(self,sid):
         fp = self.runner.fingerprint(sid)

@@ -463,13 +463,30 @@ def test_color_validation_suggests_legal_contrasting_replacements():
             assert max(abs(a-b) for a,b in zip(bytes.fromhex(color[1:]), bytes.fromhex(existing[1:]))) >= 80
 
 
-def test_measured_single_channel_side_aligns_registry_planner_and_audit(monkeypatch):
+@pytest.fixture
+def paired_window_directory(tmp_path):
+    # Historical replay keeps its original test target regardless of current registry status.
+    directory = tmp_path/"paired-window-fixture"
+    directory.mkdir()
+    manifest = json.loads((DEFAULT_PRIMITIVES/"registry_manifest.json").read_text())
+    entry = next(e for e in manifest["primitives"] if e["name"] == "paired_window_tracks")
+    (directory/entry["module_file"]).write_bytes((DEFAULT_PRIMITIVES/entry["module_file"]).read_bytes())
+    (directory/"registry_manifest.json").write_text(json.dumps(manifest | {
+        "primitives":[entry | {"status":"staging"}]
+    }))
+    return directory
+
+
+def test_measured_single_channel_side_aligns_registry_planner_and_audit(monkeypatch, paired_window_directory):
     from test_scope_calibration import FACTS, TASK as PLAN_TASK, proposal
 
     name = "paired_window_tracks"
     source = DEFAULT_PRIMITIVES/(name+".py")
     sha = "ae6cbabaa13204f9ebb84476cb5e7fa8be2e0271033d4c90ffc6a2442a73f267"
     assert hashlib.sha256(source.read_bytes()).hexdigest() == sha
+    from biology_expert.harness import archetypes
+
+    monkeypatch.setattr(archetypes, "DEFAULT_PRIMITIVES", paired_window_directory)
     monkeypatch.setenv("BIOVIDEO_INCLUDE_STAGING", "1")
     plugin = ArchetypeRegistry(include_staging=True).plugins[name]
     assert plugin.source_sha256 == sha
@@ -533,12 +550,12 @@ def test_visual_limits_ignore_negative_lists_and_still_block_affirmative_promise
 
 
 @pytest.fixture
-def evolved_draft_host(tmp_path):
+def evolved_draft_host(tmp_path, paired_window_directory):
     from test_harness_loop import Fixture
     from biology_expert.v6_state import save
 
     host = Fixture(tmp_path)
-    host.registry = ArchetypeRegistry(include_staging=True)
+    host.registry = ArchetypeRegistry(include_staging=True, primitive_dir=paired_window_directory)
     name = "paired_window_tracks"
     host.plugin = host.registry.plugins[name]
     host.colors = {"reference":"#7A8CA3","output":"#2E7DD1","connector":"#526370"}
@@ -647,3 +664,39 @@ def test_failed_color_adjustment_keeps_every_original_error(evolved_draft_host):
     assert "Example spec (JSON)" in str(failure.value)
     assert attempts == ["#526370","#CBD5E1"]
     assert adjustments == {} and spec["colors"]["connector"] == "#526370"
+
+
+@pytest.mark.skipif(not Path("/root/autodl-tmp/code2biovideo/env").is_dir(), reason="Requires renderer sandbox host")
+def test_check_13_detects_closed_flank_output_in_frozen_renderer(tmp_path):
+    name = "paired_window_tracks"
+    source = (DEFAULT_PRIMITIVES/(name+".py")).read_bytes()
+    assert hashlib.sha256(source).hexdigest() == "ae6cbabaa13204f9ebb84476cb5e7fa8be2e0271033d4c90ffc6a2442a73f267"
+    result = sandbox_call(source, "verify", destination=tmp_path/"old", primitive_name=name)
+    assert {key for key, row in result["checks"].items() if not row["passed"]} == {"local_output_confinement"}
+    check = result["checks"]["local_output_confinement"]
+    assert check["check"] == 13
+    rows = [row for row in check["measurements"] if "left_flank_output_px" in row]
+    assert {row["probe"] for row in rows} == {"single_channel_local_spec", "dual_local"}
+    assert any(row["left_flank_output_px"] > 15 for row in rows)
+    assert any(row["right_flank_output_px"] > 15 for row in rows)
+    assert not check["measurements"][4]["passed"]
+    if folder := os.getenv("BIOVIDEO_CHECK13_REPORT_DIR"):
+        (Path(folder)/"check13-frozen.json").write_text(json.dumps(result, indent=2))
+
+
+def test_check_13_limits_tolerance_to_the_open_side_of_closed_connectors():
+    from biology_expert.harness.behavior_checks import local_output_confinement
+
+    ref_color, product_color, rung_color = "#AAAAAA", "#2288FF", "#667777"
+    frames = _probe_frames()
+    for _, _, masks in frames.values():
+        masks[product_color][:] = False
+        masks[product_color][51:56, 70:170] = True
+        masks[rung_color][43:117, 67:69] = True
+        masks[rung_color][43:117, 171:173] = True
+    rows = local_output_confinement(frames, product_color, [ref_color], [.25,.75], rung_color)
+    assert all(row["passed"] and row["open_span_output_px"] == 500 for row in rows)
+    for _, _, masks in frames.values():
+        masks[product_color][51:56, 65:69] = True
+    rows = local_output_confinement(frames, product_color, [ref_color], [.25,.75], rung_color)
+    assert all(not row["passed"] and row["left_flank_output_px"] == 20 for row in rows)
