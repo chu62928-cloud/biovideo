@@ -47,20 +47,35 @@ def _skipped(name, prerequisite):
             "audit_events": [], "elapsed_s": 0, "skipped": True}
 
 
+def validated_primitive_ir(candidate, ir, *, labels_required=False):
+    """Restore the verified envelope for persisted IR and compiler inputs."""
+    validated = candidate.validate(ir, labels_required=labels_required)
+    if callable(getattr(candidate, "validate_payload", None)):
+        return validated | {"archetype": candidate.NAME}
+    return validated
+
+
 def fast_contract_and_dry_run(candidate, root, ctx, example_spec=None):
     """Stage A runs the actual compiler and two endpoint frames without encoding video."""
     prepared = None
 
     def contract(row):
         nonlocal prepared
-        ir = candidate.validate(deepcopy(candidate.EXAMPLE_SPEC if example_spec is None else example_spec),
-                                labels_required=True)
+        example = candidate.EXAMPLE_SPEC if example_spec is None else example_spec
+        ir = validated_primitive_ir(candidate, deepcopy(example), labels_required=True)
         if not isinstance(ir, dict) or ir.get("archetype") != candidate.NAME:
             raise ValueError("validate must return the normalized example with its archetype")
         labels = [event["text"] for event in ir.get("label_events", [])]
         if not labels or any(not isinstance(label, str) or not label.strip() for label in labels):
             raise ValueError("Example needs nonempty label_events for conformance")
         row["valid_example"] = True
+        if callable(getattr(candidate, "validate_payload", None)):
+            try:
+                candidate.validate(deepcopy(example) | {"archetype": ""})
+            except ValueError:
+                row["wrong_archetype_rejected"] = True
+            else:
+                raise ValueError("validate must reject a mismatched archetype")
         try:
             candidate.validate({})
         except ValueError:

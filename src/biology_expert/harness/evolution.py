@@ -128,7 +128,8 @@ Write ZERO import statements in logic_code. The host inserts this prelude verbat
 ```python
 {HOST_PRELUDE_CODE}```
 Pre-bound symbols: {", ".join(sorted(HOST_PRELUDE_SYMBOLS))}.
-Start logic_code at the functions. The host defines NAME, ALLOWED_FIELDS and the example's archetype.
+Start logic_code with validate_payload(payload, *, labels_required=False). Write that function, compile_ir,
+draw_frame, and audit. The host defines NAME and ALLOWED_FIELDS and injects archetype into the example.
 Keep topology generic. Domain words belong in the manifest prose and human-facing labels.
 
 Live callable signatures (qualified class methods require an instance):
@@ -136,8 +137,13 @@ Live callable signatures (qualified class methods require an instance):
 {build_sdk_reference()}
 ```
 Use standard Python expressions and ValidationCollector.add to validate custom values.
-Use only documented SDK calls. The field checker belongs to the collector instance.
-validate must return a normalized IR dict on a valid example and raise ValueError for an empty dict.
+Use only documented SDK calls. The collector's check_fields accepts space-separated strings or iterables
+of string field names, such as ["tracks", "label_events"].
+validate_payload only receives business fields. Its input, required and optional field declarations, and
+returned dict exclude archetype. ALLOWED_FIELDS also excludes archetype. The host generates
+validate(ir, *, labels_required=False), which checks the envelope and returns the normalized payload.
+Inside compile_ir, use payload = validate(ir, labels_required=bool(scene.get("diagram_labels"))).
+Pass that payload to compile_scene; the host supplies the archetype for the output registry.
 
 manifest contains name, summary, visual_conventions, prompt, example_spec. Use an abstract snake_case
 name of 3–48 characters. Describe every IR field in prompt and include all top-level fields in the

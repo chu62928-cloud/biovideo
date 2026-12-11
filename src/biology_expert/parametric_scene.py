@@ -30,6 +30,8 @@ def windows(rows):
 
 
 def compile_scene(ir, scene, folder, ctx, geometry, frame):
+    if "archetype" not in ir:
+        ir = ir | {"archetype": scene["archetype"]}
     duration = scene["duration"]
     objects = geometry.pop("objects")
     objects_by_id = {row["id"]: row for row in objects}

@@ -17,31 +17,30 @@ EXEMPLAR_MANIFEST = {
     },
 }
 
-EXEMPLAR_LOGIC_CODE = """def validate(ir, *, labels_required=False):
+EXEMPLAR_LOGIC_CODE = """def validate_payload(payload, *, labels_required=False):
     c = ValidationCollector()
-    if not c.check_fields(ir, NAME, "archetype tracks label_events"):
+    if not c.check_fields(payload, NAME, ["tracks", "label_events"]):
         c.raise_if_any(NAME)
-    c.check_choice(ir, NAME, "archetype", [NAME])
     ids, colors = set(), set()
-    tracks = list(c.rows(ir, "tracks"))
+    tracks = list(c.rows(payload, "tracks"))
     c.add(len(tracks) == 2, "Expected two tracks")
     for path, track in tracks:
-        if c.check_fields(track, path, "id label color"):
+        if c.check_fields(track, path, ["id", "label", "color"]):
             c.structure(track, path, ids)
             if isinstance(track["color"], str):
                 colors.add(track["color"].lower())
     c.add(len(colors) == 2, "Track colors must be distinct")
-    c.labels(ir, ids, required=ids if labels_required else ())
+    c.labels(payload, ids, required=ids if labels_required else ())
     c.raise_if_any(NAME)
-    return ir
+    return payload
 
 def compile_ir(ir, scene, folder, ctx):
-    ir = validate(ir, labels_required=bool(scene.get("diagram_labels")))
+    payload = validate(ir, labels_required=bool(scene.get("diagram_labels")))
     objects = []
-    for i, track in enumerate(ir["tracks"]):
+    for i, track in enumerate(payload["tracks"]):
         left = 160 + 610 * i
         objects.append(track | {"role": "track", "slot": [left, 490, left + 350, 550]})
-    return compile_scene(ir, scene, folder, ctx, {"objects": objects}, draw_frame)
+    return compile_scene(payload, scene, folder, ctx, {"objects": objects}, draw_frame)
 
 def draw_frame(draw, r, t):
     for i, obj in enumerate(r["objects"]):

@@ -24,7 +24,7 @@ DANGEROUS = {"eval", "exec", "compile", "__import__", "open", "getattr", "setatt
              "savez", "savez_compressed", "memmap", "fromfile", "tofile", "ctypeslib", "DataSource",
              "loadtxt", "genfromtxt", "fromregex", "dump", "dumps", "system", "f2py"}
 EXPORTS = {"NAME", "SUMMARY", "VISUAL_CONVENTIONS", "PROMPT", "EXAMPLE_SPEC", "ALLOWED_FIELDS"}
-REQUIRED = {"validate": 1, "compile_ir": 4, "draw_frame": 3, "audit": 2}
+REQUIRED = {"compile_ir": 4, "draw_frame": 3, "audit": 2}
 
 
 def words(value):
@@ -55,12 +55,13 @@ def _calls(node):
 def _check_signature(function, count):
     args = function.args
     positional = args.posonlyargs + args.args
+    is_validator = function.name in {"validate", "validate_payload"}
     if (len(positional) != count or args.defaults or args.vararg or args.kwarg
-            or function.name == "validate" and (
+            or is_validator and (
                 [arg.arg for arg in args.kwonlyargs] != ["labels_required"]
                 or not isinstance(args.kw_defaults[0], ast.Constant)
                 or args.kw_defaults[0].value is not False)
-            or function.name != "validate" and args.kwonlyargs):
+            or not is_validator and args.kwonlyargs):
         raise ValueError(f"{function.name} has an incompatible plugin signature")
 
 
@@ -165,12 +166,21 @@ def validate_logic(tree, banned_topic_tokens=(), *, legacy_imports=False):
             if value and words(value) & banned:
                 raise ValueError(f"Topic-specific token at line {node.lineno}: {sorted(words(value) & banned)}")
 
+    validators = {"validate", "validate_payload"} & functions.keys()
+    if "validate_payload" in validators and "validate" in bindings:
+        raise ValueError("validate is reserved for the host when validate_payload is defined")
+    if not validators:
+        raise ValueError("Define validate_payload for host-managed validation, or validate for a legacy module")
+    _check_signature(functions[next(iter(validators))], 1)
     if REQUIRED.keys() - functions.keys():
         raise ValueError(f"Missing plugin functions: {sorted(REQUIRED.keys() - functions.keys())}")
     for name, count in REQUIRED.items():
         _check_signature(functions[name], count)
-    if "compile_scene" not in _calls(functions["compile_ir"]):
+    compiler_calls = _calls(functions["compile_ir"])
+    if "compile_scene" not in compiler_calls:
         raise ValueError("compile_ir must use compile_scene")
+    if "validate_payload" in validators and "validate" not in compiler_calls:
+        raise ValueError("compile_ir must call the host-generated validate wrapper")
     audit = functions["audit"]
     if not {"Samples", "frame", "mask"} <= _calls(audit):
         raise ValueError("audit must decode video with Samples.frame and measure pixels with mask")

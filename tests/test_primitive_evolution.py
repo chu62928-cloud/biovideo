@@ -344,6 +344,7 @@ def test_live_sdk_exemplar_passes_all_five_checks():
     report = evolved_runtime.sandbox_call(source.encode(), "verify", primitive_name=EXEMPLAR_MANIFEST["name"])
     assert conformance.conformance_passed(report), json.dumps(report, indent=2)
     assert report["checks"]["contract"]["dry_run_frames"] == [0.0, 1.0]
+    assert report["checks"]["contract"]["wrong_archetype_rejected"] is True
     assert report["checks"]["positive"]["audit_passed"] is True
     assert all(report["checks"][name]["audit_passed"] is False for name in ("frozen","reversed","blank"))
 
@@ -405,11 +406,75 @@ def test_stage_retry_caps_are_independent_and_bounded(tmp_path, monkeypatch, fai
         assert len(calls) == 9
 
 
-@pytest.mark.parametrize("args, error_type", [
-    (({}, "shape"), TypeError),
-    (({}, "shape", ["id"]), AttributeError),
+@pytest.mark.parametrize("method, error_type", [
+    ("check_fields", TypeError),
+    ("rows", AttributeError),
 ])
-def test_sdk_hint_recovers_signature_from_call_or_traceback(args, error_type):
+def test_sdk_hint_recovers_signature_from_call_or_traceback(method, error_type):
+    collector = ValidationCollector()
     with pytest.raises(error_type) as error:
-        ValidationCollector().check_fields(*args)
-    assert f"ValidationCollector.check_fields{inspect.signature(ValidationCollector.check_fields)}" in sdk_error_hint(error.value)
+        if method == "check_fields":
+            collector.check_fields({}, "shape")
+        else:
+            list(collector.rows([], "shape"))
+    assert f"ValidationCollector.{method}{inspect.signature(getattr(ValidationCollector, method))}" in sdk_error_hint(error.value)
+
+
+def test_host_owns_archetype_and_payload_validator_receives_only_business_fields():
+    source = assemble_primitive_module(EXEMPLAR_MANIFEST, EXEMPLAR_LOGIC_CODE)
+    metadata = read_primitive_metadata(source)
+    scope = {}
+    # The exemplar is checked-in trusted test code, never model output.
+    exec(source, scope)
+    validate = scope["validate"]
+    assert str(inspect.signature(validate)) == "(ir, *, labels_required=False)"
+    assert "archetype" not in metadata["ALLOWED_FIELDS"]
+    expected = EXEMPLAR_MANIFEST["example_spec"]
+    assert validate(metadata["EXAMPLE_SPEC"], labels_required=True) == expected
+    assert metadata["EXAMPLE_SPEC"] == expected | {"archetype": metadata["NAME"]}
+    with pytest.raises(ValueError, match="archetype='wrong'"):
+        validate({"archetype": "wrong"})
+    with pytest.raises(ValueError, match="archetype=None"):
+        validate({})
+    with pytest.raises(ValueError, match="expected dict"):
+        validate([])
+    no_labels = metadata["EXAMPLE_SPEC"] | {"label_events": []}
+    assert validate(no_labels)["label_events"] == []
+    with pytest.raises(ValueError, match="missing required target"):
+        validate(no_labels, labels_required=True)
+
+
+def test_payload_module_cannot_replace_the_host_validate_binding():
+    with pytest.raises(ValueError, match="validate is reserved for the host"):
+        assemble_primitive_module(EXEMPLAR_MANIFEST, EXEMPLAR_LOGIC_CODE + "\nvalidate = None")
+    source = assemble_primitive_module(EXEMPLAR_MANIFEST, EXEMPLAR_LOGIC_CODE)
+    modified = source.replace('c.check_choice(ir, NAME, "archetype", [NAME])',
+                              'c.check_choice(ir, NAME, "archetype", [NAME, "wrong"])')
+    assert modified != source
+    with pytest.raises(ValueError, match="host-generated validate wrapper"):
+        read_primitive_metadata(modified)
+
+
+def test_check_fields_accepts_string_iterables_and_preserves_legacy_diagnostics():
+    for obj in ({"a": 1, "b": 2, "c": 3}, {"a": 1, "extra": 2}):
+        legacy = ValidationCollector()
+        expected = legacy.check_fields(obj, "root", "a b", "c")
+        for required, optional in ((["a", "b"], ["c"]), (("a", "b"), {"c"}), (iter(["a", "b"]), iter(["c"]))):
+            current = ValidationCollector()
+            assert current.check_fields(obj, "root", required, optional) is expected
+            assert current.errors == legacy.errors
+    with pytest.raises(TypeError, match="only strings"):
+        ValidationCollector().check_fields({}, "root", ["a", 2])
+
+
+def test_payload_round_trips_through_persisted_ir_and_production_sandbox(tmp_path):
+    source = assemble_primitive_module(EXEMPLAR_MANIFEST, EXEMPLAR_LOGIC_CODE).encode()
+    name = EXEMPLAR_MANIFEST["name"]
+    spec = EXEMPLAR_MANIFEST["example_spec"] | {"archetype": name}
+    persisted = evolved_runtime.sandbox_call(source, "validate", {"ir": spec})
+    assert persisted == spec
+    scene = {"duration": 1, "diagram_labels": ["Upper track", "Lower track"]}
+    result = evolved_runtime.sandbox_call(source, "render", {"scene": scene, "ir": persisted}, destination=tmp_path)
+    assert result["archetype"] == name
+    assert json.loads((tmp_path/"diagram_ir.json").read_text()) == spec
+    assert (tmp_path/"diagram_raw.mp4").stat().st_size > 0

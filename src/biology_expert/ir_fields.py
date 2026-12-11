@@ -1,4 +1,14 @@
 """Field-level diagnostics for model-authored diagram descriptions."""
+from collections.abc import Iterable
+
+
+def _field_names(value: str | Iterable[str], parameter: str) -> set[str]:
+    names = value.split() if isinstance(value, str) else list(value)
+    if not all(isinstance(name, str) for name in names):
+        raise TypeError(f"check_fields {parameter} must contain only strings")
+    return set(names)
+
+
 def fields(row,path,required,optional=""):
     required=set(required.split())
     allowed=required|set(optional.split())
@@ -25,12 +35,14 @@ class ValidationCollector:
             self.error(message)
         return bool(condition)
 
-    def check_fields(self, row, path, required, optional=""):
+    def check_fields(self, row, path, required: str | Iterable[str], optional: str | Iterable[str] = ""):
+        """Check required and optional keys given as space-separated strings or string iterables."""
         if not self.add(isinstance(row, dict), f"{path}: expected an object"):
             return False
-        keys = set(required.split())
+        keys = _field_names(required, "required")
+        allowed = keys | _field_names(optional, "optional")
         missing = sorted(keys - row.keys())
-        extra = sorted(row.keys() - keys - set(optional.split()))
+        extra = sorted(row.keys() - allowed)
         return self.add(not missing and not extra, f"{path}: missing={missing}, extra={extra}")
 
     def check_choice(self, row, path, key, values):

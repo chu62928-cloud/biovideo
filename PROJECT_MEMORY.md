@@ -635,3 +635,9 @@ Final offline regression across four shards: 97 + 152 + 127 + 125 = 501 passed. 
 随后把运行时 SDK 诊断的调用栈回退扩展到名称、属性和类型错误。使用真实批次原封不动的第二份候选做零 API 沙箱回放，装配 SHA-256 与原批次相同，原错误保留，新增精确的 ValidationCollector.check_fields 签名提示。证据位于 `reproducibility/offline-diagnostic-replay.json`。真实批次结论按原始账本报告。
 
 扩展两项 SDK 诊断回归后，四组全仓最终回归 160、135、164、152 项，共 611 项通过，0 失败、0 付费 API。runner.py 与基线无差异。记录位于 `reproducibility/final-tests/`。
+
+## 宿主机信封校验与多态字段声明
+
+基线 `d0cf6a4`。新原语由宿主机验证 `archetype`，载荷验证器只接收业务字段。沙箱适配层恢复持久化草稿和编译所需的信封，继续兼容旧原语的公有校验入口。字段集合同时支持空格分隔字符串和字符串可迭代集合。
+
+定向测试 35 项通过，含双轨范例五项沙箱检查和真实生产沙箱的保存、编译往返。四组全仓离线回归 160、135、168、152 项，共 615 项通过，0 失败、0 付费 API。runner.py 与基线一致。证据位于 `runs/payload-contract-8wc1smbl/reproducibility/offline-tests/`。

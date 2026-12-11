@@ -8,6 +8,24 @@ from pprint import pformat
 from .evolution_gate import EXPORTS, HOST_PRELUDE_CODE, parse_source, prepare_host_logic, validate_logic, words
 
 MANIFEST_FIELDS = {"name", "summary", "visual_conventions", "prompt", "example_spec"}
+_HOST_VALIDATOR = """def validate(ir, *, labels_required=False):
+    c = ValidationCollector()
+    if not c.add(isinstance(ir, dict), f"{NAME}: expected dict, got {type(ir).__name__}"):
+        c.raise_if_any(NAME)
+    c.check_choice(ir, NAME, "archetype", [NAME])
+    c.raise_if_any(NAME)
+    payload = {key: value for key, value in ir.items() if key != "archetype"}
+    result = validate_payload(payload, labels_required=labels_required)
+    check(isinstance(result, dict) and "archetype" not in result,
+          "validate_payload must return a dict containing only payload fields")
+    return result
+"""
+_HOST_VALIDATOR_AST = ast.dump(ast.parse(_HOST_VALIDATOR).body[0])
+
+
+def _defines_payload_validator(nodes):
+    return any(isinstance(node, ast.FunctionDef) and node.name == "validate_payload" for node in nodes)
+
 
 @dataclass(frozen=True)
 class PrimitiveManifest:
@@ -17,10 +35,11 @@ class PrimitiveManifest:
     prompt: str
     example_spec: dict
 
-    def exports(self):
+    def exports(self, *, payload_validator=False):
+        fields = self.example_spec.keys() - {"archetype"} if payload_validator else self.example_spec
         return dict(NAME=self.name, SUMMARY=self.summary, VISUAL_CONVENTIONS=self.visual_conventions,
                     PROMPT=self.prompt, EXAMPLE_SPEC=self.example_spec,
-                    ALLOWED_FIELDS=tuple(sorted(self.example_spec)))
+                    ALLOWED_FIELDS=tuple(sorted(fields)))
 
 
 def _text(value):
@@ -63,8 +82,11 @@ def assemble_primitive_module(manifest, logic_code, *, banned_topic_tokens=(), r
     if isinstance(manifest, dict):
         manifest = normalize_manifest(manifest, banned_topic_tokens)
     tree, stripped = prepare_host_logic(logic_code, banned_topic_tokens)
-    constants = "\n".join(f"{key} = {pformat(value, sort_dicts=True)}" for key, value in manifest.exports().items())
-    source = f"{HOST_PRELUDE_CODE}\n{constants}\n\n{ast.unparse(tree)}\n"
+    payload_validator = _defines_payload_validator(tree.body)
+    exports = manifest.exports(payload_validator=payload_validator)
+    constants = "\n".join(f"{key} = {pformat(value, sort_dicts=True)}" for key, value in exports.items())
+    wrapper = f"{_HOST_VALIDATOR}\n" if payload_validator else ""
+    source = f"{HOST_PRELUDE_CODE}\n{constants}\n\n{wrapper}{ast.unparse(tree)}\n"
     parse_source(source)
     if stripped and record_stripped is not None:
         record_stripped(stripped)
@@ -100,7 +122,17 @@ def read_primitive_metadata(source, banned_topic_tokens=()):
     fields, example = metadata["ALLOWED_FIELDS"], metadata["EXAMPLE_SPEC"]
     if not isinstance(fields, (list, tuple, set)) or not all(isinstance(field, str) for field in fields):
         raise ValueError("Invalid ALLOWED_FIELDS")
-    if not isinstance(example, dict) or example.get("archetype") != name or not example.keys() <= set(fields):
+    payload_validator = _defines_payload_validator(logic)
+    expected_fields = set(fields)
+    if payload_validator:
+        wrappers = [node for node in logic if isinstance(node, ast.FunctionDef) and node.name == "validate"]
+        if not has_prelude or len(wrappers) != 1 or ast.dump(wrappers[0]) != _HOST_VALIDATOR_AST:
+            raise ValueError("Expected exactly the host-generated validate wrapper")
+        if "archetype" in expected_fields:
+            raise ValueError("Payload fields cannot contain the host-owned archetype")
+        expected_fields.add("archetype")
+        logic.remove(wrappers[0])
+    if not isinstance(example, dict) or example.get("archetype") != name or not example.keys() <= expected_fields:
         raise ValueError("Invalid EXAMPLE_SPEC archetype or fields")
     validate_logic(ast.Module(body=logic, type_ignores=[]), banned_topic_tokens, legacy_imports=not has_prelude)
     return metadata
