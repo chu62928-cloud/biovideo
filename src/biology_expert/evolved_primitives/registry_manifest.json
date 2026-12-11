@@ -6,6 +6,71 @@
       "name": "template_copy_process",
       "module_file": "template_copy_process.py",
       "sha256": "ce9535d8d8619aa11f52016be8934e37a2c1cb4ef8f59b0db84a2f174d868365",
+      "status": "archived",
+      "created_from_gap": {
+        "trigger_topic": "Explain semiconservative DNA replication: the two parental strands separate, each guides assembly of a complementary new strand, and each daughter DNA molecule contains one original strand and one new strand.",
+        "failure_mode": "LAYOUT_CONFLICT",
+        "existing_plugin_attempted": "flow_chain",
+        "missing_topology": "One gray double helix with two parental strands together.\nThe two gray parental strands separate and each directs assembly of a blue new complementary strand, yielding two daughter DNA molecules, each with one gray original and one blue new strand.\nTwo daughter DNA molecules, each containing one gray parental strand and one blue new strand.\nTwo daughter DNA molecules each with one gray original and one blue new strand.\nThe two daughter molecules are presented side by side, highlighting the semiconservative composition.",
+        "required_invariants": [
+          "One gray double helix with two parental strands together.",
+          "The two gray parental strands separate and each directs assembly of a blue new complementary strand, yielding two daughter DNA molecules, each with one gray original and one blue new strand.",
+          "Two daughter DNA molecules, each containing one gray parental strand and one blue new strand.",
+          "Two daughter DNA molecules each with one gray original and one blue new strand.",
+          "The two daughter molecules are presented side by side, highlighting the semiconservative composition."
+        ],
+        "banned_topic_tokens": [
+          "bee",
+          "chromosome",
+          "dna",
+          "gene",
+          "helicase",
+          "helix",
+          "mrna",
+          "nucleotide",
+          "pollen",
+          "polymerase",
+          "protein",
+          "replication",
+          "ribosome",
+          "rna",
+          "rrna",
+          "stigma",
+          "transcription",
+          "trna"
+        ]
+      },
+      "banned_topic_tokens": [
+        "bee",
+        "chromosome",
+        "dna",
+        "gene",
+        "helicase",
+        "helix",
+        "mrna",
+        "nucleotide",
+        "pollen",
+        "polymerase",
+        "protein",
+        "replication",
+        "ribosome",
+        "rna",
+        "rrna",
+        "stigma",
+        "transcription",
+        "trna"
+      ],
+      "generalization_topics": [],
+      "telemetry": {
+        "uses": 0,
+        "l0_pass_rate": null,
+        "l1_pass_rate": null
+      }
+    },
+    {
+      "name": "semiconservative_strand_separation",
+      "module_file": "semiconservative_strand_separation.py",
+      "sha256": "687eea3857850215b7476f6a7b6c8550380bf8d0a943aafbc8eee78ca3831527",
       "status": "staging",
       "created_from_gap": {
         "trigger_topic": "Explain semiconservative DNA replication: the two parental strands separate, each guides assembly of a complementary new strand, and each daughter DNA molecule contains one original strand and one new strand.",
