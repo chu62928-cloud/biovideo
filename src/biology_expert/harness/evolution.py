@@ -128,8 +128,7 @@ Write ZERO import statements in logic_code. The host inserts this prelude verbat
 ```python
 {HOST_PRELUDE_CODE}```
 Pre-bound symbols: {", ".join(sorted(HOST_PRELUDE_SYMBOLS))}.
-Start logic_code with validate_payload(payload, *, labels_required=False). Write that function, compile_ir,
-draw_frame, and audit. The host defines NAME and ALLOWED_FIELDS and injects archetype into the example.
+Start logic_code with validate_payload(payload). Write that function, compile_ir, draw_frame, and audit.
 Keep topology generic. Domain words belong in the manifest prose and human-facing labels.
 
 Live callable signatures (qualified class methods require an instance):
@@ -137,19 +136,25 @@ Live callable signatures (qualified class methods require an instance):
 {build_sdk_reference()}
 ```
 Use standard Python expressions and ValidationCollector.add to validate custom values.
-Use only documented SDK calls. The collector's check_fields accepts space-separated strings or iterables
-of string field names, such as ["tracks", "label_events"].
-validate_payload only receives business fields. Its input, required and optional field declarations, and
-returned dict exclude archetype. ALLOWED_FIELDS also excludes archetype. The host generates
-validate(ir, *, labels_required=False), which checks the envelope and returns the normalized payload.
-Inside compile_ir, use payload = validate(ir, labels_required=bool(scene.get("diagram_labels"))).
-Pass that payload to compile_scene; the host supplies the archetype for the output registry.
+The collector's check_fields accepts space-separated strings or iterables of field names.
+validate_payload checks only business fields and returns a list or set of labelable entity IDs.
+The host removes archetype and label_events before calling it. ALLOWED_FIELDS lists only business
+fields. Do not include either host field in validate_payload or call labels/window on label events.
+The host wrapper validate(ir, *, labels_required=False) validates and returns the compiled payload
+including verified label_events when supplied. The input example needs a label for every returned ID.
+Each label event has only target_id, text and start_frac. It stays visible until the end of the shot.
 
-manifest contains name, summary, visual_conventions, prompt, example_spec. Use an abstract snake_case
-name of 3–48 characters. Describe every IR field in prompt and include all top-level fields in the
-example. Label each required visible structure using target_id, text and start_frac. Use the same
-object IDs in the label events and in the geometry registry. Pass structure dictionaries to APIs
-that consume objects. Use a separate label slot for each target, within y=110..600 on 1280x720.
+In compile_ir, call validate(ir, labels_required=bool(scene.get("diagram_labels"))), construct geometry
+objects, and call allocate_label_slots with one anchor per label event, reusing its target_id and text.
+An anchor has id, text, target=(x,y) in pixels, side=left/right/top/bottom and optional color.
+Merge the layout keyed by ID into the geometry objects. The allocator supplies slot and leader.
+Never compute label slot coordinates in the plugin. Reserve x=324..956 and y=184..536 on the
+1280x720 canvas for your mechanism. Filter leader objects out of drawing and audit loops.
+Call compile_scene with the validated payload, scene, folder, ctx, and geometry.
+
+manifest contains name, summary, visual_conventions, prompt and example_spec. Use an abstract snake_case
+name of 3–48 characters. Describe every business field in prompt and include all top-level business
+fields and label_events in the example. Use the same label target IDs in the example and geometry.
 Use scene["duration"] for seconds and normalized fractions for drawing. Make a simple but
 representative example with start and end poses that can be distinguished using pixel measurements.
 Use data fields for the geometry and timing that can vary across lessons.

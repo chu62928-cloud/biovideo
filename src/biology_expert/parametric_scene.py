@@ -1,11 +1,12 @@
 """Trusted parameterized raster renderer. The model supplies data only."""
+import re
 import subprocess
 
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .flow_chain import SmartLabel
+from .flow_chain import LayoutConflict, SmartLabel
 from .overlay_composer import BG, FPS, HEIGHT, STAGE_HEIGHT, TITLE_HEIGHT, WIDTH, encode_args, font
 from .v6_state import save
 
@@ -29,6 +30,96 @@ def windows(rows):
         end = b
 
 
+# Slots stay in the four margins of the stage. The mechanism fits inside
+# x=324..956, y=184..536 of the 1280x720 canvas.
+_LABEL_SLOTS = tuple(
+    (side, (left, top, right, top + 80))
+    for side, left, right in (("left", 24, 300), ("right", 980, 1256))
+    for top in (184, 272, 360, 448)
+) + tuple(
+    (side, (left, top, left + 300, top + 72))
+    for side, top in (("top", TITLE_HEIGHT + 8), ("bottom", TITLE_HEIGHT + STAGE_HEIGHT - 80))
+    for left in (328, 652)
+)
+
+
+def allocate_label_slots(anchors):
+    """Return object layout keyed by anchor ID. Sides are preferences, not requirements."""
+    check(isinstance(anchors, (list, tuple)) and len(anchors) <= len(_LABEL_SLOTS),
+          f"Expected at most {len(_LABEL_SLOTS)} label anchors")
+    by_id = {}
+    for anchor in anchors:
+        check(isinstance(anchor, dict) and {"id", "text", "target", "side"} <= anchor.keys(),
+              "Label anchor requires id, text, target and side")
+        key, text, target, side = (anchor[field] for field in ("id", "text", "target", "side"))
+        check(isinstance(key, str) and key and key not in by_id, "Label anchor IDs must be unique")
+        check(isinstance(text, str) and text.strip() and len(text) <= 120, f"Invalid label text for {key}")
+        check(side in ("left", "right", "top", "bottom"), f"Invalid label side for {key}")
+        check(isinstance(target, (list, tuple)) and len(target) == 2
+              and all(type(value) in (float, int) for value in target)
+              and 0 <= target[0] < WIDTH and TITLE_HEIGHT <= target[1] < TITLE_HEIGHT + STAGE_HEIGHT,
+              f"Label anchor {key} must point inside the stage")
+        color = anchor.get("color", "#AABBCB")
+        check(isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color), f"Invalid label color for {key}")
+        by_id[key] = text, target, side, color
+
+    free = list(enumerate(_LABEL_SLOTS))
+    layout = {}
+    pending = sorted(by_id.items(), key=lambda item: (item[1][1][1], item[1][1][0], item[0]))
+    for preferred_only in (True, False):
+        overflow = []
+        for key, (_, (tx, ty), preferred, color) in pending:
+            def rank(entry):
+                index, (side, (x1, y1, x2, y2)) = entry
+                distance = ((x1 + x2) / 2 - tx)**2 + ((y1 + y2) / 2 - ty)**2
+                return side != preferred, distance, index
+
+            chosen = min(free, key=rank)
+            _, (side, slot) = chosen
+            if preferred_only and side != preferred:
+                overflow.append((key, by_id[key]))
+                continue
+            free.remove(chosen)
+            x1, y1, x2, y2 = slot
+            if side in ("left", "right"):
+                edge = (x2 + 2 if side == "left" else x1 - 2, (y1+y2)/2)
+            else:
+                edge = ((x1+x2)/2, y2 + 2 if side == "top" else y1 - 2)
+            layout[key] = dict(slot=list(slot), leader=[*edge, tx, ty], managed_label=True, leader_color=color)
+        pending = overflow
+    return layout
+
+
+def _fit_managed_label(text, object_id, slot):
+    left, top, right, bottom = slot
+    width = right - left - 8
+    center = ((left + right) / 2, (top + bottom) / 2)
+    for size in range(25, 9, -1):
+        face = font(size, text=text)
+        lines = []
+        line = ""
+        for word in text.split():
+            proposed = f"{line} {word}" if line else word
+            if face.getlength(proposed) <= width:
+                line = proposed
+                continue
+            if line:
+                lines.append(line)
+            line = word
+            while face.getlength(line) > width:
+                split = next(i for i in range(1, len(line)+1) if face.getlength(line[:i]) > width) - 1
+                lines.append(line[:split])
+                line = line[split:]
+        if line:
+            lines.append(line)
+        height = len(lines) * (size+5)
+        if height <= bottom - top:
+            width_used = max(face.getlength(line) for line in lines) + 8
+            x, y = center
+            return SmartLabel(tuple(lines), size, center, (x-width_used/2, y-height/2, x+width_used/2, y+height/2))
+    raise LayoutConflict([object_id], (0, 1), 1)
+
+
 def compile_scene(ir, scene, folder, ctx, geometry, frame):
     if "archetype" not in ir:
         ir = ir | {"archetype": scene["archetype"]}
@@ -40,13 +131,21 @@ def compile_scene(ir, scene, folder, ctx, geometry, frame):
     for event in ir.get("label_events", []):
         obj = objects_by_id[event["target_id"]]
         slot = obj["slot"]
-        label = SmartLabel.fit(event["text"], obj["id"], [slot], (event["start_frac"], 1), occupied, nominal=25, minimum=17)
+        managed = obj.get("managed_label") is True
+        if managed:
+            label = _fit_managed_label(event["text"], obj["id"], slot)
+            occupied.append((obj["id"], label.box, (event["start_frac"], 1)))
+        else:
+            label = SmartLabel.fit(event["text"], obj["id"], [slot], (event["start_frac"], 1),
+                                   occupied, nominal=25, minimum=17)
         check(label.box[1] >= TITLE_HEIGHT and label.box[3] <= TITLE_HEIGHT+STAGE_HEIGHT,
               "Label outside stage")
         if obj.get("role") == "species":
             check(label.box[0]-24 >= slot[0], "Legend symbol does not fit label slot")
         events.append(dict(id=obj["id"] + "_label", kind="label", target=obj["id"], start=event["start_frac"],
                            lines=label.lines, box=label.box, center=label.center, size=label.size))
+        if managed:
+            events[-1]["managed_label"] = True
     objects.extend(dict(id=obj["id"]+"_leader", role="leader", target=obj["id"], endpoints=obj["leader"])
                    for obj in list(objects) if "leader" in obj)
     registry = dict(archetype=ir["archetype"], duration=duration, objects=objects, events=events, **geometry)
@@ -75,11 +174,15 @@ class RasterScene:
         image = Image.new("RGB", (WIDTH, HEIGHT), BG)
         draw = ImageDraw.Draw(image)
         self.frame(draw, self.registry, t)
-        for event in self.registry["events"]:
-            if event["kind"] != "label" or t < event["start"]:
-                continue
-            obj = next(row for row in self.registry["objects"] if row["id"] == event["target"])
-            if "leader" in obj:
+        visible_labels = [event for event in self.registry["events"]
+                          if event["kind"] == "label" and event["start"] <= t]
+        managed = [event for event in visible_labels if event.get("managed_label")]
+        objects = {row["id"]: row for row in self.registry["objects"]}
+        if managed:
+            self._draw_managed_leaders(image, managed, visible_labels, objects)
+        for event in visible_labels:
+            obj = objects[event["target"]]
+            if "leader" in obj and not event.get("managed_label"):
                 line=list(obj["leader"])
                 if obj.get("preserve_anchor"):
                     # Preserve the painted target pixel at the leader tip.
@@ -93,10 +196,23 @@ class RasterScene:
                 y = event["center"][1]
                 particle(draw,x,y,obj)
             x, y = event["center"]
-            face = font(event["size"])
-            draw.multiline_text((x,y), "\n".join(event["lines"]), font=face, anchor="mm",
+            text = "\n".join(event["lines"])
+            face = font(event["size"], text=text) if event.get("managed_label") else font(event["size"])
+            draw.multiline_text((x,y), text, font=face, anchor="mm",
                                 align="center", fill="#F5F5F5")
         return image
+
+    @staticmethod
+    def _draw_managed_leaders(image, labels, visible_labels, objects):
+        layer = Image.new("RGBA", image.size)
+        draw = ImageDraw.Draw(layer)
+        for event in labels:
+            obj = objects[event["target"]]
+            draw.line(obj["leader"], fill=obj["leader_color"], width=2)
+        # Clear every visible label box, including legacy boxes in mixed scenes.
+        for event in visible_labels:
+            draw.rectangle(event["box"], fill=(0, 0, 0, 0))
+        image.paste(layer, mask=layer.getchannel("A"))
 
     def render(self, folder):
         target = folder/"diagram_raw.mp4"

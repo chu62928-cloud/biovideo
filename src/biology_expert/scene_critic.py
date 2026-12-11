@@ -61,6 +61,13 @@ def l0_check(video, base, expected_duration, layout, canvas_audit=None, *, regis
         registry = Path(base).parent / "object_registry.json"
         if registry.exists():
             data = json.loads(registry.read_text())
+            labels = [event for event in data.get("events", ()) if event.get("kind") == "label"]
+            if any(event.get("managed_label") for event in labels):
+                duration = data["duration"]
+                elements = [dict(zone="stage", box=event["box"], start=event["start"]*duration, end=duration)
+                            for event in labels]
+                counts = layout_report([*layout["elements"], *elements])
+                checks["layout"] = not (layout.get("unplaced") or any(counts.values()))
             if registered_audit is None:
                 from .harness.archetypes import ArchetypeRegistry
                 registered_audit = ArchetypeRegistry().plugins[data.get("archetype","flow_chain")].audit_l0

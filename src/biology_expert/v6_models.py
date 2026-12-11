@@ -25,6 +25,13 @@ LIMIT_OPTIONS = {
 }
 
 
+def _architect_token_usage(usage):
+    reasoning = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
+    output = usage.get("completion_tokens")
+    return dict(reasoning_tokens=reasoning, output_tokens=output,
+                answer_tokens=output-reasoning if output is not None and reasoning is not None else None)
+
+
 def add_limit_arguments(parser):
     def positive(value):
         import argparse
@@ -112,6 +119,10 @@ class CallLedger:
     def _mark_error(self, row, error):
         row.update(status="error", error_type=type(error).__name__,
                    http_status=http_status(error), usage=getattr(error, "usage", None))
+        if "architect_model" in row:
+            row.update(_architect_token_usage(row["usage"] or {}))
+            if getattr(error, "response_model", None):
+                row["architect_model"] = error.response_model
         row.update({field: getattr(error, field) for field in
                     ("provider_code", "provider_message", "provider_request_id")
                     if getattr(error, field, None) is not None})
@@ -223,13 +234,15 @@ class PhaseModels:
         self.root.mkdir(parents=True, exist_ok=True)
         self.ledger = CallLedger(self.root, limit, overrides, sleep_fn=sleep_fn)
 
-    def ask(self, purpose, instruction, context, scene=None):
+    def ask(self, purpose, instruction, context, scene=None, *, architect_model=None):
         from gpt_request import request_deepseek_token
 
         needed = ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL")
-        _require(needed)
+        if architect_model and purpose != "primitive_synthesis":
+            raise ValueError("Architect model overrides require primitive_synthesis")
+        _require(needed[:2] if architect_model else needed)
         prompt = instruction + "\nInput JSON:\n" + json.dumps(context, ensure_ascii=False)
-        identity = digest(prompt)
+        identity = digest({"model": architect_model, "prompt": prompt}) if architect_model else digest(prompt)
         cached = self.root / f"text_{identity}.json"
         if cached.exists():
             return load(cached)
@@ -238,15 +251,25 @@ class PhaseModels:
             os.environ["CODE2VIDEO_STAGE"] = "v6_" + purpose
             try:
                 response, usage = request_deepseek_token(
-                    prompt, log_id=call_id, max_tokens=6144 if purpose.startswith("diagram_") or purpose=="primitive_synthesis" else 4600,
-                    max_retries=1, json_mode=not purpose.startswith("diagram_")
+                    prompt, log_id=call_id, max_tokens=12288 if architect_model else
+                    6144 if purpose.startswith("diagram_") or purpose=="primitive_synthesis" else 4600,
+                    max_retries=1, json_mode=not purpose.startswith("diagram_"),
+                    **({"model": architect_model} if architect_model else {})
                 )
             except ValueError as error:
                 raw = load(self.root / "deepseek_raw" / f"{call_id}.response.json", {})
                 error.usage = raw.get("usage")
+                if architect_model:
+                    error.response_model = raw.get("model")
                 raise
-            return response.choices[0].message.content, usage, {"response_model": response.model}
-        raw = self.ledger.call("deepseek", purpose, scene, {"prompt_sha256": identity}, send)
+            details = {"response_model": response.model}
+            if architect_model:
+                details.update(architect_model=response.model, **_architect_token_usage(usage))
+            return response.choices[0].message.content, usage, details
+        metadata = {"prompt_sha256": identity}
+        if architect_model:
+            metadata.update(architect_model=architect_model, requested_architect_model=architect_model)
+        raw = self.ledger.call("deepseek", purpose, scene, metadata, send)
         if purpose == "scene_plan_review":
             for attempt in range(2):
                 try:

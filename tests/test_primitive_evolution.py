@@ -2,6 +2,9 @@ import ast
 import hashlib
 import inspect
 import json
+import runpy
+import sys
+from itertools import combinations
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +16,7 @@ from biology_expert.harness import archetypes, conformance, evolution, evolved_r
 from biology_expert.harness.sdk_exemplar import EXEMPLAR_LOGIC_CODE, EXEMPLAR_MANIFEST
 from biology_expert.harness.sdk_reference import sdk_error_hint
 from biology_expert.ir_fields import ValidationCollector
-from biology_expert.parametric_scene import Samples, compile_scene, mask
+from biology_expert.parametric_scene import Samples, allocate_label_slots, compile_scene, mask
 from biology_expert.harness.primitive_module import assemble_primitive_module, normalize_manifest, read_primitive_metadata
 from biology_expert.harness.evolution_gate import HOST_PRELUDE_CODE, HOST_PRELUDE_SYMBOLS, ast_security_and_hygiene_gate
 
@@ -352,7 +355,8 @@ def test_live_sdk_exemplar_passes_all_five_checks():
 def test_sdk_card_uses_live_signatures():
     card = evolution.build_sdk_reference().splitlines()
     for name, callable in (("ValidationCollector.check_fields", ValidationCollector.check_fields),
-                           ("compile_scene", compile_scene), ("Samples", Samples), ("mask", mask),
+                           ("compile_scene", compile_scene), ("allocate_label_slots", allocate_label_slots),
+                           ("Samples", Samples), ("mask", mask),
                            ("Samples.frame", Samples.frame)):
         assert f"{name}{inspect.signature(callable)}" in card
 
@@ -429,6 +433,8 @@ def test_host_owns_archetype_and_payload_validator_receives_only_business_fields
     validate = scope["validate"]
     assert str(inspect.signature(validate)) == "(ir, *, labels_required=False)"
     assert "archetype" not in metadata["ALLOWED_FIELDS"]
+    assert "label_events" not in metadata["ALLOWED_FIELDS"]
+    assert scope["validate_payload"]({"tracks": metadata["EXAMPLE_SPEC"]["tracks"]}) == {"upper", "lower"}
     expected = EXEMPLAR_MANIFEST["example_spec"]
     assert validate(metadata["EXAMPLE_SPEC"], labels_required=True) == expected
     assert metadata["EXAMPLE_SPEC"] == expected | {"archetype": metadata["NAME"]}
@@ -442,6 +448,14 @@ def test_host_owns_archetype_and_payload_validator_receives_only_business_fields
     assert validate(no_labels)["label_events"] == []
     with pytest.raises(ValueError, match="missing required target"):
         validate(no_labels, labels_required=True)
+    unlabeled = {key: value for key, value in metadata["EXAMPLE_SPEC"].items() if key != "label_events"}
+    assert "label_events" not in validate(unlabeled)
+    with pytest.raises(ValueError, match="missing required target"):
+        validate(unlabeled, labels_required=True)
+    with pytest.raises(ValueError, match="target_id='ghost'"):
+        validate(unlabeled | {"label_events": [{"target_id":"ghost", "text":"Missing", "start_frac":0}]})
+    with pytest.raises(ValueError, match="start_frac"):
+        validate(unlabeled | {"label_events": [{"target_id":"upper", "text":"Upper"}]})
 
 
 def test_payload_module_cannot_replace_the_host_validate_binding():
@@ -478,3 +492,86 @@ def test_payload_round_trips_through_persisted_ir_and_production_sandbox(tmp_pat
     assert result["archetype"] == name
     assert json.loads((tmp_path/"diagram_ir.json").read_text()) == spec
     assert (tmp_path/"diagram_raw.mp4").stat().st_size > 0
+
+
+def test_legacy_payload_validator_can_return_none():
+    logic = EXEMPLAR_LOGIC_CODE.replace("validate_payload(payload):", "validate_payload(payload, *, labels_required=False):")
+    logic = logic.replace('["tracks"]):', '["tracks"], ["label_events"]):', 1).replace("    return ids", "    return None")
+    source = assemble_primitive_module(EXEMPLAR_MANIFEST, logic)
+    scope = {}
+    exec(source, scope)
+    metadata = read_primitive_metadata(source)
+    assert scope["validate"](metadata["EXAMPLE_SPEC"]) == EXEMPLAR_MANIFEST["example_spec"]
+
+
+@pytest.mark.parametrize("count", [2, 4, 6, 8])
+def test_managed_label_slots_pass_compiler_and_l0(tmp_path, count):
+    from biology_expert.overlay_composer import TITLE_HEIGHT, STAGE_HEIGHT, WIDTH, OverlayComposer
+    from biology_expert.scene_critic import l0_check
+
+    labels = [dict(id=f"object_{i}", text=("W"*120 if i == 0 else f"Track {i}"),
+                   target=(480+15*i, 190+41*i), side="left") for i in range(count)]
+    slots = allocate_label_slots(labels)
+    assert slots == allocate_label_slots(list(reversed(labels)))
+    rectangles = [row["slot"] for row in slots.values()]
+    for x1,y1,x2,y2 in rectangles:
+        assert 0 < x1 < x2 < WIDTH and TITLE_HEIGHT < y1 < y2 < (TITLE_HEIGHT + STAGE_HEIGHT)
+        assert x2 <= 300 or x1 >= 980 or y2 <= 184 or y1 >= 536
+    assert all(min(a[2],b[2]) <= max(a[0],b[0]) or min(a[3],b[3]) <= max(a[1],b[1])
+               for a,b in combinations(rectangles,2))
+    assert sum(box[2] <= 300 for box in rectangles) == min(count,4)
+
+    ir = {"archetype":"fixture", "label_events":[dict(target_id=row["id"], text=row["text"], start_frac=0)
+                                                for row in labels]}
+    objects = [dict(id=row["id"], role="track", **slots[row["id"]]) for row in labels]
+    scene = dict(duration=1, title="Managed labels", captions=[], measured_diagram=True, flow_layout=True)
+    def frame(draw, registry, t):
+        draw.rectangle((350+90*t,250,520+90*t,330), fill="#C14632")
+    compiled = compile_scene(ir, scene, tmp_path, SimpleNamespace(relative=str), {"objects":objects}, frame)
+    raw = compiled.render(tmp_path)
+    video, layout = OverlayComposer().compose(scene, raw, 1, tmp_path)
+    audit = lambda *_: {"passed":True}
+    check = l0_check(video, raw, 1, layout, registered_audit=audit)
+    assert check["passed"], check
+    assert check["overlap_count"] == check["out_of_bounds_count"] == 0
+    registry_path = tmp_path/"object_registry.json"
+    registry = json.loads(registry_path.read_text())
+    registry["events"][1]["box"] = registry["events"][0]["box"]
+    registry_path.write_text(json.dumps(registry))
+    overlap = l0_check(video, raw, 1, layout, registered_audit=audit)
+    assert not overlap["passed"] and overlap["overlap_count"] == 1
+
+
+def test_architect_model_cli_routes_only_synthesis_and_records_actual_usage(tmp_path, monkeypatch):
+    import gpt_request
+
+    for key, value in (("DEEPSEEK_MODEL", "online-model"), ("DEEPSEEK_BASE_URL", "https://example.invalid"),
+                       ("DEEPSEEK_API_KEY", "test-key")):
+        monkeypatch.setenv(key, value)
+    sent = []
+    def request(prompt, **kwargs):
+        sent.append(kwargs.get("model"))
+        model = "architect-revision" if kwargs.get("model") else "online-model"
+        return SimpleNamespace(model=model, choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok":true}'))]), {
+            "completion_tokens": 42, "completion_tokens_details": {"reasoning_tokens": 18}, "total_tokens": 62}
+    monkeypatch.setattr(gpt_request, "request_deepseek_token", request)
+    script = Path(__file__).resolve().parents[1]/"scripts/evolve_primitive.py"
+    cli = runpy.run_path(str(script))
+    def evolve(gap, architect, **kwargs):
+        assert architect.ask("primitive_match", "choose", {}) == {"ok": True}
+        ticket = evolution.GapTicket("Two paths", "CAPABILITY_GAP", None, "Pair", (), ())
+        assert architect.synthesize(ticket, {}, None, {"stage":"stage_a"}) == {"ok": True}
+        return {"status":"mock"}
+    monkeypatch.setitem(cli["main"].__globals__, "evolve_primitive", evolve)
+    destination = tmp_path/"run"
+    monkeypatch.setattr(sys, "argv", [str(script), "--gap", "fixture.json", "--out", str(destination),
+                                     "--architect-model", "offline-test-model"])
+    cli["main"]()
+    assert sent == [None, "offline-test-model"]
+    ledger = json.loads((destination/"calls/model_calls.json").read_text())
+    events = [json.loads(line)["payload"] for line in (destination/"evolution.jsonl").read_text().splitlines()]
+    for record in (ledger[1], events[1]):
+        assert record["requested_architect_model"] == "offline-test-model"
+        assert record["architect_model"] == "architect-revision"
+        assert record["reasoning_tokens"] == 18 and record["output_tokens"] == 42 and record["answer_tokens"] == 24
+    assert "architect_model" not in ledger[0] and "architect_model" not in events[0]

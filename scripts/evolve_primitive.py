@@ -1,6 +1,7 @@
 """Synthesize, verify, or promote a controlled Visual IR primitive."""
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -24,6 +25,8 @@ def main():
     parser.add_argument("--benchmarks",nargs="+",type=Path,default=[])
     parser.add_argument("--feedback",type=Path)
     parser.add_argument("--replaces")
+    parser.add_argument("--architect-model", default=os.environ.get("DEEPSEEK_ARCHITECT_MODEL") or "deepseek-v4-pro",
+                        help="DeepSeek model for offline synthesis and repair")
     args = parser.parse_args()
     if args.gap:
         if args.out is None:
@@ -38,12 +41,15 @@ def main():
         def ask(purpose, instruction, context):
             before = len(models.ledger.rows)
             try:
-                return models.ask(purpose, instruction, context)
+                override = {"architect_model": args.architect_model} if purpose == "primitive_synthesis" else {}
+                return models.ask(purpose, instruction, context, **override)
             finally:
                 for row in models.ledger.rows[before:]:
                     record("model_usage", {"call_id": row["call_id"], "purpose": purpose,
                                           "repair_for": (context.get("feedback") or {}).get("stage"),
-                                          "usage": row.get("usage")})
+                                          "usage": row.get("usage"),
+                                          **{key: row[key] for key in ("architect_model", "requested_architect_model",
+                                             "reasoning_tokens", "output_tokens", "answer_tokens") if key in row}})
 
         try:
             result = evolve_primitive(args.gap,PrimitiveArchitect(ask),topic=args.topic,log=record,

@@ -1080,12 +1080,15 @@ if __name__ == "__main__":
     # print(response_claude)
 
 
-def request_deepseek_token(prompt, log_id=None, max_tokens=10000, max_retries=2, json_mode=False, *, sleep_fn=None):
+def request_deepseek_token(prompt, log_id=None, max_tokens=10000, max_retries=2, json_mode=False, *, sleep_fn=None, model=None):
     """OpenAI-compatible provider; all connection settings come from environment."""
     import uuid
     from biology_expert.transport import http_status, retry_transport
     required = ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL")
-    missing = [k for k in required if not os.environ.get(k)]
+    model = model or os.environ.get(required[2])
+    missing = [k for k in required[:2] if not os.environ.get(k)]
+    if not model:
+        missing.append(required[2])
     if missing:
         raise ValueError("Missing environment variables: " + ", ".join(missing))
     client = OpenAI(api_key=os.environ[required[0]], base_url=os.environ[required[1]],
@@ -1101,13 +1104,13 @@ def request_deepseek_token(prompt, log_id=None, max_tokens=10000, max_retries=2,
         attempt += 1
         started = time.monotonic()
         record = {"call_id": call_id, "attempt": attempt, "provider": "deepseek",
-                  "requested_model": os.environ[required[2]], "max_tokens": max_tokens,
+                  "requested_model": model, "max_tokens": max_tokens,
                   "stage": os.environ.get("CODE2VIDEO_STAGE", "unknown"),
                   "thinking": os.environ.get("DEEPSEEK_THINKING", "enabled"),
                   "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         try:
             response = client.chat.completions.create(
-                model=os.environ[required[2]], messages=[{"role":"user", "content":prompt}],
+                model=model, messages=[{"role":"user", "content":prompt}],
                 max_tokens=max_tokens,
                 **({"response_format":{"type":"json_object"}} if json_mode else {}),
                 extra_body={"thinking": {"type": os.environ.get("DEEPSEEK_THINKING", "enabled")}})

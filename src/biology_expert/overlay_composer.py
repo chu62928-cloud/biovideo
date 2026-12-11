@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 WIDTH, HEIGHT, FPS = 1280, 720, 30
 TITLE_HEIGHT, STAGE_HEIGHT = 96, 528
 BG = (8, 13, 21)
-ZONES = {"title": (32, 8, 1248, 88), "compact_title": (32, 5, 1248, 53),
+ZONES = {"stage": (0, TITLE_HEIGHT, WIDTH, TITLE_HEIGHT + STAGE_HEIGHT), "title": (32, 8, 1248, 88), "compact_title": (32, 5, 1248, 53),
          "condition": (36, 56, 1244, 91), "subtitle": (36, 630, 1244, 714)}
 
 

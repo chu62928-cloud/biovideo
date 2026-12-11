@@ -3,7 +3,7 @@
 EXEMPLAR_MANIFEST = {
     "name": "parallel_track_motion",
     "summary": "Colored markers travel on two fixed parallel tracks.",
-    "visual_conventions": "Each marker keeps its color. Text sits below the tracks.",
+    "visual_conventions": "Each marker keeps its color. The host places labels in the safe margins.",
     "prompt": "Use exactly two tracks with distinct hex colors and one label event per track.",
     "example_spec": {
         "tracks": [
@@ -17,9 +17,9 @@ EXEMPLAR_MANIFEST = {
     },
 }
 
-EXEMPLAR_LOGIC_CODE = """def validate_payload(payload, *, labels_required=False):
+EXEMPLAR_LOGIC_CODE = """def validate_payload(payload):
     c = ValidationCollector()
-    if not c.check_fields(payload, NAME, ["tracks", "label_events"]):
+    if not c.check_fields(payload, NAME, ["tracks"]):
         c.raise_if_any(NAME)
     ids, colors = set(), set()
     tracks = list(c.rows(payload, "tracks"))
@@ -30,23 +30,26 @@ EXEMPLAR_LOGIC_CODE = """def validate_payload(payload, *, labels_required=False)
             if isinstance(track["color"], str):
                 colors.add(track["color"].lower())
     c.add(len(colors) == 2, "Track colors must be distinct")
-    c.labels(payload, ids, required=ids if labels_required else ())
     c.raise_if_any(NAME)
-    return payload
+    return ids
 
 def compile_ir(ir, scene, folder, ctx):
     payload = validate(ir, labels_required=bool(scene.get("diagram_labels")))
-    objects = []
-    for i, track in enumerate(payload["tracks"]):
-        left = 160 + 610 * i
-        objects.append(track | {"role": "track", "slot": [left, 490, left + 350, 550]})
+    tracks = payload["tracks"]
+    anchors = [{"id": event["target_id"], "text": event["text"],
+                "target": (370, 255 + 140 * i), "side": "left"}
+               for i, track in enumerate(tracks)
+               for event in payload.get("label_events", []) if event["target_id"] == track["id"]]
+    layout = allocate_label_slots(anchors)
+    objects = [track | {"role": "track"} | layout.get(track["id"], {}) for track in tracks]
     return compile_scene(payload, scene, folder, ctx, {"objects": objects}, draw_frame)
 
 def draw_frame(draw, r, t):
-    for i, obj in enumerate(r["objects"]):
+    tracks = [obj for obj in r["objects"] if obj["role"] == "track"]
+    for i, obj in enumerate(tracks):
         y = 255 + 140 * i
-        draw.line((260, y, 1000, y), fill="#546475", width=3)
-        x = 300 + 600 * t
+        draw.line((324, y, 956, y), fill="#546475", width=3)
+        x = 350 + 550 * t
         draw.ellipse((x - 22, y - 22, x + 22, y + 22), fill=obj["color"])
 
 def audit(video, r):
@@ -55,6 +58,8 @@ def audit(video, r):
         start, end = samples.frame(0), samples.frame(1)
         events = []
         for obj in r["objects"]:
+            if obj["role"] != "track":
+                continue
             a = np.where(mask(start, obj["color"]))[1]
             b = np.where(mask(end, obj["color"]))[1]
             dx = float(b.mean() - a.mean()) if a.size and b.size else 0.0

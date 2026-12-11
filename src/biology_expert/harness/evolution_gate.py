@@ -2,13 +2,14 @@
 import ast
 import re
 
-HOST_PRELUDE_CODE = """import math
+LEGACY_HOST_PRELUDE_CODE = """import math
 import numpy
 import numpy as np
 from PIL import Image, ImageDraw
 from biology_expert.ir_fields import ValidationCollector
 from biology_expert.parametric_scene import Samples, check, compile_scene, fraction, identities, mask, windows
 """
+HOST_PRELUDE_CODE = LEGACY_HOST_PRELUDE_CODE + "from biology_expert.parametric_scene import allocate_label_slots\n"
 HOST_PRELUDE_SYMBOLS = frozenset(
     alias.asname or alias.name for node in ast.parse(HOST_PRELUDE_CODE).body for alias in node.names
 )
@@ -52,12 +53,17 @@ def _calls(node):
             for n in ast.walk(node) if isinstance(n, ast.Call) and isinstance(n.func, (ast.Name, ast.Attribute))}
 
 
+def uses_host_labels(function):
+    return function.name == "validate_payload" and not function.args.kwonlyargs
+
+
 def _check_signature(function, count):
     args = function.args
     positional = args.posonlyargs + args.args
     is_validator = function.name in {"validate", "validate_payload"}
+    has_label_flag = is_validator and not uses_host_labels(function)
     if (len(positional) != count or args.defaults or args.vararg or args.kwarg
-            or is_validator and (
+            or has_label_flag and (
                 [arg.arg for arg in args.kwonlyargs] != ["labels_required"]
                 or not isinstance(args.kw_defaults[0], ast.Constant)
                 or args.kw_defaults[0].value is not False)
@@ -171,7 +177,11 @@ def validate_logic(tree, banned_topic_tokens=(), *, legacy_imports=False):
         raise ValueError("validate is reserved for the host when validate_payload is defined")
     if not validators:
         raise ValueError("Define validate_payload for host-managed validation, or validate for a legacy module")
-    _check_signature(functions[next(iter(validators))], 1)
+    validator = functions[next(iter(validators))]
+    _check_signature(validator, 1)
+    if uses_host_labels(validator) and any(
+            isinstance(node, ast.Constant) and node.value == "label_events" for node in ast.walk(validator)):
+        raise ValueError("The host validates label_events; keep it out of validate_payload")
     if REQUIRED.keys() - functions.keys():
         raise ValueError(f"Missing plugin functions: {sorted(REQUIRED.keys() - functions.keys())}")
     for name, count in REQUIRED.items():
@@ -181,6 +191,8 @@ def validate_logic(tree, banned_topic_tokens=(), *, legacy_imports=False):
         raise ValueError("compile_ir must use compile_scene")
     if "validate_payload" in validators and "validate" not in compiler_calls:
         raise ValueError("compile_ir must call the host-generated validate wrapper")
+    if uses_host_labels(validator) and "allocate_label_slots" not in compiler_calls:
+        raise ValueError("compile_ir must use allocate_label_slots for host-managed labels")
     audit = functions["audit"]
     if not {"Samples", "frame", "mask"} <= _calls(audit):
         raise ValueError("audit must decode video with Samples.frame and measure pixels with mask")
