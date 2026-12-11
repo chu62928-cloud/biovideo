@@ -183,3 +183,58 @@ def test_modified_approved_bytes_block_publication(fx):
     Path(fx.runner.ledger.candidate("b")["video_path"]).write_bytes(b"changed")
     assert not fx.runner.run()["release_approved"]
     assert ("cuts",2) not in fx.trace
+
+
+def test_approved_handoff_reaches_producer_and_cut_director(fx, monkeypatch):
+    from biology_expert.harness.production import LessonServices
+
+    board = {"scenes":[{"scene_id":sid,"archetype":"mock_aperture"} for sid in ("a", "b")]}
+    save(fx.root/"storyboard.json", board)
+    fx.restart()
+    colors = {"layer":"#555555", "trace":"#E11D48"}
+    spec = {"colors":colors, "opening":[0,1], "opening_window":[.25,.75],
+            "growth":[.1,.9], "view":"local", "channels":1}
+    assert fx.tool("a", "update_scene_spec", archetype="mock_aperture", spec=spec)["ok"]
+    fx.tool("a", "render_and_check_l0")
+    assert "previous_scene_handoff" not in fx.tool("b", "inspect_scene_state")
+    sha = fx.runner.ledger.candidate("a")["video_sha256"]
+    fx.ingest("a", sha, "PASS")
+    expected = {"scene_id":"a", "archetype":"mock_aperture", "colors":colors,
+                "terminal_values":{"opening":1, "growth":.9},
+                "scalar_controls":{"view":"local", "channels":1}}
+    assert fx.tool("b", "inspect_scene_state")["previous_scene_handoff"] == expected
+    initial_calls = []
+
+    def producer_ask(purpose, prompt, context, sid):
+        assert context["previous_scene_handoff"] == expected
+        assert "[end, end]" in prompt
+        initial_calls.append(sid)
+        return {"tool":"declare_gap_and_stop", "arguments":{"scene_id":sid,
+                "missing_capability":"offline only", "evidence":"fixture"}}
+
+    monkeypatch.setattr(fx, "ask", producer_ask)
+    fx.runner.producer.run(fx.runner, "b")
+    assert initial_calls == ["b"]
+
+    fx.verdicts = ["PASS"]
+    fx.tool("b", "update_scene_spec", archetype="mock_aperture", spec=spec)
+    fx.tool("b", "render_and_check_l0")
+    fx.tool("b", "request_l1_review")
+    feedback = {"target_scene_id":"b", "cut_between":["a","b"], "actionable_fix":"Carry the prior endpoint."}
+    assert fx.runner.ledger.reopen_cut("b", feedback, 2)
+    state = fx.runner.inspect("b", full=True)
+    director_calls = []
+
+    def director_ask(purpose, prompt, context):
+        assert purpose == "harness_director_revision"
+        assert context["previous_scene_handoff"] == expected
+        assert context["cut_feedback"]["actionable_fix"] == feedback["actionable_fix"]
+        assert "[end, end]" in prompt
+        director_calls.append(purpose)
+        return {"scene":context["scene"]}
+
+    service = LessonServices(SimpleNamespace(root=fx.root, ask=director_ask), {})
+    service.revise(state, "Fix cut", [], fx.registry.capability_manifest())
+    assert director_calls == ["harness_director_revision"]
+    fx.runner.producer.run(fx.runner, "b")
+    assert initial_calls == ["b","b"]

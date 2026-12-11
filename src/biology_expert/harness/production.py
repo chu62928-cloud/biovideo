@@ -18,6 +18,7 @@ from ..textbook_figures import scoped_references
 from ..v6_state import load, save
 from .archetypes import ArchetypeRegistry
 from .runner import LessonHarnessRunner
+from .tools import HANDOFF_RULES, previous_scene_handoff
 
 
 class LessonServices:
@@ -112,10 +113,13 @@ class LessonServices:
         return report
 
     def revise(self,state,reason,conflicts,manifest):
+        handoff = previous_scene_handoff(
+            state, {name for name in manifest if name != natural_motion.NAME})
         change = self.lesson.ask("harness_director_revision",
             "Revise this single scene within frozen claims and the available capabilities. Return JSON {scene}. "
-            "Preserve scene_id, duration and the neighboring cuts.", {"scene":state["contract"],"reason":reason,
-            "conflicts":conflicts,"facts":self.facts,"board":self.prepare(manifest),"capabilities":manifest})
+            "Preserve scene_id, duration and the neighboring cuts. " + (HANDOFF_RULES if handoff else ""),
+            {"scene":state["contract"],"reason":reason,"conflicts":conflicts,"facts":self.facts,
+             "board":self.prepare(manifest),"capabilities":manifest,"cut_feedback":state.get("cut_feedback")} | handoff)
         return change["scene"]
 
     def validate_board(self,board):

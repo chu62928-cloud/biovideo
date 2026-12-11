@@ -174,8 +174,14 @@ class ArchetypeRegistry:
                     raise ValueError("Registered name differs from plugin NAME")
                 if "visual_limits" in entry:
                     limits = validate_visual_limits(entry["visual_limits"])
-                    if "VISUAL_LIMITS" in metadata and metadata["VISUAL_LIMITS"] != limits:
-                        raise ValueError("Registry visual_limits differ from the hashed module declaration")
+                    declared = metadata.get("VISUAL_LIMITS")
+                    if declared is not None:
+                        # A measured side can be added to registry metadata for a frozen module.
+                        comparable = limits if "single_channel_side" in declared else {
+                            key: value for key, value in limits.items() if key != "single_channel_side"
+                        }
+                        if declared != comparable:
+                            raise ValueError("Registry visual_limits differ from the hashed module declaration")
                     metadata["VISUAL_LIMITS"] = limits
                 self.register(bind_primitive(source,metadata))
                 if entry["status"] == "staging":

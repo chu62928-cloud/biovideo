@@ -3,6 +3,7 @@ import json
 from collections import deque
 
 from ..v6_models import BudgetExhausted
+from .tools import HANDOFF_RULES, previous_scene_handoff
 
 TERMINAL = {"APPROVED","PENDING_L1_REVIEW","CAPABILITY_GAP","STOPPED_BUDGET"}
 
@@ -27,6 +28,8 @@ class SceneProducerAgent:
             plugin = manifest.get(state["contract"].get("archetype"), {})
             context = {"ir_prompt":plugin.get("ir_prompt"),"example_specs":plugin.get("example_specs",{}),"scene":state,"tools":runner.tools.schemas,
                        "visual_conventions":plugin.get("visual_conventions"),"observations":list(observations)}
+            handoff = previous_scene_handoff(state, runner.registry.compiled_plugins())
+            context.update(handoff)
             try:
                 if state["status"]=="RENDERED_L0_PASS":
                     if self.models.ledger.remaining("qwen",sid,"l1_review")<=0:
@@ -34,7 +37,7 @@ class SceneProducerAgent:
                     choice={"tool":"request_l1_review","arguments":{"scene_id":sid}}
                 else:
                     choice = self.models.ask("scene_producer",
-                        "Keep mechanism_mode identical in adjacent hinge_valve_aperture shots. Preserve previous_scene_closing_state unless the contract declares a reset or new view: carry visible roles at start_frac 0, completed edges as visible, and shared auxiliary structures with timed activation. Prioritize cut_feedback; update the spec or escalate the contract or transition to the director, then render and review the revised candidate. Use the precomputed scene.contract.states start_frac/end_frac boundaries for transitions, edges, phases, node_events and label_events. Correct all numbered errors together in the next update_scene_spec; check hierarchy, coupled modes and conserved counts against example_specs. After render_and_check_l0 succeeds immediately request_l1_review before editing or rendering again. When scene.draft is empty, first call update_scene_spec with the complete spec matching ir_prompt. Render only after saving, when the fingerprint is new or unrendered. update_scene_spec only saves a draft. render_and_check_l0 builds the video from that draft using the current compiler. request_l1_review obtains a verdict. Do not resubmit an already saved draft. Read all findings. Choose one available tool. Return JSON {tool,arguments}. "
+                        (HANDOFF_RULES if handoff else "") + "Keep mechanism_mode identical in adjacent hinge_valve_aperture shots. Preserve previous_scene_closing_state unless the contract declares a reset or new view: carry visible roles at start_frac 0, completed edges as visible, and shared auxiliary structures with timed activation. Prioritize cut_feedback; update the spec or escalate the contract or transition to the director, then render and review the revised candidate. Use the precomputed scene.contract.states start_frac/end_frac boundaries for transitions, edges, phases, node_events and label_events. Correct all numbered errors together in the next update_scene_spec; check hierarchy, coupled modes and conserved counts against example_specs. After render_and_check_l0 succeeds immediately request_l1_review before editing or rendering again. When scene.draft is empty, first call update_scene_spec with the complete spec matching ir_prompt. Render only after saving, when the fingerprint is new or unrendered. update_scene_spec only saves a draft. render_and_check_l0 builds the video from that draft using the current compiler. request_l1_review obtains a verdict. Do not resubmit an already saved draft. Read all findings. Choose one available tool. Return JSON {tool,arguments}. "
                         "Compare current_build_fingerprint with the active candidate. A changed build can render the existing valid spec with updated compiler capabilities. Only edit semantics if needed. Combine orthogonal edits before rendering. Escalate incompatible contracts or report missing capabilities.",
                         context,sid)
                 result = runner.invoke(sid,choice.get("tool"),choice.get("arguments"))

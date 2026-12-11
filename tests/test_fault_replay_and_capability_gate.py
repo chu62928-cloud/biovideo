@@ -428,3 +428,93 @@ def test_host_blocks_explicit_extra_sprite_even_on_auditor_pass():
     assert planned == 2 and result["review"]["decision"] == "PASS"
     audits = [event[1] for event in events if event[0] == "scene_plan_review"]
     assert audits == ["REVISE","PASS"]
+
+
+def test_static_delayed_pair_blocks_before_plugin_validation():
+    from types import SimpleNamespace
+    from biology_expert.harness.tools import validate_draft
+
+    calls = []
+    plugin = SimpleNamespace(validate=lambda ir: calls.append(ir) or ir)
+    static = {"opening":[1,1], "opening_window":[.375,.625]}
+    with pytest.raises(ValueError, match="opening=.*is static and contradicts delayed opening_window"):
+        validate_draft(plugin, static)
+    assert not calls
+    for spec in (static | {"opening_window":[0,1]}, static | {"opening":[0,1]}):
+        assert validate_draft(plugin, spec) == spec
+    assert len(calls) == 2
+
+
+def test_color_validation_suggests_legal_contrasting_replacements():
+    from types import SimpleNamespace
+    from biology_expert.harness.tools import validate_draft
+
+    def reject(ir):
+        raise ValueError("colors.reference and colors.output must be distinct (RGB channel diff >= 60)")
+
+    used = {"reference":"#A8A8A8", "output":"#B4B4B4", "connector":"#526370"}
+    with pytest.raises(ValueError, match="colors.reference and colors.output must be distinct") as exc:
+        validate_draft(SimpleNamespace(validate=reject), {"colors":used})
+    suggestion = str(exc.value).partition("against current colors): ")[2]
+    replacements = json.loads(suggestion)
+    assert 2 <= len(replacements) <= 3
+    for color in replacements:
+        for existing in used.values():
+            assert max(abs(a-b) for a,b in zip(bytes.fromhex(color[1:]), bytes.fromhex(existing[1:]))) >= 80
+
+
+def test_measured_single_channel_side_aligns_registry_planner_and_audit(monkeypatch):
+    from test_scope_calibration import FACTS, TASK as PLAN_TASK, proposal
+
+    name = "paired_window_tracks"
+    source = DEFAULT_PRIMITIVES/(name+".py")
+    sha = "ae6cbabaa13204f9ebb84476cb5e7fa8be2e0271033d4c90ffc6a2442a73f267"
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == sha
+    monkeypatch.setenv("BIOVIDEO_INCLUDE_STAGING", "1")
+    plugin = ArchetypeRegistry(include_staging=True).plugins[name]
+    assert plugin.source_sha256 == sha
+    assert plugin.visual_limits["single_channel_side"] == "upper"
+    events = []
+    planned = 0
+
+    def ask(purpose, prompt, context):
+        nonlocal planned
+        assert context["visual_limits"][name]["single_channel_side"] == "upper"
+        if purpose == "lesson_archetype":
+            assert "only for an abstract graph of discrete nodes" in prompt
+            assert "independent_stage_control" in prompt
+            assert "contact_transfer" in prompt
+            return {"archetype":name,"required_capabilities":["continuous_track","template_guided_growth"]}
+        assert "single_channel_side" in prompt and "managed label anchor" in prompt
+        if purpose == "scene_plan":
+            board = proposal()
+            for shot in board["scenes"]:
+                shot["archetype"] = name
+                shot.pop("unsupported_reason", None)
+                shot["diagram_labels"] = []
+            if planned == 0:
+                board["scenes"][0]["states"][0]["visual_state"] = "The opening window slides horizontally along the upper track."
+            else:
+                assert "supports_independent_object_translation=false" in str(context["feedback"])
+                board["scenes"][0]["states"][0]["visual_state"] = "The local opening expands and the upper track gains a trace."
+            planned += 1
+            return board
+        assert purpose == "scene_plan_review"
+        return {"decision":"PASS","blocker_issues":[]}
+
+    result = plan(PLAN_TASK | {"engine":"v6"}, FACTS, ask, lambda *event:events.append(event))
+    assert planned == 2 and result["review"]["decision"] == "PASS"
+    audits = [event[1] for event in events if event[0] == "scene_plan_review"]
+    assert audits == ["REVISE","PASS"]
+
+
+def test_single_channel_measurement_checks_declared_side():
+    frames = _probe_frames()
+    products, references = "#2288FF", ("#AAAAAA",)
+    rows = single_side_exclusivity(frames, products, references)
+    sides = {row["single_channel_side"] for row in rows if row["passed"]}
+    assert len(sides) == 1
+    observed = next(iter(sides))
+    other = "lower" if observed == "upper" else "upper"
+    assert all(row["passed"] for row in single_side_exclusivity(frames, products, references, expected_side=observed))
+    assert not any(row["passed"] for row in single_side_exclusivity(frames, products, references, expected_side=other))

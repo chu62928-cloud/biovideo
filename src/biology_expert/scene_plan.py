@@ -1144,6 +1144,11 @@ every visual_state or observable contract. Follow grammar_constraints for topolo
 Move a permitted simplification to captions or condition text and use the frozen facts'
 allowed_simplifications. Preserve essential claims. Flag missing essential capabilities instead of
 promising an unrenderable visual. In audit return REVISE when design or any other field violates a limit. Record that finding as blocking.
+When single_channel_side is present, place the active template role and its managed label anchor on that
+upper or lower track, where channels=1 draws its product. Check the role assignment in audit.
+For supports_independent_object_translation=false, reject an opening window that shifts along the tracks
+or a separately rendered object that slides over them. If the geometry grammar permits, use a fixed or
+expanding local opening, delayed growth and a stable hold. Describe independent travel in captions only.
 For supports_extra_sprites=false, independently scan geometry in entity_style_guide, every visual_state
 and the observable_contract. Treat even a small separately rendered envelope, detached moving block or
 overlay sprite as a blocker unless the primitive explicitly declares that layer. Remove that visual promise
@@ -1330,7 +1335,7 @@ no dependency is needed."""
 
 
 def visual_limit_blockers(storyboard, plugin_limits):
-    from .harness.visual_limits import explicit_extra_sprite
+    from .harness.visual_limits import explicit_extra_sprite, explicit_object_translation
 
     def texts(value):
         if isinstance(value, str):
@@ -1346,7 +1351,12 @@ def visual_limit_blockers(storyboard, plugin_limits):
     blockers = []
     for index, shot in enumerate(storyboard["scenes"], 1):
         plugin = shot.get("archetype")
-        if shot.get("modality_route") != DIAGRAM or plugin_limits.get(plugin, {}).get("supports_extra_sprites") is not False:
+        limits = plugin_limits.get(plugin, {})
+        checks = [(key, detect) for key, detect in (
+            ("supports_extra_sprites", explicit_extra_sprite),
+            ("supports_independent_object_translation", explicit_object_translation),
+        ) if limits.get(key) is False]
+        if shot.get("modality_route") != DIAGRAM or not checks:
             continue
         styles = scope_entity_style_guide(shot, storyboard.get("entity_style_guide", []))
         fields = {"design":shot.get("design"), "entity_style_guide":[e["geometry"] for e in styles],
@@ -1354,11 +1364,12 @@ def visual_limit_blockers(storyboard, plugin_limits):
                   "observable_contract":shot.get("observable_contract")}
         sid = shot.get("scene_id", f"scene_{index:02}")
         for field, value in fields.items():
-            match = next((match for text in texts(value) if (match := explicit_extra_sprite(text))), None)
-            if match:
-                blockers.append(f"{sid} {field}: {plugin} has supports_extra_sprites=false. "
-                                f"Remove the visual promise '{match}' and keep the supported geometry. "
-                                "Explain the context in captions or condition strips using permitted simplifications.")
+            for capability, detect in checks:
+                match = next((match for text in texts(value) if (match := detect(text))), None)
+                if match:
+                    blockers.append(f"{sid} {field}: {plugin} has {capability}=false. "
+                                    f"Remove the visual promise '{match}' and keep the supported geometry. "
+                                    "Explain the context in captions or condition strips using permitted simplifications.")
     return blockers
 
 
@@ -1446,7 +1457,9 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
             "required_capabilities (array drawn from known_visual_requirements) and required_visual_features (array drawn from known_visual_features). "
             "Use required_capabilities for essential topology. Use required_visual_features only for optional styling, "
             "including directional arrows in a physical scene. Compare styling only among plugins that already express the mechanism. "
-            "A directed_relation is for a requested abstract edge or signal graph. A physical geometry change needs its own topology even if it could also be summarized by arrows. "
+            "Use directed_relation only for an abstract graph of discrete nodes linked by directed arrows (flow_chain). "
+            "Never require directed_relation solely for successive steps on a continuous track or in transport or gating. "
+            "Use independent_stage_control when stages of a mechanism must be timed separately. "
             "Use contact_transfer for actual attachment, release and deposition between distinct subjects. "
             "An opening within a continuous track requires continuous_track and local_opening. "
             "New paths that grow along existing source paths require continuous_track and template_guided_growth "

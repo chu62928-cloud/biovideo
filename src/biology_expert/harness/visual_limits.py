@@ -6,6 +6,7 @@ FLAG_KEYS = (
     "supports_extra_sprites", "supports_direction_arrows", "supports_independent_object_translation",
 )
 LIMIT_KEYS = frozenset((*COUNT_KEYS, *FLAG_KEYS, "grammar_constraints"))
+CHANNEL_SIDES = ("upper", "lower")
 
 
 def visual_limits(reference_colors, output_colors, labels, *, extras=False, arrows=False, translation=False, grammar=()):
@@ -21,8 +22,10 @@ def legacy_visual_limits(managed_labels=5):
 
 
 def validate_visual_limits(value):
-    if not isinstance(value, dict) or value.keys() != LIMIT_KEYS:
-        raise ValueError(f"visual_limits must declare exactly {sorted(LIMIT_KEYS)}")
+    if not isinstance(value, dict) or value.keys() - {"single_channel_side"} != LIMIT_KEYS:
+        raise ValueError(f"visual_limits must declare {sorted(LIMIT_KEYS)} with optional single_channel_side")
+    if "single_channel_side" in value and value["single_channel_side"] not in CHANNEL_SIDES:
+        raise ValueError("visual_limits.single_channel_side must be upper or lower")
     for key in COUNT_KEYS:
         if type(value[key]) is not int or value[key] < 0:
             raise ValueError(f"visual_limits.{key} must be a nonnegative integer")
@@ -46,10 +49,31 @@ _OMISSION = re.compile(r"\b(?:no|without|omit(?:ted)?|never|exclude(?:d)?|do not
 _CAPTION_ONLY = re.compile(r"\b(?:caption|condition strip)[ -]only\b|\bonly in (?:the )?(?:caption|condition strip)\b", re.I)
 
 
-def explicit_extra_sprite(text):
-    """Recognize explicit pictorial promises. Leave implicit geometry to semantic review."""
+_MOTION_SUBJECT = r"(?:windows?|bubbles?|bodies|objects?|sprites?|markers?|complex(?:es)?|cursors?)"
+_TRANSLATE = r"(?:translat\w*|slid\w*|travel\w*|shift\w*|drift\w*)"
+_TRANSLATION = re.compile(
+    rf"\b(?:{_MOTION_SUBJECT}\s+(?:[\w-]+\s+){{0,4}}?(?:{_TRANSLATE}|mov(?:e[sd]?|ing))"
+    r"\s+(?:\w+\s+){0,2}?(?:horizontally|vertically|sideways|laterally|left(?:ward|wards)?|right(?:ward|wards)?"
+    r"|along|across|from left to right|from right to left|to the left|to the right)"
+    rf"|{_TRANSLATE}\s+(?:(?:an?|the|local|opening|open|whole|entire|independent)\s+){{0,5}}{_MOTION_SUBJECT}"
+    r"|mov(?:e[sd]?|ing)\s+(?:(?:an?|the|local|whole|entire)\s+){0,4}opening windows?)\b",
+    re.I,
+)
+
+
+def _explicit_promise(text, pattern):
     for clause in re.split(r"[;,\n]|(?<=\.)\s+", text):
-        match = _EXTRA_OBJECT.search(clause)
+        match = pattern.search(clause)
         if match and not _OMISSION.search(clause[:match.start()]) and not _OMISSION.search(clause[match.end():match.end()+28]) and not _CAPTION_ONLY.search(clause):
             return match.group()
     return None
+
+
+def explicit_extra_sprite(text):
+    """Recognize explicit pictorial promises. Leave implicit geometry to semantic review."""
+    return _explicit_promise(text, _EXTRA_OBJECT)
+
+
+def explicit_object_translation(text):
+    """Recognize rigid movement promises while allowing local expansion and path growth."""
+    return _explicit_promise(text, _TRANSLATION)

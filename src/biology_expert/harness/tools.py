@@ -1,11 +1,90 @@
 """Agent-visible tool contracts. Runtime services supply lesson-specific I/O."""
 import json
+import math
+import re
 from pathlib import Path
 from jsonschema import validate
 
 from ..flow_chain import LayoutConflict
 from ..state import digest
 from ..v6_state import load
+
+
+PALETTE = ("#CBD5E1", "#94A3B8", "#334155", "#2588EB", "#22C55E", "#F59E0B",
+           "#E11D48", "#A855F7", "#FDE047", "#67E8F9", "#FB7185", "#D8B4FE")
+HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+COLOR_CONTRAST_ERROR = re.compile(r"must be distinct|rgb channel diff|colou?r (?:contrast|separation)", re.I)
+
+HANDOFF_RULES = (
+    "For a same-primitive cut use previous_scene_handoff. Start each carried state at its prior terminal value. "
+    "To hold it, write [end, end] and use a full-span window [0.0, 1.0]. Continue new changes from end. "
+    "Replay an earlier state only when this scene explicitly declares a reset or replay. "
+    "Prefer reusing the approved colors and compatible scalar settings. "
+)
+
+
+def _numeric_pair(value):
+    return (isinstance(value, list) and len(value) == 2
+            and all(type(item) is int or (type(item) is float and math.isfinite(item)) for item in value))
+
+
+def previous_scene_handoff(state, compiled_plugins):
+    previous = state.get("previous_scene_closing_state")
+    archetype = state["contract"].get("archetype")
+    if not previous or previous["archetype"] != archetype or archetype not in compiled_plugins:
+        return {}
+    spec = previous["approved_spec"]
+    return {
+        "previous_scene_handoff": {
+            "scene_id": previous["scene_id"],
+            "archetype": archetype,
+            "colors": spec.get("colors", {}),
+            "terminal_values": {key: value[1] for key, value in spec.items()
+                                if not key.endswith("_window") and _numeric_pair(value)},
+            "scalar_controls": {key: value for key, value in spec.items()
+                                if key != "archetype" and type(value) in (str, int, float, bool)},
+        }
+    }
+
+
+def _rgb(value):
+    if isinstance(value, str) and HEX_COLOR.fullmatch(value):
+        return tuple(bytes.fromhex(value[1:]))
+    return None
+
+
+def validate_draft(plugin, ir):
+    errors = []
+    for key, initial_and_final in ir.items():
+        if key.endswith("_window") or not _numeric_pair(initial_and_final):
+            continue
+        window = ir.get(f"{key}_window")
+        if _numeric_pair(window) and window[0] > .05 and abs(initial_and_final[1] - initial_and_final[0]) < 1e-6:
+            errors.append(
+                f"{key}={initial_and_final} is static and contradicts delayed {key}_window={window}; "
+                f"use a changing range such as [0.0, 1.0] to animate at {window[0]}, "
+                f"or set {key}_window=[0.0, 1.0] if holding a static state from t=0."
+            )
+    if errors:
+        raise ValueError("\n".join(errors))
+    try:
+        return plugin.validate(ir)
+    except ValueError as error:
+        colors = ir.get("colors")
+        if not isinstance(colors, dict) or not COLOR_CONTRAST_ERROR.search(str(error)):
+            raise
+        used = [rgb for value in colors.values() if (rgb := _rgb(value)) is not None]
+        if not used:
+            raise
+        options = []
+        for color in PALETTE:
+            rgb = _rgb(color)
+            if all(max(abs(a-b) for a, b in zip(rgb, other)) >= 80 for other in used):
+                options.append(color)
+        if not options:
+            raise
+        raise ValueError(f"{error}\nSuggested high-contrast replacement hex values "
+                         f"(RGB diff >= 80 against current colors): {json.dumps(options[:3])}") from error
 
 
 def schema(**fields):
@@ -62,7 +141,7 @@ class SceneTools:
 
     def inspect_scene_state(self,sid):
         state = self.runner.inspect(sid)
-        return state | {"approved_archetype":state["contract"].get("archetype"), "has_saved_draft":bool(state["draft"])}
+        return state | previous_scene_handoff(state, self.runner.registry.compiled_plugins()) | {"approved_archetype":state["contract"].get("archetype"), "has_saved_draft":bool(state["draft"])}
 
     def manage_sprite(self,sid,entity_id,mode,reject_reason=""):
         state = self.runner.inspect(sid,full=True)
@@ -109,7 +188,7 @@ class SceneTools:
                 raise ValueError("Conflicting archetypes in tool arguments and spec")
             spec = spec | {"archetype": archetype}
         stripped = sorted((spec.keys() & ENVELOPE_KEYS) - plugin.allowed_fields) if plugin.allowed_fields is not None else []
-        draft = {"archetype":archetype,"spec":plugin.validate({k:v for k,v in spec.items() if k not in stripped})}
+        draft = {"archetype":archetype,"spec":validate_draft(plugin, {k:v for k,v in spec.items() if k not in stripped})}
         self._draft_change(sid,"draft",draft)
         fp = self.runner.fingerprint(sid)
         state_windows = [{k:state[k] for k in ("state_id","start_frac","end_frac") if k in state}

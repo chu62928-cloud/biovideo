@@ -346,7 +346,8 @@
           "Draw two reference tracks in one shared color and grow one or two traces in one shared output color.",
           "Keep a single active trace on its own track. Preserve paired flanks outside a local opening.",
           "Use two managed path labels. Explain auxiliary shapes and cues in captions."
-        ]
+        ],
+        "single_channel_side": "upper"
       },
       "generalization_topics": [],
       "telemetry": {

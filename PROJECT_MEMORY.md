@@ -755,3 +755,10 @@ Part 1 已推送 `a1e0280`。本轮查重 1 次、956 词元，Pro 合成 2 次�
 封存题规划硬需求为 continuous_track、directed_relation 和 template_guided_growth。可选箭头未作为拦截条件，但当前没有插件同时声明三项核心能力，因此 CAPABILITY_GAP。传粉仍因缺少 contact_transfer 返回 CAPABILITY_GAP。两道规划拦截均没有逐镜制片调用。没有正式获批整片或晋升。复制和转录的逐镜评审以及复制跨镜评审均由 qwen3.8-max 执行。完整机器记录见批次 `delayed-onset-results.json`。
 
 收官四组离线回归 143、173、150、183 项，共 649 项通过，0 失败、0 付费 API。runner 与冻结的历史原语源码均与 `780a0c6` 一致。暂存的新原语未经手工改动。
+
+
+## 相邻编译镜头接力与草稿预检
+
+基线 `8209191`。同原语的相邻镜头把上一镜已批准的终值、配色和标量控制量交给制作代理和切点返修导演。双端点静态区间配延迟窗在插件执行前拒绝，已有配色区分错误在可用时附安全替代色。离散有向图、独立时序与实物接触的选型依据已明确。规划和审核共享单通道已验证活跃侧及窗口位移上限。登记给 `paired_window_tracks` 补录 upper，来自上一轮 Check 10 的上侧实测，原语哈希沿用 `ae6cbabaa13204f9ebb84476cb5e7fa8be2e0271033d4c90ffc6a2442a73f267`。
+
+四组先期离线回归 [143, 174, 150, 187]，合计 654 项通过、0 失败、0 付费 API。记录位于 `runs/approved-handoff-gTwczrzU/part1-final-verified/`。宿主启动器及冻结原语源码字节与基线一致。

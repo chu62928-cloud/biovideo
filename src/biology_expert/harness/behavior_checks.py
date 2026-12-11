@@ -186,7 +186,7 @@ def midstate_hold(frames, counts):
                           passed=min(similarity) >= .995 and all(min(v) >= .9 for v in ious.values()))]
 
 
-def single_side_exclusivity(frames, product, references):
+def single_side_exclusivity(frames, product, references, *, expected_side=None):
     rows = []
     for t in TIMES[1:]:
         masks = frames[t][2]
@@ -204,6 +204,11 @@ def single_side_exclusivity(frames, product, references):
         row = dict(t=t, y_mid=mid, upper_px=upper, lower_px=lower, passed=passed)
         if not passed:
             row["diagnostic"] = "Draw at least 100 product pixels on one template side and at most 15 on the opposite side. Remove bridging strokes and loops."
+        else:
+            side = "upper" if upper > lower else "lower"
+            row["single_channel_side"] = side
+            if expected_side is not None and side != expected_side:
+                row.update(passed=False, diagnostic=f"Expected product on the {expected_side} track, measured {side}.")
         rows.append(row)
     return rows
 

@@ -235,6 +235,12 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
         rows += compare_single_changes(frames, products, references)
         return rows
 
+    expected_side = (getattr(candidate, "VISUAL_LIMITS", None) or {}).get("single_channel_side")
+
+    def single_channel_rows():
+        return [dict(probe=key, **row) for key in (single, "reduced_full")
+                for row in single_side_exclusivity(frames[key], products, references, expected_side=expected_side)]
+
     # A growth phase may begin with a short initial hold; check after its onset.
     stable_times = TIMES[1:]
     checks = {
@@ -247,13 +253,17 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
         BEHAVIOR_CHECKS[3]: evaluate(BEHAVIOR_CHECKS[3], (hold,),
                                     lambda: midstate_hold(frames[hold], counts)),
         BEHAVIOR_CHECKS[4]: evaluate(BEHAVIOR_CHECKS[4], (single, "reduced_full"),
-                                    lambda: [dict(probe=key, **row) for key in (single, "reduced_full")
-                                             for row in single_side_exclusivity(frames[key], products, references)]),
+                                    single_channel_rows),
         BEHAVIOR_CHECKS[5]: (evaluate(BEHAVIOR_CHECKS[5], (only, single), lambda: connector_integrity(
             frames[only], frames[single], connector, references, local_window=probes[single].get("local_window")))
             if connector else dict(check=11, passed=True, applicable=False, elapsed_s=0,
                                    reason="No connector color was declared")),
     }
+    side_check = checks[BEHAVIOR_CHECKS[4]]
+    if side_check["passed"]:
+        sides = {row["single_channel_side"] for row in side_check["measurements"]}
+        if len(sides) == 1:
+            side_check["single_channel_side"] = sides.pop()
     if DELAYED_PROBE in probes:
         checks[BEHAVIOR_CHECKS[-1]] = evaluate(BEHAVIOR_CHECKS[-1], (DELAYED_PROBE,),
             lambda: delayed_onset_gating(frames[DELAYED_PROBE], products, references,

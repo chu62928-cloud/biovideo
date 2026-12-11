@@ -10,7 +10,7 @@ SQLite 保存镜头、候选、审核及工具调用，FileLock 串行化同一�
 
 ## 插件接口
 
-ArchetypePlugin 提供 name、capability_summary、ir_prompt、validate(ir)、compile(ir,scene,folder,ctx)、audit_l0(video,registry)。ArchetypeRegistry.register 接入插件。导演和制作代理从 capability_manifest() 读取能力与输入约束。开合与空间梯度通过同一注册接口扩展，runner.py 和 producer_agent.py 保持原有循环。
+ArchetypePlugin 提供 name、capability_summary、ir_prompt、validate(ir)、compile(ir,scene,folder,ctx)、audit_l0(video,registry)。ArchetypeRegistry.register 接入插件。导演和制作代理从 capability_manifest() 读取能力与输入约束。开合与空间梯度通过同一注册接口扩展，runner.py 和 producer_agent.py 沿用同一个制作循环。
 
 ## 禁止回退
 
@@ -149,3 +149,10 @@ Check 7 对同一开口模式校验主参照的像素位置和面积。只改变
 开口和产物生长各自采用归一化起止时间窗，在启动前维持初态，在窗口内插值，结束后保持终态。新受控原语提供延迟启动探针。Check 12 在两次开场采样检查产物缺席、主轨稳定和配对连接完整，并在完成采样检查产物连通组数及主轨几何变化。插件自审读取实际窗口。颜色冲突报告具体字段与色值。
 
 分镜的可选视觉特征用于给拓扑匹配的候选排序。分镜审核检查已登记图层和视觉边界。宿主额外拦截受限分镜中明确承诺的独立包络、附加精灵或游离图形，输出阻塞问题并要求修订，避免由审核回包的误通过冻结不支持的画面。进化查重只看核心原语及内置原语。全部已登记名称，包括归档名，均用于保留名校验并提供给合成模型。
+
+
+### 同原语相邻镜头与草稿校验
+
+相邻编译镜头使用同一原语时，制作代理和切点返修导演从账本已批准的上镜草稿读取终态、合法配色和标量设置。续接镜头从终态开始，静态保持使用相同端点和全长时间窗。分镜可显式要求重置或重播。候选仍须通过逐镜与切点审核。
+
+宿主在插件草稿校验前拦截静态区间与显式延迟窗的冲突。配色区分错误可附带与已有颜色最大通道差至少为 80 的替代色。拓扑选型将离散有向图、分阶段时间控制和真实接触传递作为独立能力。Check 10 报告单通道实测活跃侧。登记表可以给冻结模块补录经核验的单通道侧，分镜和审核据此绑定模板与标签。宿主在自由位移受限时拦截明确的窗口平移承诺。
