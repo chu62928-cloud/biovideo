@@ -207,7 +207,7 @@
       "name": "paired_rung_track_growth",
       "module_file": "paired_rung_track_growth.py",
       "sha256": "345ae73675822af6d41dbe96d3208978cfc6405dd434a8cfb6821fb4a78938ae",
-      "status": "staging",
+      "status": "archived",
       "created_from_gap": {
         "trigger_topic": "Paired tracks with independent guided output and local opening",
         "failure_mode": "L1_UNEXPRESSIBLE",
@@ -270,6 +270,82 @@
           "Draw two reference tracks in one shared color and grow one or two traces in one shared output color.",
           "Use two managed track labels. Explain auxiliary connectors in captions.",
           "Keep a single active trace on its own track. Preserve paired flanks outside a local opening."
+        ]
+      },
+      "generalization_topics": [],
+      "telemetry": {
+        "uses": 0,
+        "l0_pass_rate": null,
+        "l1_pass_rate": null
+      }
+    },
+    {
+      "name": "paired_window_tracks",
+      "module_file": "paired_window_tracks.py",
+      "sha256": "ae6cbabaa13204f9ebb84476cb5e7fa8be2e0271033d4c90ffc6a2442a73f267",
+      "status": "staging",
+      "created_from_gap": {
+        "trigger_topic": "Paired tracks that open and grow at independent delayed times",
+        "failure_mode": "L1_UNEXPRESSIBLE",
+        "existing_plugin_attempted": "paired_rung_track_growth",
+        "missing_topology": "Keep the initial pose until the configured onset, interpolate only within the opening_window or growth_window, and hold the final pose after that window. Their schedules are independent.\nThe opening and growth endpoint pairs are separate from their normalized windows. Every business key needed by the compiler, including both exact *_window keys, must appear in example_spec.\nSupply delayed_onset_spec with opening=[0,1], growth=[0,1], opening_window=[.45,.85], growth_window=[.55,.90] and one or two output channels with both primary structures visible and no early output.\nIn each visual guide, keep transparent color bounds and named main layers. Validation errors must give both conflicting colors.<field> names, their literal #RRGGBB values and a numeric minimum color distance.\nKeep two reference paths intact, honor the single-sided output, and preserve secondary connections in paired flanks. Paint secondary marks below the continuous tracks.\nUse a new abstract name outside reserved_names. Keep opening_mode exactly as the shared schema key. Respect the registered optional visual features.",
+        "required_invariants": [
+          "Two continuous paired tracks and no output remain static before scheduled onsets.",
+          "After the first onset, open the tracks locally or fully. After the second onset, grow only the allowed output.",
+          "Retain final tracks, output count and paired flanks as declared."
+        ],
+        "banned_topic_tokens": [
+          "bee",
+          "chromosome",
+          "dna",
+          "gene",
+          "helicase",
+          "helix",
+          "mrna",
+          "nucleotide",
+          "pollen",
+          "polymerase",
+          "protein",
+          "replication",
+          "ribosome",
+          "rna",
+          "rrna",
+          "stigma",
+          "transcription",
+          "trna"
+        ]
+      },
+      "banned_topic_tokens": [
+        "bee",
+        "chromosome",
+        "dna",
+        "gene",
+        "helicase",
+        "helix",
+        "mrna",
+        "nucleotide",
+        "pollen",
+        "polymerase",
+        "protein",
+        "replication",
+        "ribosome",
+        "rna",
+        "rrna",
+        "stigma",
+        "transcription",
+        "trna"
+      ],
+      "visual_limits": {
+        "max_reference_colors": 1,
+        "max_output_colors": 1,
+        "max_managed_labels": 2,
+        "supports_extra_sprites": false,
+        "supports_direction_arrows": false,
+        "supports_independent_object_translation": false,
+        "grammar_constraints": [
+          "Draw two reference tracks in one shared color and grow one or two traces in one shared output color.",
+          "Keep a single active trace on its own track. Preserve paired flanks outside a local opening.",
+          "Use two managed path labels. Explain auxiliary shapes and cues in captions."
         ]
       },
       "generalization_topics": [],
