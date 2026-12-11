@@ -641,3 +641,14 @@ Final offline regression across four shards: 97 + 152 + 127 + 125 = 501 passed. 
 基线 `d0cf6a4`。新原语由宿主机验证 `archetype`，载荷验证器只接收业务字段。沙箱适配层恢复持久化草稿和编译所需的信封，继续兼容旧原语的公有校验入口。字段集合同时支持空格分隔字符串和字符串可迭代集合。
 
 定向测试 35 项通过，含双轨范例五项沙箱检查和真实生产沙箱的保存、编译往返。四组全仓离线回归 160、135、168、152 项，共 615 项通过，0 失败、0 付费 API。runner.py 与基线一致。证据位于 `runs/payload-contract-8wc1smbl/reproducibility/offline-tests/`。
+
+
+### 真实合成与独立重跑
+
+代码 `679d0b2`，沿用冻结的 DNA 半保留复制失败诊断。首批 `runs/payload-contract-8wc1smbl` 调用 DeepSeek 6 次、44,190 词元，阶段 A 四轮修复用 37,547 词元。五份候选通过 AST。阶段 A 依次失败于必需标签缺失、缺少标签槽，以及三次同时可见标签的排版冲突，单次耗时 0.001–0.005 秒。
+
+独立重跑 `runs/payload-contract-rerun-eviym5rl` 使用首轮阶段 A 的结构化失败反馈，保持应用代码和门禁一致。DeepSeek 6 次、47,257 词元，阶段 A 四轮修复用 40,492 词元。五份候选通过 AST，均因对起点式标签事件调用要求结束比例的 `ValidationCollector.window` 而未通过阶段 A，单次耗时约 0.002 秒。末轮候选 `semiconservative_duplex_separation`，未完成注册。
+
+两批均未启动阶段 B，两个制片目录均未启动。登记表仍为空，未晋升核心。调用和候选实测留在各自服务器批次，未手改模型源码。两批合计 DeepSeek 12 次、91,447 词元。
+
+两批实测结束后，四组最终离线回归 160、135、168、152 项，共 615 项通过，0 失败、0 付费 API。runner.py 与基线零差异。最终回归位于重跑批次的 `reproducibility/final-tests/`。
