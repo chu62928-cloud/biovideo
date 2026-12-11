@@ -136,7 +136,7 @@
       "name": "paired_path_separation_growth",
       "module_file": "paired_path_separation_growth.py",
       "sha256": "60f66429ad37e13b381aaf8630c2ba621b2feeba754c237e76e0295ec42237c9",
-      "status": "staging",
+      "status": "archived",
       "created_from_gap": {
         "trigger_topic": "Semiconservative DNA replication",
         "failure_mode": "L1_UNEXPRESSIBLE",
@@ -196,6 +196,82 @@
         "transcription",
         "trna"
       ],
+      "generalization_topics": [],
+      "telemetry": {
+        "uses": 0,
+        "l0_pass_rate": null,
+        "l1_pass_rate": null
+      }
+    },
+    {
+      "name": "paired_rung_track_growth",
+      "module_file": "paired_rung_track_growth.py",
+      "sha256": "345ae73675822af6d41dbe96d3208978cfc6405dd434a8cfb6821fb4a78938ae",
+      "status": "staging",
+      "created_from_gap": {
+        "trigger_topic": "Paired tracks with independent guided output and local opening",
+        "failure_mode": "L1_UNEXPRESSIBLE",
+        "existing_plugin_attempted": "paired_path_separation_growth",
+        "missing_topology": "In a paired opening pose, show connecting rungs with an auxiliary color painted behind the two primary tracks. In a full opening, remove most links as the two tracks separate while preserving both tracks.\nWith a local opening, preserve visible paired connections on both sides of the opening, including the last frame. Draw each single-channel output exclusively on one reference side, with no return stroke, vertical bridge, or closed rectangular loop.\nUse the independently controlled full/local modes, open and growth endpoints, and channel counts 0/1/2. Whole-shot render controls must respect the requested initial state and preserve a completed hold.\nUse exactly opening_mode as the schema key, native integer channels, and correctly named four probe specs. Declare the auxiliary connector_color separately from main colors. In the calibration probes keep foreground tracks thick and unbroken, with all crossing paint beneath them.",
+        "required_invariants": [
+          "Two continuous reference tracks are paired by transverse connectors.",
+          "The tracks open fully or locally and a controlled output grows along only the specified side.",
+          "Preserve the final pose and both flanks of the locally opened tracks."
+        ],
+        "banned_topic_tokens": [
+          "bee",
+          "chromosome",
+          "dna",
+          "gene",
+          "helicase",
+          "helix",
+          "mrna",
+          "nucleotide",
+          "pollen",
+          "polymerase",
+          "protein",
+          "replication",
+          "ribosome",
+          "rna",
+          "rrna",
+          "stigma",
+          "transcription",
+          "trna"
+        ]
+      },
+      "banned_topic_tokens": [
+        "bee",
+        "chromosome",
+        "dna",
+        "gene",
+        "helicase",
+        "helix",
+        "mrna",
+        "nucleotide",
+        "pollen",
+        "polymerase",
+        "protein",
+        "replication",
+        "ribosome",
+        "rna",
+        "rrna",
+        "stigma",
+        "transcription",
+        "trna"
+      ],
+      "visual_limits": {
+        "max_reference_colors": 1,
+        "max_output_colors": 1,
+        "max_managed_labels": 2,
+        "supports_extra_sprites": false,
+        "supports_direction_arrows": false,
+        "supports_independent_object_translation": false,
+        "grammar_constraints": [
+          "Draw two reference tracks in one shared color and grow one or two traces in one shared output color.",
+          "Use two managed track labels. Explain auxiliary connectors in captions.",
+          "Keep a single active trace on its own track. Preserve paired flanks outside a local opening."
+        ]
+      },
       "generalization_topics": [],
       "telemetry": {
         "uses": 0,
