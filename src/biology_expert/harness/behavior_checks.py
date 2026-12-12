@@ -40,8 +40,9 @@ def build_stage_roi_mask(frame_shape, object_registry, frame_index=None):
         if obj.get("role") in {"label", "legend"} and obj.get("box"):
             exclude_box(obj["box"])
         is_leader = obj.get("role") == "leader"
-        if aligned_line := aligned.get(obj.get("target") if is_leader else obj["id"]):
-            if is_leader:
+        target = obj.get("target") if is_leader else obj["id"]
+        if target in aligned:
+            if is_leader and (aligned_line := aligned[target]) is not None:
                 a, b, c, d = map(round, aligned_line)
                 # Mask the visual stroke and codec halo, stopping inside the
                 # four-pixel gap so the nearby mechanism stays measurable.

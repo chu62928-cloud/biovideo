@@ -128,6 +128,11 @@ def compile_scene(ir, scene, folder, ctx, geometry, frame):
     duration = scene["duration"]
     objects = geometry.pop("objects")
     objects_by_id = {row["id"]: row for row in objects}
+    entity_colors = {}
+    for row in scene.get("entity_style_guide", []):
+        name, color = row.get("entity"), row.get("color")
+        if isinstance(name, str) and isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            entity_colors.setdefault(" ".join(name.casefold().split()), set()).add(color.upper())
     occupied = []
     events = []
     for event in ir.get("label_events", []):
@@ -148,6 +153,9 @@ def compile_scene(ir, scene, folder, ctx, geometry, frame):
                            lines=label.lines, box=label.box, center=label.center, size=label.size))
         if managed:
             events[-1]["managed_label"] = True
+            colors = entity_colors.get(" ".join(event["text"].casefold().split()), set())
+            if len(colors) == 1:
+                events[-1]["target_color"] = next(iter(colors))
     objects.extend(dict(id=obj["id"]+"_leader", role="leader", target=obj["id"], endpoints=obj["leader"])
                    for obj in list(objects) if "leader" in obj)
     registry = dict(archetype=ir["archetype"], duration=duration, objects=objects, events=events, **geometry)
@@ -175,9 +183,16 @@ def _managed_leader_line(image, event, obj):
 
     x, y = map(round, line[-2:])
     gap = 4
+    color = event.get("target_color")
+    rgb = tuple(bytes.fromhex(color[1:])) if color else None
+
+    def foreground(box):
+        pixels = np.asarray(image.crop(box))
+        return np.all(pixels == rgb, axis=2) if rgb else np.any(pixels != BG, axis=2)
+
     left, top = max(0, x - gap), max(TITLE_HEIGHT, y - 1)
     right, bottom = min(WIDTH, x + gap + 1), min(TITLE_HEIGHT + STAGE_HEIGHT, y + 2)
-    if np.any(np.asarray(image.crop((left, top, right, bottom))) != BG):
+    if foreground((left, top, right, bottom)).any():
         return line
 
     # Search into the stage on the anchor's side of the midline, before any
@@ -189,13 +204,13 @@ def _managed_leader_line(image, event, obj):
     direction = 1 if side == "left" else -1
     left = x if side == "left" else max(0, x - radius)
     right = min(WIDTH, x + radius + 1) if side == "left" else x + 1
-    foreground = np.any(np.asarray(image.crop((left, top, right, bottom))) != BG, axis=2)
-    columns = np.flatnonzero(foreground.any(axis=0))
+    occupied = foreground((left, top, right, bottom))
+    columns = np.flatnonzero(occupied.any(axis=0))
     if not columns.size:
-        return line
+        return None if rgb else line
 
     column = columns[0] if side == "left" else columns[-1]
-    rows = np.flatnonzero(foreground[:, column])
+    rows = np.flatnonzero(occupied[:, column])
     runs = np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)
     # Prefer the continuous stroke over a small mark at the same edge.
     center = lambda run: top + (int(run[0]) + int(run[-1])) / 2
@@ -203,7 +218,7 @@ def _managed_leader_line(image, event, obj):
     target_x = int(left + column - direction * gap)
     start_x = event["box"][2 if side == "left" else 0] + direction * 2
     if (target_x - start_x) * direction <= 0:
-        return line
+        return None if rgb else line
     return [start_x, event["center"][1], target_x, target_y]
 
 
@@ -256,7 +271,8 @@ class RasterScene:
             line = _managed_leader_line(image, event, obj)
             if line != obj["leader"]:
                 aligned_leaders[event["target"]] = line
-            draw.line(line, fill=obj["leader_color"], width=2)
+            if line is not None:
+                draw.line(line, fill=obj["leader_color"], width=2)
         # Clear every visible label box, including legacy boxes in mixed scenes.
         for event in visible_labels:
             draw.rectangle(event["box"], fill=(0, 0, 0, 0))

@@ -10,7 +10,7 @@ from biology_expert.harness.archetypes import ArchetypeRegistry
 from biology_expert.harness.behavior_checks import build_stage_roi_mask
 from biology_expert.harness.tools import validate_draft
 from biology_expert.overlay_composer import BG, HEIGHT, WIDTH, OverlayComposer, measure_layout
-from biology_expert.parametric_scene import Samples, _managed_leader_line, mask
+from biology_expert.parametric_scene import Samples, _managed_leader_line, allocate_label_slots, compile_scene, mask
 from biology_expert.scene_critic import l0_check
 from biology_expert.v6_state import save
 from test_harness_loop import Fixture
@@ -119,6 +119,23 @@ def test_managed_leader_checks_the_requested_half_and_keeps_explicit_anchor():
     assert _managed_leader_line(image, event, obj) == [998, 302, 914, 257]
     anchored = obj | {"leader":[978, 302, 908, 257]}
     assert _managed_leader_line(image, event, anchored) == anchored["leader"]
+
+
+def test_named_label_waits_for_its_own_painted_color(tmp_path):
+    layout = allocate_label_slots([{"id":"upper", "text":"Mark", "side":"left", "target":[355, 290]}])
+    objects = [{"id":"upper", "role":"track"} | layout["upper"]]
+    ir = {"archetype":"fixture", "label_events":[{"target_id":"upper", "text":"  MARK  ", "start_frac":0}]}
+    scene = {"duration":1, "entity_style_guide":[{"entity":"Mark", "color":"#D2691E"}]}
+
+    def frame(draw, registry, t):
+        draw.rectangle((380, 253, 900, 263), fill="#2E5EAA")
+        if t:
+            draw.rectangle((380, 280, 392, 285), fill="#D2691E")
+
+    renderer = compile_scene(ir, scene, tmp_path, SimpleNamespace(relative=str), {"objects":objects}, frame)
+    assert renderer.registry["events"][0]["target_color"] == "#D2691E"
+    assert renderer.image(0).info["aligned_managed_leaders"]["upper"] is None
+    assert renderer.image(.25).info["aligned_managed_leaders"]["upper"][-2:] == [376, 282]
 
 
 def test_frozen_renderer_aligns_label_tips_on_decoded_frames(tmp_path, separation_registry):
