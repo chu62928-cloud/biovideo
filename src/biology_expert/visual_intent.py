@@ -17,7 +17,9 @@ Names inside the title of a process and evidence about an earlier or later proce
 or stages. Keep supporting agents, transport of each small unit, and later distribution optional when the
 user asks only to show the new structure growing and being formed. Preserve every explicitly requested
 interaction. Simple shapes may faithfully express the necessary motion.
-Use full_span_separation for complete separation of paired structures, local_opening for an explicitly local
+Never add completion of an entire stage, simultaneity, strict ordering, or direction from a neutral verb.
+Scope comes from the request and retrieved excerpts. A final composition does not specify a pathway.
+Use full_span_separation only for explicit, sourced complete separation, local_opening for an explicitly local
 opening, and template_guided_growth for visible extension along a reference. The two final paired
 products are an outcome of that growth, so merely showing completed pairs does not require a separate
 docking action. Use independent_attachment for an individually visible short mark docking against a

@@ -33,10 +33,10 @@ def main():
     parser.add_argument("--scene-max-duration", type=int, choices=range(5, 11))
     parser.add_argument("--workflow", choices=["agent", "fixed"])
     parser.add_argument("--render-strategy",choices=["auto","grounded_schematic","natural_motion"])
-    parser.add_argument("--engine", choices=["v5.1", "v6"])
+    parser.add_argument("--engine", choices=["v5.1", "v6"], help=argparse.SUPPRESS)
     parser.add_argument("--require-mixed", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--evidence-cache", type=Path)
-    parser.add_argument("--freeze-only", action="store_true", help="Freeze V6 facts and stop before planning")
+    parser.add_argument("--freeze-only", action="store_true", help="Freeze verified facts and stop before planning")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--include-staging", action="store_true", help="Enable staged primitives for this run")
     parser.add_argument("--dry-run", action="store_true")
@@ -61,12 +61,12 @@ def main():
     budget = (args.budget if args.budget is not None else
               existing.get("budget", max_budget) if existing else min(max_budget, 40))
     if not duration_range[0] <= args.duration <= duration_range[1] or not 1 <= budget <= max_budget:
-        parser.error(f"{engine}: duration {duration_range[0]}–{duration_range[1]}, "
+        parser.error(f"Expected duration {duration_range[0]}–{duration_range[1]}, "
                      f"text requests 1–{max_budget}")
     if args.require_mixed and (engine != "v6" or args.backend != "auto"):
-        parser.error("--require-mixed needs the V6 automatic backend")
+        parser.error("--require-mixed needs automatic routing in the evidence-driven workflow")
     if engine == "v6" and args.workflow != "agent":
-        parser.error("V6 uses the evidence-driven agent workflow")
+        parser.error("Use --workflow agent for evidence-driven lessons")
     task = {key: getattr(args, key) for key in
             ("request", "duration", "audience", "language", "backend", "workflow")}
     task["budget"] = budget
@@ -82,7 +82,7 @@ def main():
         if cutoff:
             task["scene_max_duration"] = cutoff
     elif limit_overrides(args):
-        parser.error("Provider quota overrides require V6")
+        parser.error("Provider quota overrides require the evidence-driven workflow")
     budget_update = bool(existing and engine == "v6" and
                          all(task.get(k) == existing.get(k) for k in task.keys() | existing.keys()
                              if k not in {"budget", "budget_overrides"})
@@ -96,9 +96,12 @@ def main():
     if engine == "v6" and cutoff and not any(5*n <= args.duration <= cutoff*n for n in (3, 4)):
         parser.error("--duration cannot be split under --scene-max-duration")
     if args.freeze_only and engine != "v6":
-        parser.error("--freeze-only requires V6")
+        parser.error("--freeze-only requires the evidence-driven workflow")
     if args.dry_run:
-        print(json.dumps(task | {"external_video_submission": False}, ensure_ascii=False))
+        preview = task.copy()
+        if not args.resume and args.engine is None:
+            preview.pop("engine", None)
+        print(json.dumps(preview | {"external_video_submission": False}, ensure_ascii=False))
         return
 
     import fcntl

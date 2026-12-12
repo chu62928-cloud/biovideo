@@ -1,4 +1,4 @@
-# CPU demo and V6 request preview on Python 3.11
+# CPU demo and request preview on Python 3.11
 av>=13.1,<16
 beautifulsoup4>=4.12,<5
 filelock>=3.13,<4

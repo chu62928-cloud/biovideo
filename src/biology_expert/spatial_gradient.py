@@ -310,7 +310,7 @@ def audit(video,r):
             n=sum(s["initial_counts"].values())
             passed=all(len(q)>0 for q in points)
             counts=[int(sum(q[:,0]<640)) for q in points]
-            metrics={"left_counts":counts,"total_counts":[len(q) for q in points],"expected_total":n}
+            metrics={"sample_fractions":times,"left_counts":counts,"total_counts":[len(q) for q in points],"expected_total":n}
             if passed and ir["field_mode"]=="open_medium":
                 spread=[float(np.std(q[:,0])) for q in points]
                 core=[bool(np.any(((q[:,0]-640)/54)**2+((q[:,1]-356)/48)**2<1)) for q in points]

@@ -1,99 +1,240 @@
-"""Serve the local BioVideo CLI interface on loopback."""
+"""Run the local BioVideo interface or replay approved historical runs."""
+import argparse
+import io
 import json
-import os
-import subprocess
-import sys
-import threading
-import uuid
+import re
+import signal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from web_artifacts import read_json, read_result, sources, steps, task_info, verify_video
+from web_queue import Queue, TERMINAL, IdempotencyConflict, metrics, production_command, timing
 
 HERE = Path(__file__).resolve().parent
-JOBS = {}
-LOCK = threading.Lock()
+DEMO_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\Z")
+KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 
 
-def read(path, default):
-    try:
-        return json.loads(path.read_text())
-    except (FileNotFoundError, ValueError):
-        return default
+def load_demos(path):
+    if path is None:
+        return {}
+    path = path.resolve(strict=True)
+    records = read_json(path)
+    if not isinstance(records, list):
+        raise ValueError("演示清单必须是 JSON 数组。")
+    demos = {}
+    for item in records:
+        if not isinstance(item, dict):
+            raise ValueError("演示清单中的每条记录必须为对象。")
+        job = item.get("id")
+        title = item.get("title")
+        directory = item.get("path")
+        if (not isinstance(job, str) or not DEMO_ID.fullmatch(job) or job in demos
+                or job == "sample" or re.fullmatch(r"[0-9a-f]{32}", job)
+                or not isinstance(title, str) or not title.strip()
+                or not isinstance(directory, str) or not directory):
+            raise ValueError("演示需要唯一的 id、title 和 path。")
+        demos[job] = ((path.parent / directory).resolve(), title.strip())
+    return demos
+
+
+def byte_range(value, length):
+    if value is None:
+        return None
+    match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", value)
+    if match is None or not any(match.groups()):
+        raise ValueError("Invalid range")
+    first, last = match.groups()
+    if first:
+        start = int(first)
+        end = min(int(last), length - 1) if last else length - 1
+    else:
+        start, end = max(0, length - int(last)), length - 1
+    if start > end or start >= length:
+        raise ValueError("Unsatisfiable range")
+    return start, end
 
 
 class Handler(BaseHTTPRequestHandler):
-    def respond(self, content, mime, status=200):
+    def send_content(self, content, mime, status=200, headers=None):
         self.send_response(status)
-        self.send_header('Content-Type', mime)
-        self.send_header('Content-Length', str(len(content)))
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(content)
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(content)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     def reply(self, data, status=200):
-        self.respond(json.dumps(data).encode(), 'application/json', status)
+        self.send_content(json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8", status)
+
+    def valid_host(self):
+        if self.headers.get("Host") not in self.server.hosts:
+            self.reply({"error": "无效的服务地址。"}, 403)
+            return False
+        return True
 
     def do_POST(self):
-        if self.path != '/runs':
+        if not self.valid_host():
+            return
+        origin = self.headers.get("Origin")
+        if origin != "http://" + self.headers["Host"]:
+            return self.reply({"error": "请从同一网页地址发起操作。"}, 403)
+        queue = self.server.queue
+        if queue is None:
+            return self.reply({"error": "当前为离线演示模式。"}, 403)
+        cancel = re.fullmatch(r"/runs/([0-9a-f]{32})/cancel", self.path)
+        if cancel:
+            row = queue.cancel(cancel[1])
+            if row is None:
+                return self.reply({}, 404)
+            return self.reply({"id": row["id"], "job_state": row["state"]})
+        if self.path != "/runs":
             return self.reply({}, 404)
-        if self.headers.get('Origin') != f'http://127.0.0.1:{self.server.server_port}':
-            return self.reply({}, 403)
         try:
-            size = int(self.headers.get('Content-Length', '0'))
-            if not 0 < size < 8192 or self.headers.get_content_type() != 'application/json':
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size < 8192 or self.headers.get_content_type() != "application/json":
                 raise ValueError()
             payload = json.loads(self.rfile.read(size))
-            request = payload['request'].strip()
-            duration = int(payload['duration'])
-            backend = payload['backend']
-            if not request or not 6 <= duration <= 120 or backend not in ('auto', 'manim'):
+            request = payload["request"].strip()
+            raw_duration = payload["duration"]
+            if type(raw_duration) is not int and not (isinstance(raw_duration, str) and raw_duration.isdecimal()):
                 raise ValueError()
-        except (KeyError, TypeError, ValueError, AttributeError):
-            return self.reply({'error': 'Invalid teaching request'}, 400)
-        with LOCK:
-            if any(proc.poll() is None for _, proc in JOBS.values()):
-                return self.reply({'error': 'A run is already active'}, 409)
-            job = uuid.uuid4().hex
-            root = HERE / 'outputs' / 'web' / job
-            root.mkdir(parents=True)
-            engine = ("v6" if 15 <= duration <= 40 else "v5.1")
-            engine = os.environ.get("BIOVIDEO_WEB_ENGINE", engine)
-            budget = "30" if engine == "v6" else "8"
-            cmd = [sys.executable, str(HERE/'generate_biology_video.py'), '--request', request,
-                   '--engine', engine,
-                   '--duration', str(duration), '--backend', backend, '--budget', budget,
-                   '--output', str(root)]
-            with (root/'console.log').open('w') as log:
-                JOBS[job] = root, subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
-        self.reply({'id': job}, 201)
+            duration = int(raw_duration)
+            backend = payload["backend"]
+            key = self.headers.get("Idempotency-Key")
+            if (not request or "\x00" in request or not 15 <= duration <= 40 or backend not in ("auto", "manim")
+                    or (key is not None and not KEY.fullmatch(key))):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+            return self.reply({"error": "请输入教学主题，并选择 15–40 秒和有效的动画方式。"}, 400)
+        try:
+            job, created = queue.submit({"request": request, "duration": duration, "backend": backend}, key)
+        except IdempotencyConflict as error:
+            return self.reply({"error": str(error)}, 409)
+        return self.reply({"id": job}, 201 if created else 200)
+
+    def do_HEAD(self):
+        self.do_GET()
 
     def do_GET(self):
-        if self.path == '/':
-            return self.respond((HERE/'web_demo.html').read_bytes(), 'text/html; charset=utf-8')
-        kind, _, job = self.path.strip('/').partition('/')
-        if job not in JOBS:
+        if not self.valid_host():
+            return
+        try:
+            path = urlsplit(self.path).path
+        except ValueError:
             return self.reply({}, 404)
-        root, proc = JOBS[job]
-        result = read(root/'result.json', {})
-        if kind == 'video':
-            name = result.get('video_path')
-            if name and Path(name).name == name:
-                return self.respond((root/name).read_bytes(), 'video/mp4')
-        if kind == 'status':
-            trace = root/'trajectory.jsonl'
-            lines = trace.read_text().splitlines() if trace.exists() else []
-            steps = []
-            for line in lines:
-                try:
-                    row = json.loads(line)
-                    steps.append(dict(tool=row['tool_name'], status=row['domain_status'],
-                                      reason=row['observation'].get('reason')))
-                except ValueError:
-                    continue
-            done = proc.poll() is not None
-            return self.reply(result | dict(done=done, steps=steps,
-                              sources=[e['url'] for e in read(root/'evidence.json', [])]))
-        self.reply({}, 404)
+        if path == "/":
+            return self.send_content((HERE / "web_demo.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/sample.gif":
+            return self.send_content((HERE / "docs" / "assets" / "osmosis.gif").read_bytes(), "image/gif")
+        if path == "/config":
+            return self.reply({"live": self.server.queue is not None, "demo_count": len(self.server.demos)})
+        if path == "/runs":
+            demos = [{"id": name, "title": title, "job_state": "replay"} for name, (_, title) in self.server.demos.items()]
+            jobs = [{"id": row["id"], "title": json.loads(row["payload"])["request"], "job_state": row["state"]}
+                    for row in self.server.queue.list()] if self.server.queue else []
+            return self.reply({"runs": jobs + demos})
+        if path == "/metrics":
+            return self.reply(metrics(self.server.queue.list() if self.server.queue else []))
+        match = re.fullmatch(r"/(status|video)/([a-z0-9-]{1,64})", path)
+        if match is None:
+            return self.reply({}, 404)
+        kind, job = match.groups()
+        row = self.server.queue.get(job) if self.server.queue else None
+        if row is not None:
+            root = self.server.queue.tasks / job
+            title = json.loads(row["payload"])["request"]
+        elif job in self.server.demos:
+            root, title = self.server.demos[job]
+        else:
+            return self.reply({}, 404)
+        playable = row is None or row["state"] == "finished"
+        result = read_result(root) if playable else {}
+        if kind == "video":
+            return self.video(root, result) if playable else self.reply({}, 404)
+        video_status, digest = verify_video(root, result) if playable else ("waiting", None)
+        trajectory, unrecognized = steps(root)
+        payload = task_info(result) | {
+            "id": job, "title": title, "job_state": row["state"] if row else "replay",
+            "done": row is None or row["state"] in TERMINAL,
+            "video_status": video_status, "video_available": video_status == "available",
+            "video_url": "/video/" + job if video_status == "available" else None,
+            "video_sha256": digest if video_status == "available" else None,
+            "steps": trajectory, "unrecognized_steps": unrecognized, "sources": sources(root),
+        }
+        if row:
+            payload.update(timing(row), attempts=row["attempts"], error=row["error"], exit_code=row["exit_code"])
+        return self.reply(payload)
+
+    def video(self, root, result):
+        with io.BytesIO() as snapshot:
+            status, _ = verify_video(root, result, snapshot)
+            if status != "available":
+                return self.reply({}, 404)
+            content = snapshot.getvalue()
+            headers = {"Accept-Ranges": "bytes"}
+            try:
+                part = byte_range(self.headers.get("Range"), len(content))
+            except ValueError:
+                headers["Content-Range"] = f"bytes */{len(content)}"
+                return self.send_content(b"", "video/mp4", 416, headers)
+            if part is None:
+                return self.send_content(content, "video/mp4", headers=headers)
+            start, end = part
+            headers["Content-Range"] = f"bytes {start}-{end}/{len(content)}"
+            return self.send_content(content[start:end + 1], "video/mp4", 206, headers)
 
 
-if __name__ == '__main__':
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
-    ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()
+def create_server(host, port, data_dir=None, manifest=None, command=production_command):
+    if data_dir is not None and host not in {"localhost", "127.0.0.1"}:
+        raise ValueError("实时生成仅可绑定本机回环地址。")
+    demos = load_demos(manifest)
+    server = ThreadingHTTPServer((host, port), Handler)
+    try:
+        server.queue = Queue(data_dir, command) if data_dir is not None else None
+    except BaseException:
+        server.server_close()
+        raise
+    server.hosts = {f"{name}:{server.server_port}" for name in ("localhost", "127.0.0.1")}
+    server.demos = demos
+    return server
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("port", type=int, nargs="?", default=8765)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--data-dir", type=Path, default=HERE / "outputs" / "web")
+    parser.add_argument("--demo-manifest", type=Path)
+    parser.add_argument("--enable-live", action="store_true")
+    args = parser.parse_args()
+    try:
+        server = create_server(args.host, args.port, args.data_dir if args.enable_live else None, args.demo_manifest)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+    def stop(_signum, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
+    print(f"BioVideo http://127.0.0.1:{server.server_port}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if server.queue is not None:
+            server.queue.close()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

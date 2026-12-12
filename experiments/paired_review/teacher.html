@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>生物教学短片盲标</title>
+<style>
+:root{color-scheme:light;--text:#182d34;--accent:#17665b;--line:#d5e4df;--base:#f2f7f5}
+*{box-sizing:border-box}body{margin:0;background:var(--base);color:var(--text);font:16px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1020px;margin:auto;padding:24px clamp(14px,4vw,45px)}
+h1,h2,h3,p{margin:0 0 12px}h2{font-size:20px}h3{font-size:17px}a{color:var(--accent)}
+article{padding:20px;margin:18px 0;background:white;border:1px solid var(--line);border-radius:12px}
+.grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px}.rubric{max-width:68ch}video{width:100%;background:#081c24;max-height:460px}
+label{display:block;font-weight:600;margin:10px 0 4px}select,input,textarea,button{font:inherit}
+select,input,textarea{width:100%;border:1px solid #a9bdb9;padding:7px;background:white;color:inherit;border-radius:5px}
+button{background:var(--accent);color:white;border:1px solid var(--accent);border-radius:6px;padding:8px 13px;cursor:pointer}
+button.secondary{color:var(--accent);background:white;padding:5px 8px}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid #876911;outline-offset:2px}
+small,.muted{color:#415a5f}textarea{resize:vertical}details{margin:12px 0}summary{cursor:pointer}#reviewer{max-width:240px}
+#status{min-height:1.6em}.choice{border-left:3px solid var(--line);padding:5px 10px;margin:9px 0}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.actions label{margin:0}
+.frame{margin:14px 0}.jump{display:flex;flex-wrap:wrap;gap:6px}.jump a{min-width:4em;padding:4px 8px;background:#e9f2ee;border-radius:4px}
+@media(max-width:720px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>生物教学短片盲标</h1>
+<p id="role"></p>
+<p class="rubric">请独立看完每条短片。按教学任务逐项打分，遇到问题或证据不足时，填写时间与画面依据。可先专注观察动作，再重看核对字幕。评完请导出并将结果交给组织者。</p>
+<details>
+<summary>评分说明</summary>
+<p><strong>科学事实</strong>看口述、图和文字涉及的结论、范围、方向、条件是否成立。<strong>画面支持</strong>看关键变化是否真正显示，尤其是文字声称存在但画面缺失的动作。<strong>关键顺序</strong>看起点、中间状态、末态和切点，题目没有关键先后时选不适用。</p>
+<p>如果轻微简化或措辞不严谨且主要概念仍可理解，选轻度误导。如果很可能形成核心科学误解，例如反向、错误原因、错误顺序或把关键事件误画为另一事件，选严重误导。无法确定时选不确定，并写明原因。</p>
+<p>时间可填 00:02–00:05 或“全片”。可另开教材查看，页面和内嵌影片可离线使用。每位评审使用各自编号。</p>
+</details>
+<form id="form">
+<label for="reviewer">评审员编号</label>
+<input id="reviewer" type="text" maxlength="80" required autocomplete="off">
+<p class="muted">示例 A-01。需要暂停时，可下载一份草稿，之后用同一页面导入。</p>
+<div class="actions">
+<button type="button" class="secondary" id="draft">保存草稿</button>
+<label class="muted" for="resume">导入草稿</label><input id="resume" type="file" accept=".json,application/json" style="max-width:280px">
+</div>
+<nav class="jump frame" id="jump" aria-label="影片导航"></nav>
+<div id="clips"></div>
+<button type="submit">导出标注结果</button>
+<p id="status" role="status" aria-live="polite"></p>
+</form>
+</main>
+<script id="payload" type="application/json"><!--REVIEW_DATA--></script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("payload").textContent);
+const dims = ["fact", "picture", "sequence", "severity", "time", "note"];
+const standard = ["sound", "partial", "missing", "wrong", "uncertain"];
+const fields = new Map();
+const form = document.getElementById("form");
+const person = document.getElementById("reviewer");
+const status = document.getElementById("status");
+
+function el(tag, text) {
+  const item = document.createElement(tag);
+  if (text) item.textContent = text;
+  return item;
+}
+function control(box, key, labelText, field) {
+  field.id = box.id + "-" + key;
+  const tag = el("label", labelText);
+  tag.htmlFor = field.id;
+  box.append(tag, field);
+  return field;
+}
+function showChoice(parent, mark, index) {
+  const block = el("div");
+  block.className = "choice";
+  block.append(el("p", "独立意见 " + (index + 1)));
+  block.append(el("p", dims.slice(0, 4).map(key =>
+    data.words[key] + " " + data.words[mark[key]]).join(" · ")));
+  block.append(el("p", [mark.time, mark.note].filter(Boolean).join("　")));
+  parent.append(block);
+}
+document.getElementById("role").textContent = data.role === "C"
+  ? "第三位评审 · 分歧仲裁"
+  : "独立评审 " + data.role + " · " + data.clips.length + " 条影片";
+
+data.clips.forEach((clip, index) => {
+  const item = el("article");
+  item.id = "clip-" + clip.id;
+  const shortcut = el("a", "第 " + (index + 1) + " 条");
+  shortcut.href = "#" + item.id;
+  document.getElementById("jump").append(shortcut);
+  item.append(el("h2", "短片 " + (index + 1) + " · " + clip.id));
+  const grid = el("div");
+  grid.className = "grid";
+  const display = el("div");
+  display.append(el("h3", "教学任务"), el("p", clip.request_zh));
+  const video = el("video");
+  video.controls = true;
+  video.preload = "none";
+  video.playsInline = true;
+  video.src = "data:video/mp4;base64," + clip.video;
+  video.addEventListener("error", () => status.textContent = "当前浏览器无法播放 " + clip.id + "。请用支持 MP4 的浏览器打开。");
+  display.append(video);
+  const details = el("details");
+  details.append(el("summary", "查看教学目标和参考教材"), el("p", clip.check));
+  if (clip.reference.startsWith("https://")) {
+    const link = el("a", "打开参考教材");
+    link.href = clip.reference;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    details.append(link);
+  }
+  display.append(details);
+  clip.choices.forEach((mark, i) => showChoice(display, mark, i));
+  const box = el("div");
+  box.id = "score-" + clip.id;
+  const values = {};
+  dims.slice(0, 4).forEach(key => {
+    const select = el("select");
+    select.required = true;
+    const empty = el("option", "请选择");
+    empty.value = "";
+    select.append(empty);
+    const options = key === "severity" ? ["none", "minor", "major", "uncertain"]
+      : key === "sequence" ? [...standard, "na"] : standard;
+    options.forEach(mark => {
+      const option = el("option", data.words[mark]);
+      option.value = mark;
+      select.append(option);
+    });
+    values[key] = control(box, key, data.words[key], select);
+  });
+  const moment = el("input");
+  moment.maxLength = 120;
+  moment.placeholder = "00:02–00:05 或全片";
+  values.time = control(box, "time", "证据时间", moment);
+  const capture = el("button", "填入当前播放时间");
+  capture.type = "button";
+  capture.className = "secondary";
+  capture.addEventListener("click", () => {
+    const sec = Math.floor(video.currentTime);
+    moment.value = [Math.floor(sec / 60), sec % 60].map(v => String(v).padStart(2, "0")).join(":");
+  });
+  box.append(capture);
+  const note = el("textarea");
+  note.maxLength = 3000;
+  note.rows = 3;
+  note.placeholder = "画面或字幕具体说了什么，可能导致什么理解？";
+  values.note = control(box, "note", "判定依据", note);
+  fields.set(clip.id, values);
+  grid.append(display, box);
+  item.append(grid);
+  document.getElementById("clips").append(item);
+});
+
+function result(asDraft) {
+  const scores = data.clips.map(clip => {
+    const controls = fields.get(clip.id);
+    const mark = Object.fromEntries(dims.map(key => [key, controls[key].value.trim()]));
+    if (!asDraft) {
+      const qualified = ["none", "minor"].includes(mark.severity) && mark.fact === "sound"
+        && mark.picture === "sound" && ["sound", "na"].includes(mark.sequence);
+      if (mark.severity === "none" && dims.slice(0, 3).some(key => mark[key] === "wrong")) {
+        controls.severity.focus();
+        throw new Error("样本 " + clip.id + " 有明确错误，请选择对应误导程度。");
+      }
+      if ((!qualified || mark.severity !== "none") && (!mark.time || !mark.note)) {
+        (mark.time ? controls.note : controls.time).focus();
+        throw new Error("请填写样本 " + clip.id + " 的证据时间和理由。");
+      }
+    }
+    return {id: clip.id, sha256: clip.sha256, mark};
+  });
+  return {schema: 1, batch: data.batch, role: data.role, reviewer: person.value.trim(), scores};
+}
+function download(value, name) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + "\n"], {type: "application/json"}));
+  const link = el("a");
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+document.getElementById("draft").addEventListener("click", () => {
+  download(result(true), "盲标草稿-" + data.role + ".json");
+  status.textContent = "已导出草稿。";
+});
+form.addEventListener("submit", event => {
+  event.preventDefault();
+  if (!person.value.trim()) {
+    person.focus();
+    status.textContent = "请填写评审员编号。";
+    return;
+  }
+  try {
+    download(result(false), "盲标结果-" + data.role + ".json");
+    status.textContent = "已导出标注结果，请把下载的文件交给组织者。";
+  } catch (error) {
+    status.textContent = error.message;
+  }
+});
+document.getElementById("resume").addEventListener("change", async event => {
+  try {
+    const file = event.target.files[0];
+    if (!file) return;
+    const saved = JSON.parse(await file.text());
+    if (saved.schema !== 1 || saved.batch !== data.batch || saved.role !== data.role
+        || saved.scores.length !== data.clips.length || new Set(saved.scores.map(row => row.id)).size !== data.clips.length
+        || !saved.scores.every(row => data.clips.some(clip => row.id === clip.id && row.sha256 === clip.sha256)
+          && dims.every(key => typeof row.mark[key] === "string"))) {
+      throw new Error("草稿批次或样本不匹配。");
+    }
+    person.value = saved.reviewer || "";
+    saved.scores.forEach(row => dims.forEach(key => fields.get(row.id)[key].value = row.mark[key]));
+    status.textContent = "已导入草稿。";
+  } catch (error) {
+    status.textContent = error.message;
+  }
+});
+</script>
+</body>
+</html>

@@ -136,6 +136,17 @@ def test_no_topic_specific_anatomy_in_common_prompts():
         assert all(word not in body for word in ("anucleate", "nucleus-like inner ring", "anucleated")), path
 
 
+def test_automatic_preview_omits_internal_version(tmp_path):
+    command = [sys.executable, str(ROOT / "generate_biology_video.py")]
+    assert "v6" not in subprocess.check_output(command + ["--help"], text=True).casefold()
+    preview = json.loads(subprocess.check_output(command + [
+        "--request", "Show energy transfer.", "--budget", "75", "--duration", "15",
+        "--output", str(tmp_path), "--dry-run"], text=True))
+    assert "engine" not in preview and preview["external_video_submission"] is False
+    assert preview["budget"] == 75 and preview["render_strategy"] == "auto"
+    assert not (tmp_path / "task.json").exists()
+
+
 def test_resume_inherits_configuration_and_preserves_budgets(tmp_path):
     task = {"request": "Explain one general mechanism.", "duration": 24, "audience": "novice",
             "language": "en", "backend": "auto", "workflow": "agent", "budget": 35,

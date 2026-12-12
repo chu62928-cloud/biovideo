@@ -16,7 +16,7 @@ ArchetypePlugin 提供 name、capability_summary、ir_prompt、validate(ir)、co
 
 - 编排层禁止按缺陷类别或报错字符串选择修复工具。制作代理可以连续组合素材、描述、渲染和复核工具。
 - 轮廓锚定等几何能力归入原型的首次编译路径。禁止运行期示例补丁和物种专用规则。
-- 新增编排统一进入 harness 包。禁止在 product_v6.py 追加过程式返修分支。
+- 新增编排统一进入 harness 包。禁止在制片入口追加过程式返修分支。
 - 禁止绕过统一审核入口批准镜头，禁止旧视频回包批准新候选。
 
 ## 服务接入与验收
@@ -25,7 +25,7 @@ LessonHarnessRunner 接收任务目录、服务适配器、PhaseModels、原型�
 
 离线测试使用临时目录、真实 SQLite 和替代模型、渲染及审核服务。生产接入须另用真实食物链检查点验证审核、进程中断、恢复和成片哈希。
 
-正式 V6 入口在事实与分镜冻结后调度已登记原型课程，也可恢复已有 SQLite 任务。自然镜头由 natural_motion 插件调用万相。未登记的示意镜头返回 CAPABILITY_GAP，已注册示意图与自然镜头共用同一装配及跨镜审核入口。L0 通过的持久化候选在恢复时直接进入独立复核。跨镜审核读取切点相邻帧和入镜时间序列。制作代理可依据切点报告请求导演修订转场契约。通过解码、切点审核和内容哈希校验后发布。
+正式入口在事实与分镜冻结后调度已登记原型课程，也可恢复已有 SQLite 任务。自然镜头由 natural_motion 插件调用万相。未登记的示意镜头返回 CAPABILITY_GAP，已注册示意图与自然镜头共用同一装配及跨镜审核入口。L0 通过的持久化候选在恢复时直接进入独立复核。跨镜审核读取切点相邻帧和入镜时间序列。制作代理可依据切点报告请求导演修订转场契约。通过解码、切点审核和内容哈希校验后发布。
 
 ## 已注册的参数化原型
 
@@ -35,7 +35,7 @@ LessonHarnessRunner 接收任务目录、服务适配器、PhaseModels、原型�
 - 梯度原型支持开放扩散、选择性跨膜及动态平衡。输入约束粒子总量、区室与阶段。成片审核测量扩散范围和中心占据、两侧可分辨粒子数，以及采样间的双向跨界次数。粒子数、颜色可分性、遮挡与视频压缩均影响这些测量。
 - 每个候选保留输入描述、对象登记和逐事件实测值。未带原型名的既有登记表按 flow_chain 读取。新增能力由注册表提供给正式审核入口。程序审核通过后仍须对当前视频执行独立视觉审核。
 
-分镜必须为每个程序动画镜头选取注册原型，或写出 unsupported 和缺失能力。注册原型以单面板编译。课程导演可根据目标选择单一主原型，独立分镜审核复核选型。制作工具从外层原型字段派生内部同名字段。V6 付费生成前检查提供方配置，并以沙箱用户验证输出路径。
+分镜必须为每个程序动画镜头选取注册原型，或写出 unsupported 和缺失能力。注册原型以单面板编译。课程导演可根据目标选择单一主原型，独立分镜审核复核选型。制作工具从外层原型字段派生内部同名字段。付费生成前检查提供方配置，并以沙箱用户验证输出路径。
 
 
 ### Sprite management and visual review
@@ -84,11 +84,11 @@ At a cut, the continuity reviewer sees the last outgoing and first incoming fram
 
 ### Registered lesson planning and review
 
-The director records whether the request explicitly asks for an external, naked-eye observation. Automatic natural and mixed routes require that boolean decision. A missing or false decision triggers a second selection restricted to compiled plugins. All V6 courses use compact plugin planning and audit instructions with capability summaries unless require_mixed is explicitly set. A null primary selects a combination of compiled plugins. Legacy and explicit require_mixed courses retain the original guidance. Supporting facts outside a plugin's drawable vocabulary are taught through captions or the paired observation shot.
+The director records whether the request explicitly asks for an external, naked-eye observation. Automatic natural and mixed routes require that boolean decision. A missing or false decision triggers a second selection restricted to compiled plugins. All current courses use compact plugin planning and audit instructions with capability summaries unless require_mixed is explicitly set. A null primary selects a combination of compiled plugins. Legacy and explicit require_mixed courses retain the original guidance. Supporting facts outside a plugin's drawable vocabulary are taught through captions or the paired observation shot.
 
 Adjacent hinge shots inherit the approved mechanism mode. Every auxiliary marker needs a label. A moving shot requires a change of at least 0.15 between successive values. A static shot can use an empty transition list. A timed static hold needs a flow cue or an active indicator. Flow cues occupy stable holds. The L1 reviewer accepts the system transition cue on the first condition strip. Its 512-token thinking allowance shares a 4096-token response window. Up to two format corrections belong to one scene review, with each provider call charged to the global budget.
 
-V6 取证先查教材。独立审核确认声明覆盖请求后立即冻结；只有教材无可用来源或审核指出核心证据缺口时才开放期刊检索。若审核仅发现越界声明，允许基于同一批段落缩减一次并重新审核。
+取证先查教材。独立审核确认声明覆盖请求后立即冻结；只有教材无可用来源或审核指出核心证据缺口时才开放期刊检索。若审核仅发现越界声明，允许基于同一批段落缩减一次并重新审核。
 
 程序绘图镜头的生成参考帧指针为 null，跨镜连续性由实体状态与上镜末态检查。分镜使用自然语言描述箭头，由制作代理填入编译参数。空间梯度的三个模式共用 spatial_gradient 原型；存在不可透过物种时使用半透膜。方向错误与越过均衡点分别报告。
 
@@ -103,7 +103,7 @@ V6 取证先查教材。独立审核确认声明覆盖请求后立即冻结；�
 - 结构化选型先将空值别名归一为 JSON null，并按注册名称做去空白、不区分大小写的匹配。非法值或模态冲突最多原位重试两次，每次列出合法选项。请求未明确外部观察时，重试只开放编译路线。
 - 编译插件在 L1 输入中标识固定排版目标。只有 L0 排版通过、形态与机制通过、全部阻塞意见均明确指向已登记引线或槽位的外观时，才降级为提示。缺标、裁切、重叠和指向错误继续由审核拦截。
 - 草稿保存前根据已注册的顶层字段集合剥离已知分镜壳键，工具结果以 stripped_envelope_keys 报告。插件声明的同名字段照常保留，未知字段继续严格校验。
-- `scripts/run_benchmark.py --suite benchmarks/bio_10_suite.json --out <dir>` 使用正式 V6 自动路线。可用 `--topics id1,id2` 分批执行。同一输出目录只运行尚未记录的题目。报告中的 L0、L1 通过率以冻结分镜的总镜头数为分母，无分镜记录为未测量。发布视频在汇总前核验 SHA-256。
+- `scripts/run_benchmark.py --suite benchmarks/bio_10_suite.json --out <dir>` 使用正式自动路线。可用 `--topics id1,id2` 分批执行。同一输出目录只运行尚未记录的题目。报告中的 L0、L1 通过率以冻结分镜的总镜头数为分母，无分镜记录为未测量。发布视频在汇总前核验 SHA-256。
 
 ## 离线原语自进化、安全门禁与生命周期治理
 
@@ -209,7 +209,9 @@ Check 13 在单、双产物局部开口探针的四个时刻测量解码帧。�
 
 宿主在查阅原语注册表前，用用户原始题干与教材摘录冻结必画事件及可省略细节。事件可绑定抽象能力。选型和规划所用原语须覆盖这些能力，宿主对当前分镜的纯文字替代再做确定性校验。编辑和续跑复用同一份冻结需求。
 
-逐镜审片和切点审核通过后，独立终审仅接收八张按时间均匀抽取的成片画面、原始题干及教材摘录。宿主把结论与视频 SHA-256 一起保存。明确的科学错误或文字替代会阻止发布，审核不可用时等待重审。跨主题晋升需要每个证据目录包含同一视频 SHA-256 的终审通过记录。治理命令可离线核验证据并将不足的核心条目回退到暂存。
+[逐条证据核验](../src/biology_expert/harness/evidence_review.py)在视觉意图与分镜两个阶段运行。宿主检查每条事件的允许来源、引文与原文的一致性，并要求核验对象、条件、范围、方向、先后、可观察变化和允许的简化。没有依据的强断言会阻止制作。状态、引文或核验指令变化会改变输入摘要。分镜编辑后重新核验。镜头检查表必须完整，题目引用须与对应状态一致。已登记的粒子镜头还会根据编码后画面的实测值核对带有时间范围的数量描述。
+
+逐镜与切点审核通过后，[成片独立复核](blind_review.md)合并全局八个位置、事件时间窗、标签变化和相邻切点帧。第一轮观察遮去说明栏的动作，第二轮拿到完整画面、原题、教材摘录和第一轮记录。两轮与相同的视频、复核输入和各自的采样图绑定。科学争议交由教师处理，服务中断和缺失结论均阻止新发布。跨主题晋升要求与成片匹配的复核报告。旧报告只能用于显式开启的历史核验。教师退修新建独立任务，原有批准和计数不转入新任务。
 
 旧获批成片可直接补做盲测并验证原文件哈希。治理按成片报告、发布账本及原语哈希复核证据，历史发布记录可保留供前后比较。
 

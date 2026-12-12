@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!web_demo.py
+!web_demo.html
+!web_queue.py
+!web_artifacts.py
+!docs/
+!docs/assets/
+!docs/assets/osmosis.gif

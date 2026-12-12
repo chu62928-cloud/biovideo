@@ -302,7 +302,7 @@ class PhaseModels:
         from openai import OpenAI
 
         _require(("DASHSCOPE_API_KEY", "QWEN_BASE_URL", "QWEN_MODEL"))
-        model = "qwen3.8-max" if purpose == "blind_fidelity_review" else os.environ["QWEN_MODEL"]
+        model = "qwen3.8-max" if purpose in {"blind_fidelity_review", "blind_motion_description"} else os.environ["QWEN_MODEL"]
         thinking = {"enable_thinking":purpose=="l1_review"}
         if thinking["enable_thinking"]:
             thinking["thinking_budget"]=512
@@ -326,7 +326,7 @@ class PhaseModels:
                             max_retries=0, timeout=180)
             response = client.chat.completions.create(
                 model=model, messages=[{"role": "user", "content": content}],
-                max_completion_tokens=4096 if purpose in {"visual_morphology_reference","l1_review"} else 1600, response_format={"type": "json_object"},
+                max_completion_tokens=4096 if purpose in {"visual_morphology_reference","l1_review","blind_motion_description","blind_fidelity_review"} else 1600, response_format={"type": "json_object"},
                 extra_body=thinking,
             )
             (self.root / f"{call_id}_response.json").write_text(

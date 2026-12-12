@@ -397,7 +397,7 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
     return entry | {"repair_rounds":attempt,"stage_repairs":repairs,"conformance":verification}
 
 
-def approved_evidence(run, name, sha):
+def approved_evidence(run, name, sha, *, allow_legacy=False):
     run = Path(run)
     binding = _read(run/"evolved_primitive_binding.json",{})
     result = _read(run/"result.json",{})
@@ -408,7 +408,7 @@ def approved_evidence(run, name, sha):
     digest = hashlib.sha256(video.read_bytes()).hexdigest()
     if digest != result.get("video_sha256"):
         raise ValueError(f"Approved movie digest mismatch: {run}")
-    if not bound_pass(read_report(run), digest):
+    if not bound_pass(read_report(run), digest, allow_legacy=allow_legacy):
         raise ValueError(f"{REPORT_NAME} must record a PASS for the approved movie SHA-256: {run}")
     topic = task.get("request")
     if not isinstance(topic,str) or not topic.strip():
@@ -449,7 +449,7 @@ def audit_core_primitives(name=None, *, directory=DEFAULT_PRIMITIVES):
                 if isinstance(report, dict):
                     row.update({key: report.get(key) for key in ("video_sha256", "verdict", "failure_types", "summary")})
                 try:
-                    verified = approved_evidence(path, entry["name"], entry["sha256"])
+                    verified = approved_evidence(path, entry["name"], entry["sha256"], allow_legacy=True)
                     if any(verified[key] != old.get(key) for key in ("topic", "video_sha256", "primitive_sha256")):
                         raise ValueError("Recorded approval evidence differs from persisted release")
                     accepted.append(verified)

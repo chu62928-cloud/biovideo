@@ -166,7 +166,7 @@ def test_cut_format_retry_preserves_candidate_and_repair_budget(cut_media,tmp_pa
     services = LessonServices(SimpleNamespace(root=root,stitch=stitch,relative=str),{})
     monkeypatch.setattr(services,"prepare",lambda _:{"scenes":scenes})
     blind_calls = []
-    def review_fidelity(lesson, facts, assembly):
+    def review_fidelity(lesson, facts, assembly, *, scenes):
         blind_calls.append(assembly)
         return {"verdict":"PASS","video_sha256":digest(assembly)}
     monkeypatch.setattr("biology_expert.harness.production.review_lesson_fidelity", review_fidelity)

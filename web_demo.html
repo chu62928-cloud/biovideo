@@ -1,32 +1,364 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>BioVideo Studio</title>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BioVideo · 生物教学工作台</title>
 <style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&family=Instrument+Serif&display=swap');
-*{box-sizing:border-box}body{margin:0;background:#10252a;color:#f3f8ee;font:16px 'DM Sans',sans-serif}main{max-width:920px;margin:64px auto;padding:0 20px}h1{font:64px 'Instrument Serif',Georgia;margin:0 0 14px}section,form{border:1px solid #3c575a;background:#183237;border-radius:18px;padding:24px;margin-bottom:20px}label{display:block;margin:8px 0}input,select,textarea,button{font:inherit;padding:10px;border-radius:8px}textarea{width:100%;background:#10252a;color:inherit;border:1px solid #6e898b}button{background:#cef2a6;color:#12311f;border:0;font-weight:700;margin-top:14px}video{width:100%}a{color:#cef2a6}#status{color:#cef2a6}
-</style><main><h1>BioVideo Studio</h1><form id="form">
-<label for="request">Teaching request</label><textarea required rows="3" name="request" id="request" placeholder="Explain how enzymes bind substrates."></textarea>
-<label for="duration">Target duration (seconds)</label><input id="duration" name="duration" type="number" min="6" max="120" value="30">
-<label for="backend">Animation backend</label><select id="backend" name="backend"><option value="manim">Manim</option><option value="auto">Automatic</option></select><br><button>Generate video</button></form>
-<section><h2>Current run</h2><p id="status" role="status">Ready</p><ol id="steps"></ol><video id="video" controls hidden></video><a id="download" hidden>Download MP4</a><ul id="sources"></ul></section></main>
+  :root{color-scheme:light;--ink:#192b24;--muted:#53645b;--line:#d8e3d9;--card:#fff;--brand:#1f593e;--light:#e5f1e7;--paper:#f3f6f0}
+  *{box-sizing:border-box} [hidden]{display:none!important}
+  body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+  button,input,select,textarea{font:inherit} button,a,input,select,textarea{-webkit-tap-highlight-color:transparent}
+  :focus-visible{outline:3px solid #407c59;outline-offset:3px}
+  .masthead{background:#153e2e;color:#fff;padding:28px max(24px,calc((100vw - 1192px)/2))}
+  .brand{display:flex;align-items:center;justify-content:space-between;gap:20px;font-size:16px;font-weight:700;letter-spacing:.03em}
+  .brand-name{display:flex;align-items:center;gap:10px}
+  .mark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#e1efdf;color:#204c34;font:700 18px Georgia,serif}
+  #mode{padding:4px 10px;border-radius:100px;background:#2c5241;color:#eef8e8;font-size:13px;letter-spacing:0}
+  h1{font-size:clamp(27px,4vw,42px);line-height:1.2;margin:22px 0 0;letter-spacing:.02em}
+  main{max-width:1240px;margin:26px auto 50px;padding:0 24px}
+  .layout{display:grid;grid-template-columns:minmax(230px,310px) minmax(0,1fr);gap:22px;align-items:start}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:17px;min-width:0;overflow:hidden}
+  .panel-heading,.section{padding:18px 22px}
+  .panel-heading h2,.section h2,.section h3{margin:0;line-height:1.4}
+  .section p{margin:8px 0 0}
+  .muted,small{color:var(--muted)}
+  h2{font-size:19px}h3{font-size:16px}
+  #list{display:grid;gap:7px;list-style:none;margin:0;padding:0 14px 16px}
+  #list button{display:block;width:100%;padding:11px 12px;border:1px solid var(--line);text-align:left;border-radius:9px;color:var(--ink);background:#fff;cursor:pointer}
+  #list button:hover,#list button[aria-current="true"]{border-color:#8cb39b;background:var(--light)}
+  #list button[aria-current="true"]{font-weight:700}
+  #list small{display:block;margin-top:2px;font-size:12px;font-weight:400}
+  #list-empty{padding:0 22px 14px;margin:0}
+  .workspace-title{display:flex;justify-content:space-between;gap:14px;align-items:center}
+  .workspace-title h2{margin:0;font-size:clamp(19px,3vw,26px)}
+  .chip{flex-shrink:0;display:inline-block;padding:4px 10px;border-radius:30px;background:var(--light);color:var(--brand);font-size:13px;font-weight:700}
+  .viewer{margin:0 18px;overflow:hidden;border-radius:11px;background:#10241a}
+  .viewer video,.viewer img{display:block;width:100%;max-height:500px;aspect-ratio:16/9;object-fit:contain}
+  .viewer-empty{min-height:230px;display:grid;place-content:center;text-align:center;padding:22px;color:#f0f8ee}
+  .viewer-empty strong{font-size:20px}
+  .viewer-empty span{color:#ccdacf;margin-top:7px}
+  .actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+  .button{display:inline-block;text-decoration:none;border:1px solid transparent;border-radius:8px;padding:8px 13px;cursor:pointer;background:var(--brand);color:#fff;font-weight:700}
+  .button.secondary{background:white;color:var(--brand);border-color:var(--line)}
+  .button:disabled{opacity:.5;cursor:wait}
+  #status{min-height:1.6em;margin:0}
+  #timing{font-variant-numeric:tabular-nums}
+  #hash{overflow-wrap:anywhere;color:var(--muted);font-size:12px}
+  details{border-top:1px solid var(--line);padding:14px 22px}
+  summary{cursor:pointer;font-weight:700}
+  #steps,#sources{padding-left:22px}
+  #steps li,#sources li{margin:7px 0;overflow-wrap:anywhere}
+  #steps span{display:block;color:var(--muted);font-size:13px}
+  #sources a{color:var(--brand)}
+  .create{margin-bottom:22px}
+  .form-grid{display:grid;grid-template-columns:minmax(210px,2fr) minmax(110px,.8fr) minmax(150px,1fr) auto;align-items:end;gap:12px}
+  label span{display:block;margin-bottom:4px;font-weight:600}
+  textarea,input,select{display:block;width:100%;min-height:43px;border-radius:8px;border:1px solid #aebdb2;background:#fff;padding:7px 10px;color:var(--ink)}
+  textarea{min-height:43px;resize:vertical}
+  #submit-status{color:#904514}
+  @media(max-width:780px){.layout{grid-template-columns:minmax(0,1fr)}.form-grid{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}main{padding:0 14px}.masthead{padding:18px 16px}#list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:440px){.workspace-title{align-items:start;flex-wrap:wrap}.panel-heading,.section{padding:16px}.viewer{margin:0 12px}.viewer-empty{min-height:185px}}
+</style>
+</head>
+<body>
+<header class="masthead">
+  <div class="brand"><span class="brand-name"><span class="mark" aria-hidden="true">B</span>BioVideo</span><span id="mode">正在连接</span></div>
+  <h1>生物教学工作台</h1>
+</header>
+<main>
+  <section id="create" class="panel section create" hidden>
+    <h2>新建生成任务</h2>
+    <p class="muted">实时生成会调用已配置的模型服务。</p>
+    <form id="form" class="form-grid">
+      <label class="wide"><span>教学需求</span><textarea rows="1" name="request" required maxlength="1500" placeholder="填写要讲解的现象、对象和重点"></textarea></label>
+      <label><span>时长（秒）</span><input name="duration" type="number" min="15" max="40" value="30" required></label>
+      <label><span>动画方式</span><select name="backend"><option value="auto">自动选择</option><option value="manim">程序动画（Manim）</option></select></label>
+      <button id="submit" class="button" type="submit">加入队列</button>
+    </form>
+    <p id="submit-status" role="status" hidden></p>
+  </section>
+  <div class="layout">
+    <nav class="panel" aria-labelledby="list-title">
+      <div class="panel-heading"><h2 id="list-title">任务与样例</h2></div>
+      <ul id="list"></ul>
+      <p id="list-empty" class="muted" hidden>暂无生成任务。</p>
+    </nav>
+    <article class="panel">
+      <div class="workspace-title panel-heading">
+        <h2 id="title">教学视频</h2>
+        <span id="job-state" class="chip" hidden></span>
+      </div>
+      <div class="viewer">
+        <video id="video" controls playsinline preload="metadata" hidden></video>
+        <img id="sample-image" alt="公开视频样例的动画预览" hidden>
+        <div id="viewer-empty" class="viewer-empty">
+          <strong id="viewer-label">等待选择任务</strong>
+          <span id="viewer-detail">可在列表查看成片、执行轨迹和教材来源。</span>
+        </div>
+      </div>
+      <div class="section">
+        <p id="status" role="status"></p>
+        <p id="timing" class="muted" hidden></p>
+        <p id="hash" hidden></p>
+        <div id="actions" class="actions" hidden>
+          <a class="button" id="download" hidden>下载 MP4</a>
+          <button class="button secondary" id="cancel" type="button" hidden>取消任务</button>
+        </div>
+      </div>
+      <div id="trace-panel" hidden>
+        <details open><summary id="steps-title">执行轨迹</summary><ol id="steps"></ol><p id="unknown-steps" class="muted" hidden></p><p id="steps-empty" class="muted" hidden>暂无轨迹记录。</p></details>
+        <details><summary id="sources-title">教材来源</summary><ul id="sources"></ul><p id="sources-empty" class="muted" hidden>暂无来源记录。</p></details>
+      </div>
+    </article>
+  </div>
+</main>
 <script>
-const el=id=>document.getElementById(id);
-el('form').addEventListener('submit',async event=>{
- event.preventDefault();const button=event.target.querySelector('button');
- button.disabled=true;el('video').hidden=true;el('download').hidden=true;el('steps').replaceChildren();el('sources').replaceChildren();
- try {
- const response=await fetch('/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(event.target)))});
- const job=await response.json();if(!response.ok)throw Error(job.error||'Unable to start');
- while(true){
- const poll=await fetch('/status/'+job.id);if(!poll.ok)throw Error('Unable to read current run');
- const run=await poll.json();el('status').textContent=run.release_status||(run.done?'Generation stopped':'Generating');
- el('steps').replaceChildren(...run.steps.map(step=>{const li=document.createElement('li');li.textContent=[step.tool,step.status,step.reason].filter(Boolean).join(' · ');return li;}));
- el('sources').replaceChildren(...run.sources.map(source=>{const li=document.createElement('li');li.textContent=source;return li;}));
- if(run.done){
- if(run.failure)el('status').textContent+=' · '+run.failure.stage;
- if(run.video_path){const path='/video/'+job.id;el('video').src=path;el('video').hidden=false;el('download').href=path;el('download').download=run.release_status+'.mp4';el('download').hidden=false;}
- break;
- }
- await new Promise(resolve=>setTimeout(resolve,1500));
- }
- }catch(error){el('status').textContent=error.message;}finally{button.disabled=false;}
+const el = id => document.getElementById(id);
+const labels = {
+  queued:"排队中", running:"生成中", cancelling:"正在取消", cancelled:"已取消",
+  finished:"已结束", failed:"执行失败", interrupted:"等待人工恢复", replay:"历史回放",
+  VIDEO_APPROVED:"自动审核通过", VIDEO_CANDIDATE:"候选待审核", RESUMABLE:"可从原任务继续",
+  EVIDENCE_REVIEW_REQUIRED:"科学依据待复核", EVIDENCE_UNMEASURED:"证据核查中断",
+  EVIDENCE_FORMAT_REQUIRED:"证据清单待修订", CAPABILITY_GAP:"当前动画能力不足", CUT_REVIEW_REQUIRED:"跨镜审核待处理", RENDER_FAILED:"渲染失败",
+  BLIND_FIDELITY_FAILED:"成片终审退修", BLIND_FIDELITY_UNMEASURED:"成片终审待完成",
+  COMPLETED:"完成", PASS:"通过", PASSED:"通过", REVISE:"退修", APPROVED:"获批",
+  PLANNED:"已规划", FAILED:"失败", COMMITTED:"已保存",
+  NEEDS_PRODUCE:"待制作", PENDING_L1_REVIEW:"待视觉复核", RENDERED_L0_PASS:"程序检查通过",
+  SERVICE_INTERRUPTED:"服务中断", terminal_approved:"已发布"
+};
+const tools = {
+  science_intent:"核对教学要求", science_storyboard:"逐段核对证据", science_review:"复核教学内容",
+  institutional_search:"教材检索", evidence_question_plan:"规划证据问题",
+  research_evidence:"收集科学依据", fact_sheet:"整理教材事实", scene_plan:"规划分镜",
+  update_scene_spec:"更新镜头描述", request_l1_review:"视觉复核", render_candidate:"渲染候选镜头",
+  reconcile_scene_contract:"复核镜头要求", working_candidate:"保存候选镜头",
+  run_state:"更新任务状态", blind_fidelity_review:"成片终审", planning_renderer_evidence:"评估画面方案"
+};
+const videoMessages = {
+  unapproved:"任务尚未获批发布。", binding_missing:"发布记录缺少视频路径或校验值。",
+  invalid_path:"发布文件路径不属于该任务。", file_missing:"发布文件缺失或无法读取。",
+  hash_mismatch:"视频文件与发布记录的校验值不一致。", teacher_revise:"教师已要求退修。",
+  teacher_unavailable:"无法读取教师复核记录。", record_missing:"没有找到任务结果记录。"
+};
+const queueErrors = {
+  RESULT_MISSING:"生成进程结束，结果记录缺失。", PROCESS_FAILED:"生成进程异常退出。",
+  START_FAILED:"无法启动生成进程。", RECOVERY_REQUIRED:"请在原任务目录核对检查点和服务回执。"
+};
+let selected = null, selection = 0, timer, currentRuns = [], retrySubmission, listError;
+
+async function api(path, options) {
+  const response = await fetch(path, {cache:"no-store", ...options});
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error || "无法读取任务，请稍后重试。");
+  return data;
+}
+function hideMedia() {
+  const video = el("video");
+  if (video.getAttribute("src")) {
+    video.removeAttribute("src");
+    video.load();
+  }
+  video.hidden = true;
+  el("sample-image").hidden = true;
+  el("download").hidden = true;
+}
+function showEmpty(label, detail) {
+  hideMedia();
+  el("viewer-empty").hidden = false;
+  el("viewer-label").textContent = label;
+  el("viewer-detail").textContent = detail;
+}
+function renderList() {
+  const entries = currentRuns.map(run => ({...run, description:labels[run.job_state]}));
+  if (!currentRuns.some(run => run.job_state === "replay")) {
+    entries.push({id:"sample", title:"公开视频样例", description:"动画预览"});
+  }
+  el("list").replaceChildren(...entries.map(run => {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    const detail = document.createElement("small");
+    button.textContent = run.title;
+    detail.textContent = run.description;
+    button.append(detail);
+    button.setAttribute("aria-current", String(selected === run.id));
+    button.addEventListener("click", () => selectRun(run.id));
+    li.append(button);
+    return li;
+  }));
+  el("list-empty").hidden = !listError;
+  if (listError) el("list-empty").textContent = listError;
+}
+async function refreshList() {
+  try {
+    currentRuns = (await api("/runs")).runs;
+    listError = "";
+  } catch (error) {
+    listError = error.message;
+  }
+  renderList();
+}
+function renderTrace(run) {
+  el("steps-title").textContent = "执行轨迹（" + run.steps.length + "）";
+  el("sources-title").textContent = "教材来源（" + run.sources.length + "）";
+  el("steps-empty").hidden = run.steps.length > 0;
+  const unknown = run.unrecognized_steps || 0;
+  el("unknown-steps").hidden = unknown === 0;
+  el("unknown-steps").textContent = "另有 " + unknown + " 条日志暂无法识别。";
+  el("sources-empty").hidden = run.sources.length > 0;
+  el("steps").replaceChildren(...run.steps.map(step => {
+    const li = document.createElement("li");
+    const time = typeof step.time === "number" ? new Date(step.time * 1000).toLocaleString("zh-CN") : null;
+    li.textContent = [time, step.scene?.replace(/^scene_/, "镜头 "), step.kind === "review" ? "审核" : step.kind ? "执行" : "",
+      tools[step.tool] || step.tool, labels[step.status] || step.status || labels[step.execution_status]
+      || step.execution_status].filter(Boolean).join(" · ");
+    if (step.reason) {
+      const reason = document.createElement("span");
+      reason.textContent = step.reason;
+      li.append(reason);
+    }
+    return li;
+  }));
+  el("sources").replaceChildren(...run.sources.map(source => {
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    a.href = source.url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = source.title;
+    li.append(a);
+    return li;
+  }));
+}
+function renderRun(run) {
+  const video = el("video");
+  el("title").textContent = run.title;
+  el("job-state").textContent = labels[run.job_state];
+  el("job-state").hidden = false;
+  el("trace-panel").hidden = false;
+  const note = videoMessages[run.video_status] || queueErrors[run.error];
+  const failure = run.failure?.reason || run.failure?.stage;
+  const release = labels[run.release_status] || run.release_status;
+  el("status").textContent = [release, note, failure].filter(Boolean).join(" · ");
+  const times = [[run.queue_seconds, "排队"], [run.total_seconds, "总耗时"]]
+    .filter(([value]) => typeof value === "number").map(([value, text]) => text + " " + value + " 秒");
+  el("timing").hidden = !times.length;
+  el("timing").textContent = times.join(" · ");
+  el("hash").hidden = !run.video_available;
+  el("hash").textContent = run.video_sha256 ? "SHA-256 " + run.video_sha256 : "";
+  if (run.video_available) {
+    const url = run.video_url + "?sha=" + run.video_sha256;
+    if (video.getAttribute("src") !== url) video.src = url;
+    el("viewer-empty").hidden = true;
+    video.hidden = false;
+    el("download").href = url;
+    el("download").download = run.id + ".mp4";
+    el("download").hidden = false;
+  } else {
+    showEmpty(run.done ? "暂无可播放成片" : labels[run.job_state], note || "批准并校验后可播放。");
+  }
+  const cancellable = ["queued", "running"].includes(run.job_state);
+  el("cancel").hidden = !cancellable;
+  el("actions").hidden = !cancellable && !run.video_available;
+  renderTrace(run);
+}
+async function poll(id, requestSelection) {
+  let interval = 1400;
+  try {
+    const run = await api("/status/" + id);
+    if (requestSelection !== selection) return;
+    renderRun(run);
+    interval = run.done ? 4500 : 1400;
+  } catch (error) {
+    if (requestSelection !== selection) return;
+    showEmpty("无法读取任务", error.message);
+    el("status").textContent = error.message;
+  }
+  timer = setTimeout(() => poll(id, requestSelection), interval);
+}
+function selectRun(id) {
+  clearTimeout(timer);
+  selected = id;
+  const requestSelection = ++selection;
+  history.replaceState(null, "", "#" + encodeURIComponent(id));
+  el("status").textContent = "";
+  for (const name of ["job-state", "timing", "hash", "trace-panel", "actions"]) el(name).hidden = true;
+  showEmpty("正在读取任务", "");
+  renderList();
+  if (id === "sample") {
+    el("title").textContent = "盐水环境中的植物萎蔫";
+    el("job-state").textContent = "动画预览";
+    el("job-state").hidden = false;
+    if (!el("sample-image").getAttribute("src")) el("sample-image").src = "/sample.gif";
+    el("sample-image").hidden = false;
+    el("viewer-empty").hidden = true;
+    el("status").textContent = "15 秒人工修订示例。前 5 秒压缩时间展示叶片下垂，后 10 秒解释细胞失水。";
+    el("trace-panel").hidden = false;
+    renderTrace({
+      steps: [
+        {tool:"观察现象", reason:"视频模型生成叶片下垂的画面，真实变化需要更长时间。"},
+        {tool:"解释机制", reason:"蓝点代表水，红菱形代表盐。约第 10 秒，两颗蓝点反向跨膜。箭头指向净流出方向。"},
+        {tool:"联系现象", reason:"本例中外侧水势更低，细胞失水使膨压下降，叶片随之下垂。"}
+      ],
+      sources:[{title:"OpenStax · 植物体内水分与溶质的运输",
+        url:"https://openstax.org/books/biology-ap-courses/pages/23-5-transport-of-water-and-solutes-in-plants"}]
+    });
+    el("steps-title").textContent = "如何理解这段动画";
+  } else {
+    el("title").textContent = currentRuns.find(run => run.id === id)?.title || "教学视频";
+    poll(id, requestSelection);
+  }
+}
+el("form").addEventListener("submit", async event => {
+  event.preventDefault();
+  el("submit").disabled = true;
+  el("submit-status").hidden = true;
+  const form = Object.fromEntries(new FormData(event.target));
+  const body = JSON.stringify({...form, request:form.request.trim()});
+  if (!retrySubmission || retrySubmission.body !== body) retrySubmission = {body, key:crypto.randomUUID()};
+  try {
+    const job = await api("/runs", {method:"POST", headers:{
+      "Content-Type":"application/json", "Idempotency-Key":retrySubmission.key
+    }, body});
+    retrySubmission = null;
+    await refreshList();
+    selectRun(job.id);
+  } catch (error) {
+    el("submit-status").textContent = error.message;
+    el("submit-status").hidden = false;
+  } finally {
+    el("submit").disabled = false;
+  }
 });
+el("cancel").addEventListener("click", async () => {
+  const id = selected;
+  el("cancel").disabled = true;
+  try {
+    await api("/runs/" + id + "/cancel", {method:"POST"});
+    if (id === selected) selectRun(id);
+    await refreshList();
+  } catch (error) {
+    el("status").textContent = error.message;
+  } finally {
+    el("cancel").disabled = false;
+  }
+});
+
+async function start() {
+  try {
+    const config = await api("/config");
+    el("create").hidden = !config.live;
+    el("mode").textContent = config.live ? "实时生成" : "离线回放";
+    await refreshList();
+    const id = decodeURIComponent(location.hash.slice(1));
+    selectRun(currentRuns.find(run => run.id === id)?.id || currentRuns[0]?.id || "sample");
+    if (config.live) setInterval(refreshList, 4500);
+  } catch (error) {
+    el("mode").textContent = "连接中断";
+    showEmpty("无法连接工作台", error.message);
+  }
+}
+start();
 </script>
+</body>
+</html>

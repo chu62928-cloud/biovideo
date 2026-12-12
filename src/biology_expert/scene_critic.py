@@ -86,6 +86,10 @@ def l0_check(video, base, expected_duration, layout, canvas_audit=None, *, regis
 def l0_feedback(report, visible_action=None):
     checks = report["checks"]
     notes = []
+    for claim in report.get("metrics", {}).get("time_claims", []):
+        if not claim["passed"]:
+            notes.append(f"Verify the visible population throughout {claim['interval_s']} s: {claim['text']}. "
+                         "Qualify an onset-only statement or revise the timing.")
     if checks.get("motion") is False and "registered_motion" in report["metrics"]:
         failed = [row["id"] for row in report["metrics"]["registered_motion"]["events"] if not row["passed"]]
         notes.append("Restore the declared visible event and timing for: " + ", ".join(failed))

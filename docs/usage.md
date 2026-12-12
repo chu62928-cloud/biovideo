@@ -2,7 +2,7 @@
 
 [首页](../README.md) · [离线示例](#离线示例) · [完整制片](#完整制片) · [恢复任务](#恢复任务) · [教师复核](#教师复核) · [批量评测](#批量评测) · [离线测试](#离线测试)
 
-所有命令都在仓库根目录执行。只想看本地渲染效果时，完成第一节即可。要生成自选主题的短课，请使用 V6 命令行入口。
+所有命令都在仓库根目录执行。运行 `python3.11 web_demo.py` 即可在[浏览器中播放样例](http://127.0.0.1:8765/)。[工作台说明](web.md)介绍如何回放已有任务、使用只读容器和启用实时队列。第一节演示在本机重新绘制动画。
 
 ## 离线示例
 
@@ -37,7 +37,7 @@ python examples/diffusion.py --output outputs/diffusion-02
 下方命令只解析请求，打印的 JSON 应含 `"external_video_submission": false`。此步骤不访问模型，也不验证服务权限或渲染环境。
 
 ```bash
-python generate_biology_video.py --engine v6 \
+python generate_biology_video.py \
   --request "Show how energy transfers from grass to a rabbit and then to a hawk in a food chain." \
   --duration 15 --budget 75 --output outputs/food-chain --dry-run
 ```
@@ -62,7 +62,7 @@ export BIOVIDEO_SANDBOX="$PWD/scripts/sandbox_exec.py"
 
 ### 2. 配置模型
 
-在启动进程的环境中设置下列变量。密钥由主机的环境管理工具注入。可对照[启动检查](../src/biology_expert/preflight.py)、[模型调用](../src/biology_expert/v6_models.py)和[万相接口](../src/biology_expert/wan_visual_engine.py)核验。
+在启动进程的环境中设置下列变量。密钥由主机的环境管理工具注入。可对照[启动检查](../src/biology_expert/preflight.py)、[模型调用](../src/biology_expert/)和[万相接口](../src/biology_expert/wan_visual_engine.py)核验。
 
 | 用途 | 环境变量 | 填写内容 |
 | --- | --- | --- |
@@ -75,14 +75,14 @@ export BIOVIDEO_SANDBOX="$PWD/scripts/sandbox_exec.py"
 ### 3. 提交任务并检查结果
 
 ```bash
-python generate_biology_video.py --engine v6 \
+python generate_biology_video.py \
   --request "Show how energy transfers from grass to a rabbit and then to a hawk in a food chain." \
   --duration 15 --budget 75 --output outputs/food-chain
 ```
 
 | 参数 | 作用 |
 | --- | --- |
-| `--duration` | V6 目标时长 15–40 秒，默认 30 秒 |
+| `--duration` | 目标时长 15–40 秒，默认 30 秒 |
 | `--budget` | 文本请求上限 1–150 次，默认 40 次。视觉审核和图像、视频生成另计 |
 | `--render-strategy` | 默认 `auto`。另有 `grounded_schematic` 与 `natural_motion` |
 | `--freeze-only` | 完成事实核验后停止，仍会调用模型。只检查参数用 `--dry-run` |
@@ -95,6 +95,7 @@ python generate_biology_video.py --engine v6 \
 | 原始请求、核实的事实、分镜 | `task.json`、`fact_sheet.json`、`storyboard.json` |
 | 哪个镜头被退修，做了哪些调整 | `trajectory.jsonl`、`harness_state.sqlite` 和逐镜目录 |
 | 模型调用次数与用量 | `calls/model_calls.json` |
+| 科学表述是否有教材依据 | `science_review/` 中按输入摘要保存的逐条记录，及 `result.json` 的失败说明 |
 | 成片复核是否通过，哪个时间点有问题 | `blind_fidelity_report.json`，进入此阶段后生成 |
 
 ## 恢复任务
@@ -105,6 +106,9 @@ python generate_biology_video.py --engine v6 \
 python generate_biology_video.py --output outputs/food-chain --resume
 ```
 
+- `EVIDENCE_REVIEW_REQUIRED` 表示教材摘录未支持当前事件或分镜。按报告中的事件编号查找超出来源的范围、因果或顺序，修改教学要求或补充材料后新建任务。
+- `EVIDENCE_FORMAT_REQUIRED` 表示检查表或核验回包缺项、引用错位。检查原始回包和状态编号。
+- `EVIDENCE_UNMEASURED` 表示服务或预算中断了核验。检查调用记录和额度，恢复服务后续跑。
 - 如果显示 `AMBIGUOUS_SUBMISSION`，先核对服务端任务记录，确认原请求是否已提交成功，避免重复计费。
 - `CUT_REVIEW_REQUIRED` 表示需要检查相邻镜头的衔接。对照前一镜末帧和下一镜首帧，检查对象、位置与状态。
 - `CAPABILITY_GAP` 表示当前绘图能力无法覆盖所要求的事件。查看缺失项，调整教学范围或补充绘图能力后再建新任务。
@@ -131,7 +135,22 @@ python review_lesson.py outputs/food-chain --sha256 "$VIDEO_SHA" \
   --decision revise --note "请复核第二镜箭头的方向是否与能量流向一致。"
 ```
 
-再次打开任务即可读取决定。记录保存在 `teacher_review.sqlite`。复核命令校验视频文件的摘要并保存意见，后续修改由制作者安排。
+再次打开任务即可读取决定。记录保存在 `teacher_review.sqlite`。工作台校验相同摘要上的退修决定，退修后停止提供该片。
+
+### 科学争议与修订
+
+[两轮成片复核](blind_review.md)转交科学争议时，使用 `--dispute` 打开待审片。先核对输出中的视频，再填写其摘要。下面以一条时序问题为例。已有正式发布片的退修记录时，准备修订的命令省略 `--dispute`。
+
+```bash
+python review_lesson.py outputs/lesson --dispute
+VIDEO_SHA='替换为待审片摘要'
+python review_lesson.py outputs/lesson --dispute --sha256 "$VIDEO_SHA" \
+  --decision revise --note "请区分初始状态与整个镜头内持续成立的条件。"
+python review_lesson.py outputs/lesson --dispute --prepare-revision outputs/corrected
+python generate_biology_video.py --output outputs/corrected --resume --dry-run
+```
+
+新目录用 `revision_source.json` 记录原始要求、原片摘要和意见。教师意见作为待核实的修改要求。去掉 `--dry-run` 会重新调用计费服务，依次取证、制作和审核。教师决定保存在原任务中，不会直接改变自动发布结果。
 
 ## 批量评测
 
@@ -146,7 +165,7 @@ python scripts/run_benchmark.py --out outputs/pilot \
 
 ## 离线测试
 
-在完整 Python 环境下安装 pytest。以下五个文件覆盖制作循环、跨镜处理、批量评测、整片复核与教师决定，合计 53 项。
+在完整 Python 环境下安装 pytest。以下五个文件覆盖制作循环、跨镜处理、批量评测、整片复核与教师决定，可在不调用模型的情况下运行。新增科学核验、盲标和网页服务测试见[质量检查](quality.md)。
 
 ```bash
 python -m pip install pytest

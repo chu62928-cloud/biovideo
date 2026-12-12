@@ -224,8 +224,8 @@ class LessonRun:
 
     def run(self):
         from .harness.blind_fidelity import REPORT_NAME, bound_pass, fidelity_status, read_report
-        from .harness.production import review_lesson_fidelity
         from .visual_intent import freeze_visual_intent
+        from .harness.evidence_review import EvidenceHold, verify
 
         previous = load(self.root / "result.json", {})
         if previous.get("task_state") == "TERMINAL_FAILED":
@@ -235,22 +235,20 @@ class LessonRun:
             sha = previous["video_sha256"]
             if bound_pass(read_report(self.root), sha):
                 return previous
-            movie = self.root / previous["video_path"]
-            report = review_lesson_fidelity(self, load(self.root / "fact_sheet.json", {}), movie)
-            if bound_pass(report, sha):
-                return previous
-            status = fidelity_status(report)
-            result = previous | {"task_state": "RESUMABLE", "release_status": status, "release_approved": False,
-                                 "acceptance_status": "REVISE", "artifact_class": "UNVERIFIED_DRAFT",
-                                 "failure": {"stage": "blind_fidelity_review", "reason": status,
-                                             "report": REPORT_NAME}}
-            self.state.finish(result)
-            return result
+            # A legacy movie needs the current upstream evidence checks too.
+            self.state.finish(previous | {"task_state": "RESUMABLE", "release_approved": False,
+                                          "release_status": "EVIDENCE_REVIEW_REQUIRED",
+                                          "acceptance_status": "REVISE", "artifact_class": "UNVERIFIED_DRAFT"})
         stage, failure, video, media = "research", None, None, None
         try:
             facts = freeze_facts(self.root, self.task, self.ask, self.state.event)
             stage = "planning"
             intent = freeze_visual_intent(self.root, self.task["request"], facts, self.ask, self.state.event)
+            if not facts.get("claims"):
+                from .harness.archetypes import ArchetypeRegistry
+                from .scene_plan import check_visual_intent_capabilities
+                check_visual_intent_capabilities(intent, ArchetypeRegistry().capability_manifest())
+            verify(self.root, self.task["request"], facts, intent, self.ask, self.state.event, phase="intent")
             self.morphology_report = build_morphology_reference(self.root, self.task, facts, self.models, self.state.event)
             blueprint = self.morphology_report["visual_morphology_reference"]
             evidence = verified_events(self.root, facts)
@@ -267,6 +265,8 @@ class LessonRun:
                 if evidence:
                     storyboard["scenes"] = [attach_events(s, evidence) for s in storyboard["scenes"]]
                     storyboard["verified_events_sha256"] = digest(evidence)
+                from .harness.evidence_review import require_checklists
+                require_checklists(storyboard, facts)
                 save(storyboard_path, storyboard)
                 self.state.event("scene_plan", "PLANNED", storyboard)
             if storyboard.get("verified_events_sha256") != (digest(evidence) if evidence else None):
@@ -307,6 +307,16 @@ class LessonRun:
                 video, media = self.stitch(scenes)
                 if media.get("continuity") and not media["continuity"]["passed"]:
                     video, media = self.repair_cuts(scenes, facts, blueprint, video, media)
+        except EvidenceHold as error:
+            issue = error.report
+            outcome = {"task_state": "RESUMABLE", "release_status": issue["status"], "release_approved": False,
+                       "failure": {"stage": issue["phase"], "reason": str(error),
+                                   "issues": [{k: v for k, v in i.items() if k != "candidate_sources"}
+                                              for i in issue["issues"]]},
+                       "cost": self.models.ledger.summary()}
+            self.state.event("science_review", issue["status"], outcome["failure"])
+            self.state.finish(outcome)
+            return outcome
         except CapabilityGap as error:
             outcome = {"task_state": "RESUMABLE", "release_status": "CAPABILITY_GAP",
                        "release_approved": False, "generation_status": "NOT_RENDERED",
@@ -2156,7 +2166,7 @@ observation is required or the schematic cannot demonstrate any original require
             if report["passed"] and assembly is None:
                 from .harness.production import review_lesson_fidelity
 
-                fidelity = review_lesson_fidelity(self, load(self.root / "fact_sheet.json", {}), target)
+                fidelity = review_lesson_fidelity(self, load(self.root / "fact_sheet.json", {}), target, scenes=scenes)
                 info["blind_fidelity"] = fidelity
                 if fidelity["verdict"] == "PASS":
                     approved_path = destination / "final_video.mp4"

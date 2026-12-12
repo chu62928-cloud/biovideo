@@ -22,6 +22,7 @@ from ..textbook_figures import scoped_references
 from ..v6_state import load, save
 from .archetypes import ArchetypeRegistry
 from .runner import LessonHarnessRunner
+from .evidence_review import require_checklists, verify
 from .blind_fidelity import REPORT_NAME, bound_pass, fidelity_status, read_report, run_blind_fidelity_review
 from .tools import HANDOFF_RULES, previous_scene_handoff, scene_timing_context
 
@@ -73,6 +74,9 @@ class LessonServices:
         if movie is None:
             raise ValueError("Overlay failed measured layout")
         report = l0_check(movie,raw,scene["duration"],geometry,canvas)
+        if isinstance(code, RasterScene) and code.registry.get("archetype") == "spatial_gradient":
+            from .time_claims import apply_time_claims
+            apply_time_claims(report, scene, code.registry["ir"])
         save(folder/"l0.json",report)
         return movie,report
 
@@ -174,6 +178,13 @@ class LessonServices:
         validate_plan(board,self.facts,self.lesson.task["duration"],self.lesson.task["backend"],
                       self.lesson.task.get("scene_max_duration"),budget_config=self.lesson.task.get("budget_overrides"))
 
+        self.check_science(board)
+
+    def check_science(self, board):
+        require_checklists(board, self.facts)
+        return verify(self.root, self.lesson.task["request"], self.facts, board, self.lesson.ask,
+                      self.lesson.state.event, phase="storyboard")
+
     def continuity(self,candidates):
         replacements = {}
         for c in candidates:
@@ -184,7 +195,7 @@ class LessonServices:
         self.assembly,info = self.lesson.stitch(scenes,replacements=replacements,assembly=folder)
         outcome = info["continuity"]
         if outcome["passed"]:
-            report = review_lesson_fidelity(self.lesson, self.facts, self.assembly)
+            report = review_lesson_fidelity(self.lesson, self.facts, self.assembly, scenes=scenes)
             finding = {"report": REPORT_NAME, "video_sha256": report["video_sha256"], "verdict": report["verdict"]}
             if report["verdict"] != "PASS":
                 return outcome | {"passed": False, "cut_continuity_passed": True, "blind_fidelity": finding,
@@ -215,9 +226,11 @@ class LessonServices:
         ffmpeg("-xerror","-i",video,"-map","0:v:0","-f","null","-")
 
 
-def review_lesson_fidelity(lesson, facts, movie):
+def review_lesson_fidelity(lesson, facts, movie, *, scenes=None):
     report = run_blind_fidelity_review(lesson.models, movie, lesson.task["request"],
-                                       textbook_excerpts(facts), lesson.root)
+                                       textbook_excerpts(facts), lesson.root, scenes=scenes)
+    if report["verdict"] == "PASS" and not bound_pass(report, digest(movie)):
+        raise ValueError("Invalid two-stage review for this movie")
     lesson.state.event("blind_fidelity_review", report["verdict"], {
         "report": REPORT_NAME, "video_sha256": report["video_sha256"], "failure_types": report["failure_types"]
     })
@@ -245,7 +258,9 @@ def dispatch(lesson,board,facts):
     from ..preflight import preflight_env_check
     preflight_env_check(root, lesson.task)
     services = LessonServices(lesson,facts)
-    modules = [*[Path(__file__).with_name(name) for name in ("archetypes.py","tools.py","producer_agent.py")],
+    if "visual_intent" in board:
+        services.check_science(board)
+    modules = [*[Path(__file__).with_name(name) for name in ("archetypes.py","tools.py","producer_agent.py","time_claims.py")],
                *[Path(__file__).parents[1]/name for name in
                ("natural_motion.py","wan_visual_engine.py","visual_spec.py","flow_chain.py","flow_scene.py","rigid_sprite.py","overlay_composer.py","parametric_scene.py","hinge_valve_aperture.py","spatial_gradient.py","flow_audit.py","scene_critic.py")]]
     evolved = {plugin.name:plugin.source_sha256 for plugin in registry.plugins.values() if plugin.source_sha256}

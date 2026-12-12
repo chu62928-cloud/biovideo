@@ -119,7 +119,12 @@ def test_managed_natural_course(tmp_path,monkeypatch,mixed):
     from biology_expert.v6_state import RunState
 
     models = Models()
-    models.vision = lambda *_: {"verdict":"PASS", "failure_types":[], "findings":[], "summary":"Visible motion"}
+    def vision(purpose, *_):
+        if purpose == "blind_motion_description":
+            return {"summary": "Movement", "findings": [
+                {"time_s": 0.1, "frame_evidence": "A marker moves", "explanation": "Movement visible"}]}
+        return {"verdict":"PASS", "failure_types":[], "findings":[], "summary":"Visible motion"}
+    models.vision = vision
     lesson=SimpleNamespace(root=tmp_path,task={"request":"Show a visible movement"},ask=None,
                            relative=lambda p:str(p.relative_to(tmp_path)),state=RunState(tmp_path),
                            overlay=OverlayComposer(),wan=Wan(),models=models,stitch=stitch)

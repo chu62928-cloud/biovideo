@@ -28,7 +28,7 @@ PYTHONPATH=src python experiments/phase_references/compare_types.py
 PYTHONPATH=src python experiments/phase_references/live_stage_cases.py /tmp/biovideo-live-stages-new
 ~~~
 
-分镜与检索定向回归、V6 第一阶段、V6.1.3 和 V6.6 各轮相关测试共 89 项通过。真实观测链接会随数据源更新而变化。[瓢虫幼虫](https://www.inaturalist.org/observations/411336819) · [蛹](https://www.inaturalist.org/observations/378590646) · [牛蛙](https://www.inaturalist.org/observations/412306780) · [绿头鸭](https://www.inaturalist.org/observations/418980853)
+分镜与检索定向回归、早期各轮相关测试共 89 项通过。真实观测链接会随数据源更新而变化。[瓢虫幼虫](https://www.inaturalist.org/observations/411336819) · [蛹](https://www.inaturalist.org/observations/378590646) · [牛蛙](https://www.inaturalist.org/observations/412306780) · [绿头鸭](https://www.inaturalist.org/observations/418980853)
 
 ## 过程证据第一组回放
 

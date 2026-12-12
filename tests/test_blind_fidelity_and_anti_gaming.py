@@ -40,12 +40,23 @@ def test_blind_review_uses_only_media_request_and_retrieved_excerpts(tmp_path, m
         assert len(frames) == 8
         assert all(row[0] == video and row[2].endswith(" s") for row in frames)
         assert frames[0][1] < .1 and frames[-1][1] > 5.9
-        output.write_bytes(b"sheet")
+        from PIL import Image
+        Image.new("RGB", (1280, 392 * 4), "white").save(output)
 
     def vision(purpose, prompt, image, scene):
-        assert purpose == "blind_fidelity_review" and scene is None
-        assert image.read_bytes() == b"sheet"
+        from PIL import Image
+        assert scene is None and digest(video) in prompt
+        with Image.open(image) as board:
+            assert board.getpixel((15, 100)) == (255, 255, 255)
+            if purpose == "blind_motion_description":
+                assert board.getpixel((15, 33)) == board.getpixel((15, 390)) == (8, 13, 21)
+                assert request not in prompt and excerpts[0]["source"] not in prompt
+                calls.append(purpose)
+                return {"summary": "Two paths.", "findings": FAIL["findings"]}
+            assert board.getpixel((15, 33)) == (255, 255, 255)
+        assert purpose == "blind_fidelity_review"
         inputs = json.loads(prompt.split("Input JSON:\n", 1)[-1])
+        assert inputs.pop("masked_observations")["summary"] == "Two paths."
         assert inputs == {"user_prompt":request, "evidence_excerpts":excerpts}
         for key in ("allowed_simplifications", "visual_limits", "entity_style_guide", "observable_contract",
                     "visual_conventions", "paired_local_span_growth"):
@@ -59,7 +70,8 @@ def test_blind_review_uses_only_media_request_and_retrieved_excerpts(tmp_path, m
     assert result["video_sha256"] == digest(video) and result["verdict"] == "PASS"
     assert json.loads((tmp_path / "blind_fidelity_report.json").read_text()) == result
     assert blind_fidelity.run_blind_fidelity_review(models, video, request, excerpts, tmp_path) == result
-    assert calls == ["blind_fidelity_review"]
+    assert calls == ["blind_motion_description", "blind_fidelity_review"]
+    assert blind_fidelity.bound_pass(result, digest(video))
 
 
 def test_non_negotiable_visual_event_is_frozen_before_routing(tmp_path):
@@ -104,7 +116,7 @@ def test_blind_failure_blocks_release_after_a_passing_cut(tmp_path, monkeypatch)
     lesson = SimpleNamespace(root=tmp_path, stitch=lambda *_, **__: (video, {"continuity":{"passed":True}}))
     services = LessonServices(lesson,{})
     monkeypatch.setattr("biology_expert.harness.production.review_lesson_fidelity",
-                        lambda _,facts,movie: FAIL | {"video_sha256":digest(movie)})
+                        lambda _,facts,movie,**kwargs: FAIL | {"video_sha256":digest(movie)})
     result = services.continuity([])
     assert result["passed"] is False and result["cut_continuity_passed"] is True
     assert result["release_blocker"] == "BLIND_FIDELITY_FAILED"

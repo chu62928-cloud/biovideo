@@ -4,6 +4,8 @@
 
 十题试测中，**5 题发布了完整视频**。21 个镜头中，18 个通过程序检查，13 个取得视觉审核批准。自动审核会漏掉科学表述问题，文末用 DNA 复制说明如何识别这种偏差。
 
+[最新质量检查](quality.md)记录了用历史影片定位到的三类问题，以及修订后如何检查。下面保留原轮次的判定，便于追溯。
+
 ## 十题试测
 
 该轮使用 [`b0249dc` 的生成流程](https://github.com/chu62928-cloud/biovideo/tree/b0249dcd3e432b77e065320d4ba09466f8ea8959/src/biology_expert)和 [`971668d` 的题单](https://github.com/chu62928-cloud/biovideo/blob/971668dda5dbb6dc69cb1f42925fd1e3e99e9c6f/benchmarks/bio_10_suite.json)。每题跑一次，目标时长 15 秒，文本调用预算 75 次，渲染方式由系统选择。10 题都完成了分镜冻结。表中星号标出当时预留的 4 题，其中 2 题通过发布检查。

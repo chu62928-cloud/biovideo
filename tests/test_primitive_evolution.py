@@ -108,8 +108,17 @@ def make_published(root, topic):
     write("result.json",dict(release_approved=True,release_status="VIDEO_APPROVED",video_sha256=hashlib.sha256(media).hexdigest()))
     write("task.json",{"request":topic})
     write("evolved_primitive_binding.json",{NAME:SHA})
-    write("blind_fidelity_report.json",{"video_sha256":hashlib.sha256(media).hexdigest(),
-                                       "verdict":"PASS","failure_types":[]})
+    from biology_expert.harness.blind_fidelity import PROTOCOL
+    from biology_expert.state import digest
+    identity = {"video_sha256": hashlib.sha256(media).hexdigest(), "review_input_sha256": digest(topic)}
+    result = {"verdict": "PASS", "failure_types": [], "findings": [], "summary": "Visible"}
+    motion = {"summary": "Observation", "findings": [
+        {"time_s": 1, "frame_evidence": "two paths visible", "explanation": "distinct paths"}]}
+    visible, masked = digest("visible"), digest("masked")
+    report = identity | result | {"duration": 5, "protocol": PROTOCOL, "contact_sheet_sha256": visible,
+                                  "motion": identity | motion | {"contact_sheet_sha256": masked},
+                                  "comparison": identity | result | {"contact_sheet_sha256": visible}}
+    write("blind_fidelity_report.json", report | {"report_sha256": digest(report)})
     with sqlite3.connect(root/"harness_state.sqlite") as db:
         db.executescript("""
         CREATE TABLE scenes(contract,status,approved_candidate_id);

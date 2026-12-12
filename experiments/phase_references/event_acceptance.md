@@ -43,7 +43,7 @@ PYTHONPATH=.:src python experiments/phase_references/challenge_event_frames.py s
 在 Code2Video 目录中，先冻结事实，按事实内容选择对应的已核验事件，再继续运行。AUDIT_DIR 是事件定位器的输出，SOURCE_VIDEO 是相应原片，CLAIM_ID 取自第一步的输出。
 
 ```bash
-python generate_biology_video.py --engine v6 --request "$REQUEST" --output "$TASK_DIR" --freeze-only
+python generate_biology_video.py --request "$REQUEST" --output "$TASK_DIR" --freeze-only
 PYTHONPATH=src python -m biology_expert.event_references "$TASK_DIR" "$AUDIT_DIR" "$SOURCE_VIDEO" "$CLAIM_ID"
 python generate_biology_video.py --output "$TASK_DIR" --resume
 ```
