@@ -30,6 +30,8 @@ HANDOFF_RULES = (
     "To hold it, write [end, end] and use a full-span window [0.0, 1.0]. Continue new changes from end. "
     "Replay an earlier state only when this scene explicitly declares a reset or replay. "
     "Prefer reusing the approved colors and compatible scalar settings. "
+    "Never copy *_window or label_events.start_frac from the previous scene; "
+    "recompute all fractions using THIS scene's duration. "
 )
 
 
@@ -45,25 +47,109 @@ TIME_ANCHOR_RULE = (
     "Use state_time_anchors as the timeline for this shot. Example specs demonstrate field types, not action timing. "
     "For an action that starts in a later state, set its *_window[0] to that state's start_frac. "
     "Use the intended completion boundary for *_window[1] and retain the initial pose until onset. "
+    "Use label_time_anchors for declared label onsets. For another timed label, use a current state or action onset. "
 )
+
+
+def _finite_number(value):
+    return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
 def state_time_anchors(contract):
     duration = contract.get("duration")
-    if type(duration) not in (int, float) or duration <= 0:
+    if not _finite_number(duration) or duration <= 0:
         return []
-    return [
-        {"state_id": state["state_id"], "start_s": state["start"], "end_s": state["end"],
-         "start_frac": round(state["start"] / duration, 6),
-         "end_frac": round(state["end"] / duration, 6)}
-        for state in (contract.get("states") or contract.get("state_time_anchors") or [])
-        if "state_id" in state and "start" in state and "end" in state
-    ]
+    anchors = []
+    for row in (contract.get("states") or contract.get("state_time_anchors") or []):
+        if not isinstance(row, dict) or not isinstance(row.get("state_id"), str):
+            continue
+        start = row.get("start", row.get("start_s"))
+        end = row.get("end", row.get("end_s"))
+        if _finite_number(start) and _finite_number(end) and 0 <= start < end <= duration:
+            anchors.append({"state_id":row["state_id"],"start_s":start,"end_s":end,
+                            "start_frac":round(start/duration,6),"end_frac":round(end/duration,6)})
+    return anchors
+
+
+def label_time_anchors(contract, states):
+    if not states:
+        return []
+    duration = contract["duration"]
+    starts = {state["state_id"]:state["start_s"] for state in states}
+    labels = contract.get("diagram_labels") or []
+    texts = (row.get("text") if isinstance(row, dict) else row for row in labels)
+    declared = {text.strip().casefold():text for text in texts if isinstance(text, str)}
+    events = [row for row in labels if isinstance(row, dict)]
+    events.extend(row for row in (contract.get("events") or [])
+                  if isinstance(row, dict) and row.get("kind", "label") == "label")
+    anchors = {}
+    for event in events:
+        text = event.get("text", event.get("label"))
+        if not isinstance(text, str) or (key := text.strip().casefold()) not in declared:
+            continue
+        state_id = event.get("state_id")
+        start = event.get("start_s", starts.get(state_id) if isinstance(state_id, str) else None)
+        if _finite_number(start) and 0 <= start < duration:
+            anchors[key] = {"text":declared[key],"start_s":start,"start_frac":start/duration}
+    return list(anchors.values())
+
+
+def scene_timing_context(contract):
+    states = state_time_anchors(contract)
+    return {"state_time_anchors":states, "label_time_anchors":label_time_anchors(contract, states)}
 
 
 def _numeric_pair(value):
-    return (isinstance(value, list) and len(value) == 2
-            and all(type(item) is int or (type(item) is float and math.isfinite(item)) for item in value))
+    return isinstance(value, list) and len(value) == 2 and all(map(_finite_number, value))
+
+
+def _check_label_timing(ir, contract):
+    labels = ir.get("label_events")
+    if not isinstance(labels, list) or not labels:
+        return []
+    timing = scene_timing_context(contract)
+    duration = contract.get("duration")
+    starts = {row["start_s"] for row in timing["state_time_anchors"]}
+    if len(starts) < 2:
+        return []
+    anchors = sorted({0.0, *(start/duration for start in starts),
+                      *(value[0] for key,value in ir.items() if key.endswith("_window")
+                        and _numeric_pair(value) and 0 <= value[0] < value[1] <= 1)})
+    explicit = {row["text"].strip().casefold():row for row in timing["label_time_anchors"]}
+    errors = []
+    for index, event in enumerate(labels):
+        fraction = event.get("start_frac") if isinstance(event, dict) else None
+        if not _finite_number(fraction) or not 0 <= fraction <= 1:
+            continue
+        seconds = fraction*duration
+        prefix = (f"label_events[{index}] (target={event.get('target_id')!r}) start_frac={fraction} "
+                  f"resolves to {seconds:.2f}s in this {duration:.1f}s scene")
+        text = event.get("text")
+        expected = explicit.get(text.strip().casefold()) if isinstance(text, str) else None
+        if expected and abs(seconds-expected["start_s"]) > .35 + 1e-9:
+            errors.append(f"{prefix}, but the label contract requires {expected['start_s']:.2f}s. "
+                          f"Use target_frac={expected['start_frac']:.6f}.")
+            continue
+        valid = sorted({*anchors, expected["start_frac"]}) if expected else anchors
+        if fraction > 0 and min(abs(fraction-anchor) for anchor in valid) > .025 + 1e-9:
+            choices = ", ".join(f"{anchor:.4f} ({anchor*duration:.1f}s)" for anchor in valid)
+            errors.append(f"{prefix}, which misses all state/action onset anchors. "
+                          f"Use one of this scene's exact anchors: [{choices}].")
+    return errors
+
+
+def _carry_field(key):
+    return key != "label_events" and not key.endswith("_window")
+
+
+def producer_scene_view(state, compiled_plugins):
+    previous = state.get("previous_scene_closing_state")
+    if not previous or state["contract"].get("archetype") not in compiled_plugins:
+        return state
+    return state | {"previous_scene_closing_state": previous | {
+        group: {key:value for key,value in previous.get(group, {}).items() if _carry_field(key)}
+        for group in ("approved_spec","visible")
+    }}
 
 
 def previous_scene_handoff(state, compiled_plugins):
@@ -78,9 +164,9 @@ def previous_scene_handoff(state, compiled_plugins):
             "archetype": archetype,
             "colors": spec.get("colors", {}),
             "terminal_values": {key: value[1] for key, value in spec.items()
-                                if not key.endswith("_window") and _numeric_pair(value)},
+                                if _carry_field(key) and _numeric_pair(value)},
             "scalar_controls": {key: value for key, value in spec.items()
-                                if key != "archetype" and type(value) in (str, int, float, bool)},
+                                if key != "archetype" and _carry_field(key) and type(value) in (str, int, float, bool)},
         }
     }
 
@@ -152,8 +238,8 @@ def _repair_palette(colors, error, palette):
     return None
 
 
-def validate_draft(plugin, ir, *, locked_palette=(), auto_adjusted_colors=None):
-    errors = []
+def validate_draft(plugin, ir, *, locked_palette=(), auto_adjusted_colors=None, scene=None):
+    errors = _check_label_timing(ir, scene) if scene is not None else []
     for key, initial_and_final in ir.items():
         if key.endswith("_window") or not _numeric_pair(initial_and_final):
             continue
@@ -218,7 +304,7 @@ def schema(**fields):
 ENVELOPE_KEYS = {
     "states", "captions", "entity_style_guide", "diagram_labels", "duration",
     "forbidden_errors", "presentation", "modality_route", "view_mode", "visual_scale",
-    "title", "design", "route_reason", "observable_contract", "continuity_from_previous",
+    "title", "design", "route_reason", "observable_contract", "continuity_from_previous", "events",
 }
 
 TEXT = {"type":"string","minLength":1}
@@ -269,7 +355,8 @@ class SceneTools:
 
     def inspect_scene_state(self,sid):
         state = self.runner.inspect(sid)
-        return state | previous_scene_handoff(state, self.runner.registry.compiled_plugins()) | {"approved_archetype":state["contract"].get("archetype"), "has_saved_draft":bool(state["draft"])}
+        compiled = self.runner.registry.compiled_plugins()
+        return producer_scene_view(state, compiled) | previous_scene_handoff(state, compiled) | {"approved_archetype":state["contract"].get("archetype"), "has_saved_draft":bool(state["draft"])}
 
     def manage_sprite(self,sid,entity_id,mode,reject_reason=""):
         state = self.runner.inspect(sid,full=True)
@@ -325,7 +412,8 @@ class SceneTools:
             palette = locked_layer_palette(full_contract, guide)
         adjusted = {}
         valid = validate_draft(plugin, {k:v for k,v in spec.items() if k not in stripped},
-                               locked_palette=palette, auto_adjusted_colors=adjusted)
+                               locked_palette=palette, auto_adjusted_colors=adjusted,
+                               scene=full_contract if archetype in self.runner.registry.compiled_plugins() else None)
         draft = {"archetype":archetype,"spec":valid}
         changed = self._draft_change(sid,"draft",draft)
         fp = self.runner.fingerprint(sid)
@@ -365,6 +453,10 @@ class SceneTools:
             declared = state["contract"].get("archetype")
             return {"ok":False,"error":f"NO_DRAFT_SAVED: call update_scene_spec first for archetype {declared!r}."}
         plugin = self.runner.registry.plugins[draft["archetype"]]
+        if draft["archetype"] in self.runner.registry.compiled_plugins():
+            errors = _check_label_timing(draft["spec"], state["contract"])
+            if errors:
+                return {"ok":False,"error":"\n".join(errors)}
         folder = self.ledger.root/"harness_candidates"/digest([sid,fp])
         folder.mkdir(parents=True,exist_ok=True)
         try:

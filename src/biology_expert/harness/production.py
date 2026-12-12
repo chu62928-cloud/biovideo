@@ -18,7 +18,7 @@ from ..textbook_figures import scoped_references
 from ..v6_state import load, save
 from .archetypes import ArchetypeRegistry
 from .runner import LessonHarnessRunner
-from .tools import HANDOFF_RULES, previous_scene_handoff, state_time_anchors
+from .tools import HANDOFF_RULES, previous_scene_handoff, scene_timing_context
 
 
 class LessonServices:
@@ -119,8 +119,8 @@ class LessonServices:
             "Revise this single scene within frozen claims and the available capabilities. Return JSON {scene}. "
             "Preserve scene_id, duration and the neighboring cuts. " + (HANDOFF_RULES if handoff else ""),
             {"scene":state["contract"],"reason":reason,"conflicts":conflicts,"facts":self.facts,
-             "board":self.prepare(manifest),"capabilities":manifest,"cut_feedback":state.get("cut_feedback"),
-             "state_time_anchors":state_time_anchors(state["contract"])} | handoff)
+             "board":self.prepare(manifest),"capabilities":manifest,"cut_feedback":state.get("cut_feedback")} |
+             scene_timing_context(state["contract"]) | handoff)
         return change["scene"]
 
     def validate_board(self,board):

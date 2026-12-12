@@ -98,3 +98,14 @@ def test_openstax_toc_bigram_phrase_outranks_single_word_collision(phrase, colli
     assert rank_chapters(rows, [phrase])[0] == rows[1]
     rows[0]["chapter_title"] = f"{phrase.split()[1]} {phrase.split()[0]}"
     assert rank_chapters(rows, [phrase])[0] == rows[1]
+
+
+def test_storyboard_preserves_optional_diagram_label_timing():
+    board = proposal()
+    board["scenes"][0].update(diagram_labels=["Product"],
+                              events=[{"kind":"label","text":"Product","state_id":"s"}])
+    validated = validate_plan(board, FACTS, 18, "auto")
+    assert validated["scenes"][0]["events"] == board["scenes"][0]["events"]
+    board["scenes"][0]["events"][0]["state_id"] = "missing"
+    with pytest.raises(ValueError, match=r"events\[0\]\.state_id"):
+        validate_plan(board, FACTS, 18, "auto")

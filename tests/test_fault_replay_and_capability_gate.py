@@ -700,3 +700,50 @@ def test_check_13_limits_tolerance_to_the_open_side_of_closed_connectors():
         masks[product_color][51:56, 65:69] = True
     rows = local_output_confinement(frames, product_color, [ref_color], [.25,.75], rung_color)
     assert all(not row["passed"] and row["left_flank_output_px"] == 20 for row in rows)
+
+
+LABEL_TIMING_SCENE = {
+    "duration": 8.0,
+    "states": [
+        {"state_id":"initial","start":0,"end":2},
+        {"state_id":"active","start":2,"end":5},
+        {"state_id":"hold","start":5,"end":8},
+    ],
+}
+
+
+def test_copied_label_fraction_is_blocked_before_plugin_validation():
+    from types import SimpleNamespace
+    from biology_expert.harness.tools import validate_draft
+
+    calls = []
+    plugin = SimpleNamespace(validate=lambda ir: calls.append(ir) or ir)
+    label = {"target_id":"lower_label","text":"Product","start_frac":.714286}
+    with pytest.raises(ValueError, match=r"lower_label.*5\.71s.*0\.6250 \(5\.0s\)"):
+        validate_draft(plugin, {"label_events":[label]}, scene=LABEL_TIMING_SCENE)
+    assert calls == []
+    for start in (0.0, .625):
+        payload = {"label_events":[label | {"start_frac":start}]}
+        assert validate_draft(plugin, payload, scene=LABEL_TIMING_SCENE) == payload
+    payload = {"label_events":[label],"growth_window":[.714286,1.0]}
+    assert validate_draft(plugin, payload, scene=LABEL_TIMING_SCENE) == payload
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize("declarations", [
+    {"diagram_labels":["Product"],"events":[{"kind":"label","text":"Product","state_id":"hold"}]},
+    {"diagram_labels":[{"text":"Product","start_s":5.0}]},
+])
+def test_label_contract_blocks_an_early_valid_anchor(declarations):
+    from types import SimpleNamespace
+    from biology_expert.harness.tools import scene_timing_context, validate_draft
+
+    scene = LABEL_TIMING_SCENE | declarations
+    assert scene_timing_context(scene)["label_time_anchors"] == [
+        {"text":"Product","start_s":5,"start_frac":.625}
+    ]
+    label = {"target_id":"path","text":"Product","start_frac":.25}
+    with pytest.raises(ValueError,match=r"label contract requires 5\.00s.*target_frac=0\.625000"):
+        validate_draft(SimpleNamespace(validate=dict), {"label_events":[label]}, scene=scene)
+    label["start_frac"] = .625
+    assert validate_draft(SimpleNamespace(validate=dict), {"label_events":[label]}, scene=scene)

@@ -193,7 +193,8 @@ def test_approved_handoff_reaches_producer_and_cut_director(fx, monkeypatch):
     fx.restart()
     colors = {"layer":"#555555", "trace":"#E11D48"}
     spec = {"colors":colors, "opening":[0,1], "opening_window":[.25,.75],
-            "growth":[.1,.9], "view":"local", "channels":1}
+            "growth":[.1,.9], "view":"local", "channels":1,
+            "label_events":[{"id":"old","start_frac":.714286}], "phase_window":"legacy"}
     assert fx.tool("a", "update_scene_spec", archetype="mock_aperture", spec=spec)["ok"]
     fx.tool("a", "render_and_check_l0")
     assert "previous_scene_handoff" not in fx.tool("b", "inspect_scene_state")
@@ -208,6 +209,10 @@ def test_approved_handoff_reaches_producer_and_cut_director(fx, monkeypatch):
     def producer_ask(purpose, prompt, context, sid):
         assert context["previous_scene_handoff"] == expected
         assert "[end, end]" in prompt
+        assert "Never copy *_window or label_events.start_frac" in prompt
+        previous = context["scene"]["previous_scene_closing_state"]
+        for group in ("visible", "approved_spec"):
+            assert not ({"label_events", "opening_window", "phase_window"} & previous[group].keys())
         initial_calls.append(sid)
         return {"tool":"declare_gap_and_stop", "arguments":{"scene_id":sid,
                 "missing_capability":"offline only", "evidence":"fixture"}}
@@ -256,13 +261,15 @@ def test_producer_injects_normalized_anchors_and_renders_a_duplicate_unrendered_
     states = [{"state_id":"s1","start":0,"end":2},{"state_id":"s2","start":2,"end":4}]
     expected = [{"state_id":"s1","start_s":0,"end_s":2,"start_frac":0.0,"end_frac":0.5},
                 {"state_id":"s2","start_s":2,"end_s":4,"start_frac":0.5,"end_frac":1.0}]
-    scene = {"scene_id":"a","archetype":"mock_aperture","states":states,"duration":4}
+    scene = {"scene_id":"a","archetype":"mock_aperture","states":states,"duration":4,
+             "diagram_labels":["Trace"],"events":[{"kind":"label","text":"Trace","state_id":"s2"}]}
     save(fx.root/"storyboard.json",{"scenes":[scene,{"scene_id":"b"}]})
     fx.restart()
     asks = []
 
     def ask(purpose, prompt, context, sid):
         assert context["state_time_anchors"] == expected
+        assert context["label_time_anchors"] == [{"text":"Trace","start_s":2,"start_frac":.5}]
         assert "*_window[0]" in prompt and "start_frac" in prompt
         if asks:
             assert context["observations"][-1]["result"]["next_tool"] == "render_and_check_l0"

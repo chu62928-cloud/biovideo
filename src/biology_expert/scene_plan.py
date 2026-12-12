@@ -757,6 +757,33 @@ def validate_states(scene, duration, scene_id=None):
     return scene["states"]
 
 
+def _check_label_events(events, labels, states, duration, report):
+    if not isinstance(events, list):
+        report("events", _count(events), "a list of timed diagram label declarations")
+        return
+    known = {label for label in labels if isinstance(label, str)} if isinstance(labels, list) else set()
+    seen = set()
+    for index, event in enumerate(events):
+        path = f"events[{index}]"
+        if (not isinstance(event, dict) or event.get("kind") != "label"
+                or event.keys() not in ({"kind","text","state_id"}, {"kind","text","start_s"})):
+            report(path, event, "kind=label, text, and exactly one of state_id and start_s")
+            continue
+        text = event["text"]
+        if not isinstance(text, str) or text not in known or text in seen:
+            report(f"{path}.text", text, "an exact diagram_labels entry with at most one timed declaration")
+        else:
+            seen.add(text)
+        if "state_id" in event:
+            state_id = event["state_id"]
+            if not isinstance(state_id, str) or state_id not in states:
+                report(f"{path}.state_id", state_id, "an existing scene state_id")
+        else:
+            time = event["start_s"]
+            if not _number(time) or time < 0 or (duration is not None and time >= duration):
+                report(f"{path}.start_s", time, "a finite onset in seconds inside the scene")
+
+
 def _split_shared_caption_windows(cues, states, duration):
     groups = {}
     for index, cue in enumerate(cues):
@@ -963,6 +990,11 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             for label_index, label in enumerate(labels):
                 if not _text(label) or len(label.strip()) > 35:
                     report(f"diagram_labels[{label_index}]", _length(label), "1–35 characters")
+        if "events" in scene:
+            if route == DIAGRAM:
+                _check_label_events(scene["events"], labels, ranges, span, report)
+            elif scene["events"]:
+                report("events", scene["events"], "timed diagram labels only on compiled diagrams")
         if isinstance(contract, dict) and "subject_ids" in contract:
             subjects = contract["subject_ids"]
             known_subjects = {item["entity"] for item in styles} if style_valid else set()
@@ -1025,6 +1057,7 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             **({"archetype":scene["archetype"]} if isinstance(scene.get("archetype"),str) else {}),
             **{key: scene[key] for key in ("title", "design", "modality_route", "duration", "observable_contract")},
             **({"diagram_labels": labels} if "diagram_labels" in scene else {}),
+            **({"events":scene["events"]} if scene.get("events") else {}),
             "view_mode": view,
             **({"visual_scale": visual_scale} if visual_scale else {}),
             "states": scene["states"], "captions": timed, "route_reason": scene.get("route_reason", ""),
@@ -1163,7 +1196,7 @@ from every affected field. Keep the fact in a caption or condition strip using p
 PLUGIN_PLAN_PROMPT = """Plan a lesson from the frozen facts and requested scope. Return one JSON object:
 {entity_style_guide:[{entity,geometry,color}],scenes:[{title,design,duration,archetype,modality_route,route_reason,
 view_mode,visual_scale,diagram_labels,states:[{state_id,start,end,condition_label,visual_state}],
-captions:[{state_id,text}],observable_contract:{claim_ids,subject_ids,initial_state,visible_action,end_state,forbidden_errors,transition?}}]}.
+captions:[{state_id,text}],events?,observable_contract:{claim_ids,subject_ids,initial_state,visible_action,end_state,forbidden_errors,transition?}}]}.
 
 Choose only the selected route and registered primitives in capability_manifest. For a combination of compiled
 plugins, select each shot's archetype from the supplied registered capability manifest.
@@ -1179,6 +1212,9 @@ Use integer durations. A PROGRAMMATIC_DIAGRAM shot lasts 3–10 seconds by defau
 Split a 15-second all-diagram lesson into 2–3 shots (for example 8 + 7 seconds). The durations must sum exactly to
 the target unless timing supplies a duration_range. Use 1–4 contiguous states per shot, covering zero to its duration.
 Use one to three brief captions tied to existing state IDs. Match each condition and the first state to the actual pose.
+Keep diagram_labels as strings. If a supported diagram label must appear in a particular state, add an
+events entry {kind:"label",text:<exact diagram_labels entry>,state_id:<existing state ID>}. Use start_s
+instead of state_id only when the onset is specified directly in scene seconds. Omit events for untimed labels.
 Supply forbidden_errors as a nonempty list of specific strings. If supplied, subject_ids must exactly match the
 entity names in entity_style_guide. Omit transition when there is no explicit change; never output transition:null.
 When changing modality, condition, viewpoint or time, or replaying, use kind condition_change, view_change, replay
@@ -1195,6 +1231,7 @@ PLUGIN_AUDIT_PROMPT = """Review the current proposal against the frozen claims, 
 Every promised graphic and motion must map to a supported primitive. Supporting claims can be taught in captions,
 condition strips, labeled peripheral dots or the paired observation. Preserve that distinction in repairs. Check
 claim coverage, labels, state windows and caption timing, inherited poses, stable flow holds and declared view changes.
+When a label has a promised onset, review its events declaration against the scene states and exact diagram label.
 """ + VISUAL_LIMITS_RULES + """
 For PROGRAMMATIC_DIAGRAM, continuity_from_scene_id is null.
 Never return REVISE because continuity_from_scene_id is null on a compiled diagram. Assess continuity using

@@ -3,7 +3,10 @@ import json
 from collections import deque
 
 from ..v6_models import BudgetExhausted
-from .tools import HANDOFF_RULES, SCHEMA_ANCHOR_RULE, TIME_ANCHOR_RULE, previous_scene_handoff, state_time_anchors
+from .tools import (
+    HANDOFF_RULES, SCHEMA_ANCHOR_RULE, TIME_ANCHOR_RULE, previous_scene_handoff, producer_scene_view,
+    scene_timing_context,
+)
 
 TERMINAL = {"APPROVED","PENDING_L1_REVIEW","CAPABILITY_GAP","STOPPED_BUDGET"}
 
@@ -26,14 +29,16 @@ class SceneProducerAgent:
             state = runner.inspect(sid)
             manifest = runner.registry.capability_manifest()
             plugin = manifest.get(state["contract"].get("archetype"), {})
-            context = {"ir_prompt":plugin.get("ir_prompt"),"example_specs":plugin.get("example_specs",{}),"scene":state,"tools":runner.tools.schemas,
-                       "visual_conventions":plugin.get("visual_conventions"),"observations":list(observations),
-                       "state_time_anchors":state_time_anchors(json.loads(runner.ledger.scene(sid)["contract"]))}
+            compiled = runner.registry.compiled_plugins()
+            context = {"ir_prompt":plugin.get("ir_prompt"),"example_specs":plugin.get("example_specs",{}),
+                       "scene":producer_scene_view(state, compiled),"tools":runner.tools.schemas,
+                       "visual_conventions":plugin.get("visual_conventions"),"observations":list(observations)}
+            context.update(scene_timing_context(json.loads(runner.ledger.scene(sid)["contract"])))
             registered = runner.registry.plugins.get(state["contract"].get("archetype"))
             anchor = registered.draft_schema() if registered else None
             if anchor is not None:
                 context["spec_schema"] = anchor
-            handoff = previous_scene_handoff(state, runner.registry.compiled_plugins())
+            handoff = previous_scene_handoff(state, compiled)
             context.update(handoff)
             try:
                 if state["status"]=="RENDERED_L0_PASS":
