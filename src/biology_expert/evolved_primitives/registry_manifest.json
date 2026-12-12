@@ -360,7 +360,7 @@
       "name": "paired_local_span_growth",
       "module_file": "paired_local_span_growth.py",
       "sha256": "0dbe77e5abade063176ae5cda9c09207736cb19e6d6d27b0a3f9cc73e7802358",
-      "status": "staging",
+      "status": "core",
       "created_from_gap": {
         "trigger_topic": "Show how paired tracks open locally while one or two output paths grow along their exposed templates.",
         "failure_mode": "L1_UNEXPRESSIBLE",
@@ -467,12 +467,29 @@
           "antiparallel_segmented_growth"
         ]
       },
-      "generalization_topics": [],
+      "generalization_topics": [
+        "Explain how semiconservative DNA replication separates two parental strands and uses each as a template to build two daughter DNA molecules.",
+        "Explain how polymerase chain reaction separates two DNA strands by heating and uses primers on each template strand to synthesize two new double-stranded copies."
+      ],
       "telemetry": {
         "uses": 0,
         "l0_pass_rate": null,
         "l1_pass_rate": null
-      }
+      },
+      "approval_evidence": [
+        {
+          "topic": "Explain how semiconservative DNA replication separates two parental strands and uses each as a template to build two daughter DNA molecules.",
+          "run_directory": "/root/autodl-tmp/code2biovideo/runs/seamless-cut-gate-bS0cxoRR/part2-retry/dna-replication",
+          "video_sha256": "3ef06cd49d6f775d670d608945e573aa90369e5385fb1b87049ac65461fcf071",
+          "primitive_sha256": "0dbe77e5abade063176ae5cda9c09207736cb19e6d6d27b0a3f9cc73e7802358"
+        },
+        {
+          "topic": "Explain how polymerase chain reaction separates two DNA strands by heating and uses primers on each template strand to synthesize two new double-stranded copies.",
+          "run_directory": "/root/autodl-tmp/code2biovideo/runs/condition-visual-gate-OkmHgSWG/retry/part2/pcr-amplification",
+          "video_sha256": "7784af0c69a9584083de0264a19f8af25acbd84e260395e6eec16ec6d84d16ad",
+          "primitive_sha256": "0dbe77e5abade063176ae5cda9c09207736cb19e6d6d27b0a3f9cc73e7802358"
+        }
+      ]
     }
   ]
 }

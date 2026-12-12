@@ -57,7 +57,8 @@ def test_registry_and_gradient_vocabulary():
     for plugin in registry.plugins.values():
         for example in plugin.example_specs.values():
             plugin.validate(example)
-    assert len(registry.plugins)==4
+    built_ins = {name for name, plugin in registry.plugins.items() if plugin.source_sha256 is None}
+    assert built_ins == {"flow_chain", "spatial_gradient", "hinge_valve_aperture", "natural_motion"}
     assert "circle, square or diamond" in registry.plugins["spatial_gradient"].visual_conventions
     with pytest.raises(ValueError,match="unlabeled"):
         natural_motion.validate(natural_motion.EXAMPLE | {"keyframe_prompt":"Add labels."})

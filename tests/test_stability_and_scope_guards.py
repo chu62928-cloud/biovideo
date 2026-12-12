@@ -32,6 +32,9 @@ def test_semipermeable_barrier_is_required_for_retained_species():
 
 
 def test_null_primary_uses_pure_plugin_planner_and_auditor():
+    from biology_expert.harness.archetypes import ArchetypeRegistry
+
+    compiled = ArchetypeRegistry().compiled_plugins()
     calls = []
     draft = proposal()
     for shot, archetype in zip(draft["scenes"], ("hinge_valve_aperture","flow_chain","spatial_gradient")):
@@ -42,7 +45,7 @@ def test_null_primary_uses_pure_plugin_planner_and_auditor():
         if purpose == "lesson_archetype":
             return {"archetype":None,"explicit_external_macro_observation":False}
         assert context["selected_route"] == "compiled_plugins"
-        assert set(context["capability_manifest"]) == {"hinge_valve_aperture","flow_chain","spatial_gradient"}
+        assert set(context["capability_manifest"]) == compiled
         assert scene_plan.MICROSCOPIC_STRUCTURE not in prompt and "conduit_flow" not in prompt
         if purpose == "scene_plan":
             assert prompt == scene_plan.PLUGIN_PLAN_PROMPT

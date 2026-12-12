@@ -860,3 +860,15 @@ Part 1 已推送 `bf04e68`。回放上一轮首镜已记录草稿，两份仅配
 四组先期离线回归 [148, 176, 151, 215]，合计 690 项通过、0 失败、0 付费 API。记录位于 `runs/condition-visual-gate-OkmHgSWG/part1-verified/`。宿主启动器及冻结原语源码字节与基线一致。
 
 PCR 首次有效取证后，规划在并列省略句上被额外图层门禁误拦。宿主支持带共同省略谓语的并列短语，真实承诺继续拦截。通过四组离线回归后，仅从空目录重试 PCR。
+
+### PCR 与转录空目录验收
+
+PCR 首次有效运行在分镜冻结前因并列省略句误拦终止，已用 77,142 词元。自动重试用量见下。
+
+- PCR 最终 VIDEO_APPROVED。scene_01 L0 PASS、L1 PASS。scene_02 L0 PASS、L1 PASS。跨镜调用 1 次，返修 0 次。deepseek 17 次、87,318 词元，qwen 4 次、26,062 词元。
+  成片 15 秒、143,710 字节，SHA-256 7784af0c69a9584083de0264a19f8af25acbd84e260395e6eec16ec6d84d16ad，路径 /root/autodl-tmp/code2biovideo/runs/condition-visual-gate-OkmHgSWG/retry/part2/pcr-amplification/final_video.mp4。
+- 转录 最终 RESUMABLE。scene_01 L0 PASS、L1 PASS。scene_02 L0 PASS、L1 REVISE/L0 PASS、L1 PASS/L0 PASS、L1 REVISE/L0 PASS、L1 REVISE。跨镜调用 1 次，返修 1 次。deepseek 40 次、237,481 词元，qwen 6 次、37,805 词元。
+
+晋升后，回归把内置插件集合与实际可加载核心插件分开核验。能力不足反例使用独立的空原语注册目录，避免依赖当前哪些候选已晋升。
+
+共核验 2 个同原语哈希的获批教学主题，注册状态为 core。报告位于 /root/autodl-tmp/code2biovideo/runs/condition-visual-gate-OkmHgSWG/condition-visual-gate-results.json。最终四组离线回归通过 691 项，四组退出码均为 0。

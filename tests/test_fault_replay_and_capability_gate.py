@@ -137,7 +137,11 @@ def test_supported_capabilities_reach_storyboard_planning(name,plugin,required,e
 
 
 @pytest.mark.parametrize("required",[["continuous_track","local_opening","template_guided_growth"],["contact_transfer"]])
-def test_missing_capability_stops_before_storyboard(required):
+def test_missing_capability_stops_before_storyboard(required, tmp_path, monkeypatch):
+    from biology_expert.harness import archetypes
+
+    monkeypatch.setattr(archetypes, "ArchetypeRegistry", lambda: ArchetypeRegistry(primitive_dir=tmp_path))
+
     def ask(purpose, instruction, context):
         assert purpose=="lesson_archetype"
         return dict(archetype="flow_chain",required_capabilities=required)
