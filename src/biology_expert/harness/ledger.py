@@ -74,16 +74,30 @@ class Ledger:
         return [r[0] for r in self.db.execute("""SELECT DISTINCT candidate_fingerprint FROM candidates
             WHERE scene_id=? AND (l0_passed=0 OR l1_verdict='REVISE') UNION SELECT fingerprint FROM cut_repairs WHERE scene_id=?""",(sid,sid))]
 
+    def rejected_cut_video_sha256(self, sid):
+        # Older checkpoints recorded the rejected fingerprint only.
+        rows = self.db.execute("""SELECT DISTINCT
+            coalesce(json_extract(r.feedback,'$.rejected_video_sha256'), c.video_sha256)
+            FROM cut_repairs r LEFT JOIN candidates c ON
+                json_extract(r.feedback,'$.rejected_video_sha256') IS NULL
+                AND c.scene_id=r.scene_id AND c.candidate_fingerprint=r.fingerprint
+            WHERE r.scene_id=?""", (sid,))
+        return {row[0] for row in rows if row[0] is not None}
+
     def cut_feedback(self,sid):
         row=self.db.execute("SELECT feedback FROM cut_repairs WHERE scene_id=? AND resolved=0 ORDER BY rowid DESC LIMIT 1",(sid,)).fetchone()
-        return json.loads(row[0]) if row else None
+        if row is None:
+            return None
+        return json.loads(row[0]) | {"rejected_cut_video_sha256":sorted(self.rejected_cut_video_sha256(sid))}
 
     def reopen_cut(self,sid,feedback,limit):
         with self.lock,self.db:
             rounds=self.db.execute("SELECT count(*) FROM cut_repairs").fetchone()[0]
             scene=self.scene(sid)
             candidate=self.candidate(sid)
-            if rounds>=limit or scene["status"]!="APPROVED" or candidate.get("candidate_id")!=scene["approved_candidate_id"]:
+            if (rounds>=limit or scene["status"]!="APPROVED" or not candidate
+                    or candidate["candidate_id"]!=scene["approved_candidate_id"]
+                    or candidate["video_sha256"] in self.rejected_cut_video_sha256(sid)):
                 return False
             inserted=self.db.execute("INSERT OR IGNORE INTO cut_repairs(scene_id,fingerprint,feedback) VALUES(?,?,?)",
                                      (sid,candidate["candidate_fingerprint"],json.dumps(feedback))).rowcount
@@ -94,8 +108,8 @@ class Ledger:
     def is_rejected_fingerprint(self,sid,fingerprint):
         return fingerprint in self.rejected(sid)
 
-    def bind(self,sid,fingerprint,video,report):
-        sha = digest(video)
+    def bind(self,sid,fingerprint,video,report,*,video_sha256=None):
+        sha = video_sha256 if video_sha256 is not None else digest(video)
         scene = self.scene(sid)
         cid = digest([sid,scene["storyboard_scene_sha256"],fingerprint,sha])
         passed = report.get("passed") is True

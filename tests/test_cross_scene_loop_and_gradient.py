@@ -77,3 +77,40 @@ def test_continuous_medium_without_seam(tmp_path,mode):
     services=LessonServices(SimpleNamespace(root=tmp_path,overlay=OverlayComposer()),{})
     _,report=services.render(code,{"contract":scene},tmp_path,plugin)
     assert report["passed"],report
+
+
+def test_cut_repair_rejects_same_video_before_binding_or_review(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    fx = approved_pair(tmp_path)
+    initial = fx.runner.ledger.candidate("b")
+    sha = initial["video_sha256"]
+    assert fx.runner.ledger.reopen_cut("b",rejection(),2)
+    fx.restart()
+    ledger = fx.runner.ledger
+    assert ledger.rejected_cut_video_sha256("b") == {sha}
+    assert ledger.rejected_cut_video_sha256("a") == set()
+    assert ledger.cut_feedback("b")["rejected_cut_video_sha256"] == [sha]
+
+    render = fx.render
+    def same_video(code, state, folder, plugin):
+        video, report = render(code, state, folder, plugin)
+        video.write_bytes(Path(initial["video_path"]).read_bytes())
+        return video,report
+
+    monkeypatch.setattr(fx,"render",same_video)
+    args = {"archetype":"mock_aperture","spec":{"version":2}}
+    assert fx.tool("b","update_scene_spec",**args)["ok"]
+    response = fx.tool("b","render_and_check_l0")
+    assert response["error"] == "NO_OP_IDENTICAL_TO_CUT_REJECTED_VIDEO"
+    assert "visibly correct" in response["hint"]
+    assert not ledger.candidate("b")
+    assert not fx.tool("b","request_l1_review")["ok"]
+    assert ("review","b") not in fx.trace
+    assert ledger.db.execute("SELECT count(*) FROM cut_repairs").fetchone()[0] == 1
+    assert ledger.db.execute("SELECT count(*) FROM candidates WHERE scene_id='b'").fetchone()[0] == 1
+
+    monkeypatch.setattr(fx,"render",render)
+    assert fx.candidate("b",version=3) != sha
+    fx.verdicts=["PASS"]
+    assert fx.tool("b","request_l1_review")["verdict"] == "PASS"

@@ -117,7 +117,10 @@ class LessonServices:
             state, {name for name in manifest if name != natural_motion.NAME})
         change = self.lesson.ask("harness_director_revision",
             "Revise this single scene within frozen claims and the available capabilities. Return JSON {scene}. "
-            "Preserve scene_id, duration and the neighboring cuts. " + (HANDOFF_RULES if handoff else ""),
+            "Preserve scene_id, duration and the neighboring cuts. "
+            "For cut repair, target the actual visible defect in the boundary pose or cue. "
+            "A change to timing on a static channel leaves the footage unchanged. " +
+            (HANDOFF_RULES if handoff else ""),
             {"scene":state["contract"],"reason":reason,"conflicts":conflicts,"facts":self.facts,
              "board":self.prepare(manifest),"capabilities":manifest,"cut_feedback":state.get("cut_feedback")} |
              scene_timing_context(state["contract"]) | handoff)

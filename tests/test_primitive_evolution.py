@@ -645,3 +645,30 @@ def test_reserved_names_include_archived_and_staging_but_redundancy_excludes_the
     assert result["name"] == "timed_track_motion"
     assert result["status"] == "staging"
     assert [row["status"] for row in json.loads(manifest.read_text())["primitives"]] == ["archived","archived","staging"]
+
+
+def test_evolution_persists_measured_single_channel_side(tmp_path, monkeypatch):
+    from biology_expert.harness.sdk_exemplar import CONTROLLED_EXEMPLAR_LOGIC, CONTROLLED_EXEMPLAR_MANIFEST
+
+    gap = tmp_path/"gap.json"
+    gap.write_text(json.dumps({"trigger_topic":"Show paired tracks", "failure_mode":"L1_UNEXPRESSIBLE"}))
+    def ask(purpose, prompt, context):
+        if purpose == "primitive_match":
+            return {"decision":"CREATE_NEW","closest":"flow_chain","reason":"Continuous tracks"}
+        return {"manifest":CONTROLLED_EXEMPLAR_MANIFEST,"logic_code":CONTROLLED_EXEMPLAR_LOGIC}
+    report = {"passed":True,"checks":{name:{"passed":True}
+              for name in (*conformance.CHECKS,*conformance.BEHAVIOR_CHECKS)}}
+    report["checks"]["single_side_exclusivity"]["single_channel_side"] = "lower"
+    monkeypatch.setattr(evolution,"sandbox_call",lambda *args,**kwargs:report)
+    directory = tmp_path/"registry"
+    entry = evolution.evolve_primitive(gap,evolution.PrimitiveArchitect(ask,require_behavior=True),directory=directory)
+    persisted = json.loads((directory/"registry_manifest.json").read_text())["primitives"][0]
+    assert "single_channel_side" not in CONTROLLED_EXEMPLAR_MANIFEST["visual_limits"]
+    assert persisted["visual_limits"]["single_channel_side"] == "lower"
+    assert archetypes.ArchetypeRegistry(True,primitive_dir=directory).plugins[entry["name"]].visual_limits["single_channel_side"] == "lower"
+
+
+def test_staged_local_span_loads_measured_single_channel_side():
+    plugin = archetypes.ArchetypeRegistry(True).plugins["paired_local_span_growth"]
+    assert plugin.source_sha256 == "0dbe77e5abade063176ae5cda9c09207736cb19e6d6d27b0a3f9cc73e7802358"
+    assert plugin.visual_limits["single_channel_side"] == "upper"

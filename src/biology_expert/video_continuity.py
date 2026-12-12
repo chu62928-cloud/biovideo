@@ -39,9 +39,14 @@ def frame_count(path):
 
 def cut_context(scene, side):
     contract = scene.get("observable_contract", {})
-    return {"scene": scene["scene_id"], "title": scene.get("title"),
-            "state": contract.get("initial_state" if side == "opening" else "end_state"),
-            "entities": contract.get("entity_states", {}), "scale": scene.get("visual_scale")}
+    context = {"scene": scene["scene_id"], "title": scene.get("title"),
+               "state": contract.get("initial_state" if side == "opening" else "end_state"),
+               "entities": contract.get("entity_states", {}), "scale": scene.get("visual_scale")}
+    if side == "opening":
+        context.update(initial_state=contract.get("initial_state"), visible_action=contract.get("visible_action"),
+                       states=[{key: row[key] for key in ("start", "end", "visual_state") if key in row}
+                               for row in scene.get("states", [])])
+    return context
 
 
 def _check_statuses(review):
@@ -158,17 +163,25 @@ def review_cuts(movie, scenes, clips, folder, models, *, indicators=None):
                 prompt = """Audit this single cut in a science lesson. Compare the outgoing final frame to the incoming opening frame. Read each picture independently. Text below states intentions only.
 Compare distribution (which marker shapes/colors are in which regions), structure (position,
 identity, pose and opening), indicator (marker vs reference level), and transition_cue.
-For each dimension describe concrete BEFORE and AFTER image observations. Flag unexplained resets
-even if the caption describes a later event. Allow a legitimate viewpoint, time, replay or
-condition change only for the affected properties, when clear to a viewer from the visible cue.
+For each dimension describe concrete BEFORE and AFTER image observations. Distinguish these legal modes:
+A. Seamless continuous cut. If AFTER preserves BEFORE's geometry and distribution, compare it with the
+incoming initial_state, then check the later FULL samples against visible_action and its stated time windows.
+When the declared transition plays out smoothly inside the incoming shot and completes as scheduled,
+structure and transition_cue must both be PASS. At the cut itself the inherited pose is correct.
+Never demand an instant completion in the first frame or call the shared boundary pose a freeze or reset.
+If later evidence is unreadable, use UNCERTAIN instead of inferring a freeze from the boundary alone.
+B. Explicit cut-boundary jump. Only if AFTER changes abruptly from BEFORE, compare the affected properties
+against the declared transition and look for a visible cue that explains the jump. An unexplained backward
+state change or structural reset at the cut must be FAIL, including restored connections or an earlier pose
+that contradicts established progress. A later action cannot excuse an illegal jump.
 Changing titles alone does not explain a reset. Ordinary motion, reframing or an entity outside
 the new field of view is not itself a reset. For a declared change of viewpoint, identify the
 overlapping visible region of the two pictures. A structure or contents outside the OLD field of
 view may be revealed in the new view; their earlier absence from the camera frame supplies no
 measurement of their earlier biological state. Compare counts or concentrations only within
 homologous visible regions at comparable scale. Still reject a reset or a reversed gradient
-within those comparable regions, an unsupported transition, or a missing viewer-facing cue. For a continuous cut with no discontinuity,
-transition_cue may PASS with observations. Use ABSENT only if the dimension is visibly
+within those comparable regions, an unsupported jump, or a missing cue for a jump. For a continuous cut
+with no declared change, transition_cue may PASS with observations. Use ABSENT only if the dimension is visibly
 inapplicable, UNCERTAIN for unreadable evidence. Return JSON {frame_tags:[leftTag,rightTag],checks:{distribution,structure,
 indicator,transition_cue},fix:string}. Each check is {status:PASS|FAIL|UNCERTAIN|ABSENT,
 before:string,after:string}. If a defect exists give the specific object, state and correction
@@ -183,7 +196,7 @@ needed in the incoming scene. Context: """ + json.dumps(context, ensure_ascii=Fa
                            "and instruments as instruments. Use the actual direction left to right for the fix.")
                 references = ()
                 registered = (clips[index+1].parent / "object_registry.json").is_file()
-                if registered:
+                if registered or (right.get("modality_route") == "PROGRAMMATIC_DIAGRAM" and right.get("duration")):
                     from .scene_critic import sample_sheet
                     progression = folder / f"incoming_{boundary:06}.jpg"
                     sample_sheet(clips[index+1], right | {"review_state_midpoints":True}, progression)
@@ -192,7 +205,9 @@ needed in the incoming scene. Context: """ + json.dumps(context, ensure_ascii=Fa
                                "Separate persistent subjects from time-varying annotations. Check whether a "
                                "disappearing annotation is explained by the visible new lesson cue and its "
                                "subsequent progression. A reset of an unexplained physical state still fails. "
-                               "Cite the exact adjacent frames for a discontinuity. Later changes inside a shot are assessed against their corresponding state times and do not by themselves establish a reset at the cut. Report the actual evidence for the transition.")
+                               "Cite the exact adjacent frames for a discontinuity. For Mode A, cite later FULL "
+                               "samples and their times as evidence of the scheduled evolution. Use the boundary "
+                               "frames for inheritance and the later frames for change inside the shot.")
                 review = _review_cut(models, prompt, board, tags, references)
                 row.update(review=review, status=verdict(review))
                 if comparable and transition is None and abs(markers[0]["y"]-markers[1]["y"]) > max(

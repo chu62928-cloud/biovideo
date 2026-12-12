@@ -183,3 +183,41 @@ def test_repair_commits_only_after_target_and_neighbors_pass(tmp_path, monkeypat
                         {"continuity": {"passed": neighbor == "PASS", "report": "trial.json"}}))
     run.repair_cuts(scenes, {}, {}, Path("original.mp4"), media)
     assert run.state.data["scenes"]["b"] == (candidate if neighbor == "PASS" else baseline)
+
+
+def test_cut_review_uses_incoming_action_and_preserves_both_legal_modes(cut_media, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from biology_expert import scene_critic
+    from biology_expert.state import digest
+
+    movie, scenes, clips = cut_media
+    scenes[-1].update(modality_route="PROGRAMMATIC_DIAGRAM", duration=.4,
+                     states=[{"start":0,"end":.4,"visual_state":"Held start, then advances"}],
+                     observable_contract={
+                         "initial_state":"Guide in the inherited pose",
+                         "visible_action":"Guide advances after the boundary",
+                         "transition":{"kind":"condition_change","allowed_change":"Guide advances","cue":"Advance"},
+                     })
+
+    def sample(clip, context, destination):
+        assert clip == clips[-1] and context["review_state_midpoints"]
+        destination.write_bytes(b"offline progression evidence")
+
+    monkeypatch.setattr(scene_critic,"sample_sheet",sample)
+
+    def vision(purpose,prompt,board,scene,*,references):
+        assert purpose == "cut_continuity" and len(references) == 1
+        assert "structure and transition_cue must both be PASS" in prompt
+        assert "Never demand an instant completion in the first frame" in prompt
+        assert "structural reset at the cut must be FAIL" in prompt
+        assert "Guide in the inherited pose" in prompt and "Guide advances after the boundary" in prompt
+        assert "Held start, then advances" in prompt
+        tags = [f"{role}-{n}-{digest(board.parent / f'frame_{n:06}.png')[:5]}"
+                for role,n in (("BEFORE",3),("AFTER",4))]
+        return reviewed() | {"frame_tags":tags,"fix":""}
+
+    report = review_cuts(movie,scenes,clips,tmp_path/"progression",SimpleNamespace(vision=vision))
+    assert report["passed"]
+    context = report["cuts"][0]["context"]["opening"]
+    assert context["initial_state"] == "Guide in the inherited pose"
+    assert context["visible_action"] == "Guide advances after the boundary"

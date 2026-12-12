@@ -18,7 +18,7 @@ from .evolved_runtime import DEFAULT_PRIMITIVES, SandboxError, sandbox_call
 from .sdk_exemplar import (CONTROLLED_EXEMPLAR_LOGIC, CONTROLLED_EXEMPLAR_MANIFEST,
                            EXEMPLAR_LOGIC_CODE, EXEMPLAR_MANIFEST)
 from .sdk_reference import sdk_signatures
-from .visual_limits import legacy_visual_limits
+from .visual_limits import CHANNEL_SIDES, legacy_visual_limits
 
 DEFAULT_MANIFEST = {"version":1,"max_core_plugins":8,"primitives":[]}
 BIOLOGY = {"dna","rna","mrna","trna","rrna","helix","replication","transcription","pollen","bee","stigma",
@@ -325,9 +325,13 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
             raise ValueError(f"Synthesis repair budget exhausted for {repair_for}: "
                              f"{json.dumps(feedback,ensure_ascii=False)[-12000:]}")
     directory.mkdir(parents=True,exist_ok=True)
+    limits = manifest.visual_limits or legacy_visual_limits()
+    side = verification["checks"].get("single_side_exclusivity", {}).get("single_channel_side")
+    if side in CHANNEL_SIDES:
+        limits = limits | {"single_channel_side":side}
     entry = dict(name=name,module_file=name+".py",sha256=hashlib.sha256(source).hexdigest(),
                  status="staging",created_from_gap=asdict(ticket),banned_topic_tokens=list(ticket.banned_topic_tokens),
-                 visual_limits=manifest.visual_limits or legacy_visual_limits(),
+                 visual_limits=limits,
                  generalization_topics=[],telemetry={"uses":0,"l0_pass_rate":None,"l1_pass_rate":None})
     with FileLock(str(directory/"registry_manifest.lock")):
         manifest = _manifest(directory)

@@ -453,7 +453,8 @@
           "Draw two fixed reference tracks in one shared color with rung connectors on closed flanks.",
           "Open a selected local span and grow one or two output traces inside it along the exposed inner side of each reference in one shared output color.",
           "Use two managed path labels. Explain auxiliary shapes and cues in captions."
-        ]
+        ],
+        "single_channel_side": "upper"
       },
       "generalization_topics": [],
       "telemetry": {

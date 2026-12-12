@@ -340,8 +340,17 @@ RESULTS["update_scene_spec"]["properties"].update(
 )
 
 
+ERROR_RESULT = schema(ok={"const":False},error=TEXT)
+ERROR_RESULT["properties"]["hint"] = TEXT
+REJECTED_CUT_VIDEO = {
+    "ok":False,
+    "error":"NO_OP_IDENTICAL_TO_CUT_REJECTED_VIDEO",
+    "hint":"Change parameters that visibly correct the cut and render again. The previous draft changes produced identical video bytes.",
+}
+
+
 class SceneTools:
-    schemas = {name: {"parameters":params, "returns":{"anyOf":[RESULTS[name],schema(ok={"const":False},error=TEXT)]}}
+    schemas = {name: {"parameters":params, "returns":{"anyOf":[RESULTS[name],ERROR_RESULT]}}
                for name,params in PARAMETERS.items()}
 
     def __init__(self,runner):
@@ -442,8 +451,11 @@ class SceneTools:
         fp = self.runner.fingerprint(sid)
         if self.ledger.is_rejected_fingerprint(sid,fp):
             return {"ok":False,"error":"NO_OP_IDENTICAL_TO_REJECTED_CANDIDATE"}
+        rejected_hashes = self.ledger.rejected_cut_video_sha256(sid)
         current = self.ledger.candidate(sid)
         if current.get("candidate_fingerprint")==fp and self.runner.intact(current):
+            if current["video_sha256"] in rejected_hashes:
+                return REJECTED_CUT_VIDEO.copy()
             return {"ok":bool(current["l0_passed"]),"candidate_id":current["candidate_id"],
                     "ready_for_l1":bool(current["l0_passed"]) and current["l1_verdict"] not in ("PASS","REVISE"),
                     "report":json.loads(current["l0_report_json"])}
@@ -464,13 +476,19 @@ class SceneTools:
         except LayoutConflict as error:
             return {"ok":False,"error":f"LAYOUT_CONFLICT: {error.details}. Shorten the overflowing label text via update_scene_spec and retry."}
         video,report = self.runner.services.render(code,state,folder,plugin)
-        cid = self.ledger.bind(sid,fp,Path(video),report)
+        video = Path(video)
+        video_sha256 = digest(video)
+        if video_sha256 in rejected_hashes:
+            return REJECTED_CUT_VIDEO.copy()
+        cid = self.ledger.bind(sid,fp,video,report,video_sha256=video_sha256)
         return {"ok":bool(report.get("passed")),"candidate_id":cid,"ready_for_l1":bool(report.get("passed")),"report":report}
 
     def request_l1_review(self,sid):
         candidate = self.ledger.candidate(sid)
         if not candidate.get("l0_passed") or not self.runner.intact(candidate):
             return {"ok":False,"error":"L0_OR_ARTIFACT_REQUIRED"}
+        if candidate["video_sha256"] in self.ledger.rejected_cut_video_sha256(sid):
+            return REJECTED_CUT_VIDEO.copy()
         if candidate.get("l1_verdict") in {"PASS","REVISE"}:
             return {"ok":True,"verdict":candidate["l1_verdict"]}
         prior=self.ledger.db.execute("""SELECT verdict,payload_json FROM reviews
