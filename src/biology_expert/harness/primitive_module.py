@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pprint import pformat
 
 from .behavior_checks import DELAYED_PROBE, PROBE_NAMES
+from .behavior_profiles import behavior_profile, normalize_separation_probes, probe_names, profile_capabilities
 from .visual_limits import validate_visual_limits
 from .evolution_gate import (BASE_EXPORTS, BEHAVIOR_EXPORTS, EXPORTS, HOST_PRELUDE_CODE, LEGACY_HOST_PRELUDE_CODE,
                              uses_host_labels, parse_source, prepare_host_logic, validate_logic, words)
@@ -137,6 +138,12 @@ def _normalize_probes(probes, name, example):
     return json.loads(json.dumps(normalized, allow_nan=False))
 
 
+def _profile_probes(capabilities, probes, name, example):
+    profile = behavior_profile(capabilities)
+    return (normalize_separation_probes(probes, name, example) if profile == "separation"
+            else _normalize_probes(probes, name, example))
+
+
 def normalize_manifest(raw, banned_topic_tokens=(), registered_names=()):
     extended = MANIFEST_FIELDS | {"behavior_probes", "capabilities"}
     if not isinstance(raw, dict) or raw.keys() - {"visual_limits"} not in (MANIFEST_FIELDS, extended):
@@ -161,21 +168,25 @@ def normalize_manifest(raw, banned_topic_tokens=(), registered_names=()):
     capabilities, probes = (), None
     if "behavior_probes" in raw:
         declared = raw["capabilities"]
-        tested = {"continuous_track", "local_opening", "template_guided_growth", "independent_stage_control"}
-        if (not isinstance(declared, (list, tuple)) or not declared
-                or not all(isinstance(c, str) for c in declared) or not tested <= set(declared)):
-            raise ValueError(f"Declare every capability measured by the host: {sorted(tested)}")
-        # Only the capabilities actually checked by this profile enter the production registry.
-        capabilities = tuple(sorted(tested))
-        probes = _normalize_probes(raw["behavior_probes"], name, example)
+        if not isinstance(declared, (list, tuple)) or not all(isinstance(c, str) for c in declared):
+            raise ValueError("Declare a list of capabilities measured by the host")
+        profile = behavior_profile(declared)
+        capabilities = tuple(sorted(profile_capabilities(profile)))
+        probes = _profile_probes(capabilities, raw["behavior_probes"], name, example)
     limits = validate_visual_limits(raw["visual_limits"]) if "visual_limits" in raw else None
     if limits is not None:
-        specs = [example, *(probes[name] for name in (*PROBE_NAMES, DELAYED_PROBE) if name in probes)] if probes else [example]
+        names = probe_names(behavior_profile(capabilities)) if probes else ()
+        specs = [example, *(probes[key] for key in names if key in probes)]
         if any(isinstance(spec.get("label_events"), list) and len(spec["label_events"]) > limits["max_managed_labels"]
                for spec in specs):
             raise ValueError("Example or behavior probe exceeds visual_limits.max_managed_labels")
         if probes and (len(probes["reference_colors"]) > limits["max_reference_colors"] or limits["max_output_colors"] < 1):
             raise ValueError("Behavior probe primary palette exceeds visual_limits color bounds")
+    if probes and behavior_profile(capabilities) == "separation" and (
+            limits is None or limits.get("max_attachment_colors") != 1 or not limits["supports_extra_sprites"]
+            or limits["max_reference_colors"] != 1 or limits["max_output_colors"] != 1
+            or limits["max_managed_labels"] != 2):
+        raise ValueError("Separation profile requires one hue per track, output and attachment, two labels and supports_extra_sprites=true")
     return PrimitiveManifest(name, **text, example_spec=example, capabilities=capabilities,
                              behavior_probes=probes, visual_limits=limits)
 
@@ -244,7 +255,7 @@ def read_primitive_metadata(source, banned_topic_tokens=()):
     if not isinstance(example, dict) or example.get("archetype") != name or not example.keys() <= expected_fields:
         raise ValueError("Invalid EXAMPLE_SPEC archetype or fields")
     if "BEHAVIOR_PROBES" in metadata:
-        metadata["BEHAVIOR_PROBES"] = _normalize_probes(metadata["BEHAVIOR_PROBES"], name, example)
+        metadata["BEHAVIOR_PROBES"] = _profile_probes(metadata["CAPABILITIES"], metadata["BEHAVIOR_PROBES"], name, example)
     if "VISUAL_LIMITS" in metadata:
         metadata["VISUAL_LIMITS"] = validate_visual_limits(metadata["VISUAL_LIMITS"])
     validate_logic(ast.Module(body=logic, type_ignores=[]), banned_topic_tokens, legacy_imports=not prelude)

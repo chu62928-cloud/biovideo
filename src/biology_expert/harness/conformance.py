@@ -7,6 +7,10 @@ from ..overlay_composer import FPS, STAGE_HEIGHT, TITLE_HEIGHT, WIDTH, OverlayCo
 from ..parametric_scene import RasterScene, Samples
 from ..scene_critic import l0_check
 from .sdk_reference import sdk_error_hint
+from .behavior_profiles import SEPARATION_CHECKS, SEPARATION_PROBES, behavior_profile, profile_checks
+from .separation_checks import (
+    full_span_separation_check, independent_attachment_check, sequence_times, sequence_window_checks,
+)
 from .behavior_checks import (
     BEHAVIOR_CHECKS, LEGACY_BEHAVIOR_CHECKS, DELAYED_PROBE, DELAYED_TIMES, PROBE_NAMES, TIMES, build_stage_roi_mask, counterfactual_control,
     compare_single_changes, connector_integrity, measure, midstate_hold, multi_frame_disjoint_groups,
@@ -16,6 +20,7 @@ from .behavior_checks import (
 
 CHECKS = ("contract", "positive", "frozen", "reversed", "blank")
 DURATION = 6
+ALL_CHECKS = CHECKS + BEHAVIOR_CHECKS + tuple(key for key in SEPARATION_CHECKS if key not in BEHAVIOR_CHECKS)
 
 
 def require_audit(report):
@@ -27,21 +32,25 @@ def require_audit(report):
     return report
 
 
-def conformance_passed(report, *, require_behavior=False):
+def conformance_passed(report, *, require_behavior=False, capabilities=()):
     checks = report.get("checks")
     if report.get("passed") is not True or not isinstance(checks, dict):
         return False
-    expected = set(CHECKS + BEHAVIOR_CHECKS)
-    allowed = (expected,) if require_behavior else (
-        set(CHECKS), set(CHECKS + LEGACY_BEHAVIOR_CHECKS), set(CHECKS + BEHAVIOR_CHECKS[:-2]),
-        expected - {LOCAL_OUTPUT_CHECK}, expected - {"delayed_onset_gating"}, expected,
-    )
+    local = set(CHECKS + BEHAVIOR_CHECKS)
+    separation = set(CHECKS + SEPARATION_CHECKS)
+    if capabilities:
+        allowed = (set(CHECKS + profile_checks(behavior_profile(capabilities))),)
+    elif require_behavior:
+        allowed = (local, separation)
+    else:
+        allowed = (set(CHECKS), set(CHECKS + LEGACY_BEHAVIOR_CHECKS), set(CHECKS + BEHAVIOR_CHECKS[:-2]),
+                   local - {LOCAL_OUTPUT_CHECK}, local - {"delayed_onset_gating"}, local, separation)
     return checks.keys() in allowed and all(isinstance(row, dict) and row.get("passed") is True for row in checks.values())
 
 
 def _run_check(name, check, *, diagnose=False):
     started = monotonic()
-    row = {"check": (CHECKS + BEHAVIOR_CHECKS).index(name) + 1, "passed": False, "error": None, "audit_events": []}
+    row = {"check": ALL_CHECKS.index(name) + 1, "passed": False, "error": None, "audit_events": []}
     try:
         check(row)
         row["passed"] = True
@@ -55,7 +64,7 @@ def _run_check(name, check, *, diagnose=False):
 
 
 def _skipped(name, prerequisite):
-    return {"check": (CHECKS + BEHAVIOR_CHECKS).index(name) + 1, "passed": False, "error": f"Prerequisite {prerequisite} failed",
+    return {"check": ALL_CHECKS.index(name) + 1, "passed": False, "error": f"Prerequisite {prerequisite} failed",
             "audit_events": [], "elapsed_s": 0, "skipped": True}
 
 
@@ -181,11 +190,13 @@ def full_video_conformance(candidate, root, prepared):
 
 
 def verify_probe_behavior(candidate, root, ctx, scene, probes):
+    profile = behavior_profile(candidate.CAPABILITIES)
     products = probes["product_color"]
     references = probes["reference_colors"]
     counts = probes["disjoint_color_counts"]
     connector = probes.get("connector_color")
-    palette = (products, *references, connector) if connector else (products, *references)
+    attachment = probes.get("attachment_color")
+    palette = tuple(color for color in (products, *references, connector, attachment) if color)
     frames, audits, failures, timings = {}, {}, {}, {}
 
     def render_probe(name, spec, times=TIMES):
@@ -210,18 +221,8 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
             failures[name] = str(exc)
         timings[name] = round(monotonic()-started, 3)
 
-    for name in PROBE_NAMES:
-        render_probe(name, probes[name])
-    if DELAYED_PROBE in probes:
-        render_probe(DELAYED_PROBE, probes[DELAYED_PROBE], DELAYED_TIMES)
-    only, single, dual, hold = PROBE_NAMES
-    # Change only the reference geometry mode and only the channel count in separate trials.
-    render_probe("reduced_full", probes[dual] | {"channels": 1})
-    dual_local = probes[dual] | {"opening_mode": "local"}
-    render_probe("dual_local", dual_local)
-
     def evaluate(name, probes_used, check):
-        row = {"check": (CHECKS + BEHAVIOR_CHECKS).index(name) + 1,
+        row = {"check": ALL_CHECKS.index(name) + 1,
                "probe_audits": {key: audits.get(key) for key in probes_used},
                "render_s": {key: timings[key] for key in probes_used}}
         errors = {key: failures[key] for key in probes_used if key in failures}
@@ -234,6 +235,42 @@ def verify_probe_behavior(candidate, root, ctx, scene, probes):
                 row["diagnostics"] = diagnostics
         row["elapsed_s"] = round(row["elapsed_s"] + sum(row["render_s"].values()), 3)
         return row
+
+    if profile == "separation":
+        only, dual, off, docking, full = SEPARATION_PROBES
+        hold = "hold_completed_spec"
+        for name in (only, dual, off):
+            render_probe(name, probes[name])
+        early = round(probes[docking]["attachment_window"][0]-.04, 4)
+        render_probe(docking, probes[docking], tuple(sorted(set((*TIMES, early)))))
+        render_probe(full, probes[full], sequence_times(probes[full]))
+        static = {key: [probes[full][key][1]]*2 for key in ("separation", "attachment", "growth")}
+        windows = {key+"_window": [0,1] for key in static}
+        render_probe(hold, probes[full] | static | windows)
+        palette_args = (references[0], products, attachment, connector)
+        return {
+            "substate_absence": evaluate("substate_absence", (only,),
+                                        lambda: substate_absence(frames[only], (products,attachment), references)),
+            "multi_frame_disjoint_groups": evaluate("multi_frame_disjoint_groups", (dual,),
+                lambda: multi_frame_disjoint_groups(frames[dual], counts)),
+            "midstate_hold": evaluate("midstate_hold", (hold,), lambda: midstate_hold(frames[hold], counts)),
+            "delayed_onset_gating": evaluate("delayed_onset_gating", (full,),
+                lambda: sequence_window_checks(frames[full], probes[full], *palette_args)),
+            "full_span_separation_check": evaluate("full_span_separation_check", (only,dual),
+                lambda: full_span_separation_check(frames, *palette_args)),
+            "independent_attachment_check": evaluate("independent_attachment_check", (off,docking,full),
+                lambda: independent_attachment_check(frames, probes, *palette_args)),
+        }
+
+    for name in PROBE_NAMES:
+        render_probe(name, probes[name])
+    if DELAYED_PROBE in probes:
+        render_probe(DELAYED_PROBE, probes[DELAYED_PROBE], DELAYED_TIMES)
+    only, single, dual, hold = PROBE_NAMES
+    # Change only the reference geometry mode and only the channel count in separate trials.
+    render_probe("reduced_full", probes[dual] | {"channels": 1})
+    dual_local = probes[dual] | {"opening_mode": "local"}
+    render_probe("dual_local", dual_local)
 
     def counterfactual():
         rows = counterfactual_control(frames, products, references)
@@ -299,7 +336,8 @@ def verify(candidate, root, ctx, example_spec=None, probes=None):
             if not all(row["passed"] for row in video.values()):
                 failed_stage = "stage_b"
         else:
-            video.update({name: _skipped(name, failed_stage) for name in BEHAVIOR_CHECKS
-                          if name != "delayed_onset_gating" or DELAYED_PROBE in probes})
+            profile = behavior_profile(candidate.CAPABILITIES)
+            video.update({name: _skipped(name, failed_stage) for name in profile_checks(profile)
+                          if profile != "local" or name != "delayed_onset_gating" or DELAYED_PROBE in probes})
     return {"passed": failed_stage is None, "failed_stage": failed_stage,
             "checks": {"contract": contract, **video}, "elapsed_s": round(monotonic() - started, 3)}

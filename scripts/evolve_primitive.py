@@ -11,6 +11,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 from biology_expert.harness.archetypes import ArchetypeRegistry
 from biology_expert.harness.evolution import (TOTAL_REPAIR_LIMIT, PrimitiveArchitect, audit_core_primitives, audit_registry_governance,
                                                evolve_primitive, promote_primitive)
+from biology_expert.harness.evolution_gate import words
 from biology_expert.v6_models import PhaseModels
 
 
@@ -30,7 +31,7 @@ def main():
     parser.add_argument("--sealed-terms-file", type=Path,
                         help="Keep listed holdout terms out of all model requests")
     parser.add_argument("--require-behavior", action="store_true",
-                        help="Require staged controllable paths to pass all thirteen host checks")
+                        help="Require all host checks for the declared visual capabilities")
     parser.add_argument("--architect-model", default=os.environ.get("DEEPSEEK_ARCHITECT_MODEL") or "deepseek-v4-pro",
                         help="DeepSeek model for offline synthesis and repair")
     args = parser.parse_args()
@@ -47,10 +48,14 @@ def main():
             with (args.out/"evolution.jsonl").open("a",encoding="utf-8") as stream:
                 stream.write(json.dumps({"event":event,"payload":payload},ensure_ascii=False)+"\n")
 
+        sealed_words = {value.lower() for value in sealed}
+
         def ask(purpose, instruction, context):
             if seal:
                 instruction = seal.sub("[withheld]", instruction)
                 context = json.loads(seal.sub("[withheld]", json.dumps(context, ensure_ascii=False)))
+                if words(instruction + json.dumps(context, ensure_ascii=False)) & sealed_words:
+                    raise ValueError("A restricted term survived prompt scrubbing")
             before = len(models.ledger.rows)
             try:
                 override = {"architect_model": args.architect_model} if purpose == "primitive_synthesis" else {}

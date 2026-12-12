@@ -17,7 +17,7 @@ COLOR_CONTRAST_ERROR = re.compile(r"must be distinct|rgb channel diff|colou?r (?
 COLOR_FIELD = re.compile(r"\bcolors\.([\w-]+)")
 DRAFT_STRUCTURE_ERROR = re.compile(r"missing=|extra=|requires two fractions|\bexpected\b|\brequires?\b|\bmust be\b", re.I)
 AUXILIARY_ROLES = {"connector", "auxiliary", "grid", "divider", "guide", "accent"}
-PRIMARY_ROLES = {"reference", "output", "primary", "main"}
+PRIMARY_ROLES = {"reference", "output", "attachment", "primary", "main"}
 REFERENCE_ROLE = re.compile(
     r"\b(?:reference|parental|(?:non[- ]?)?template) (?:tracks?|rails?|paths?|strands?|structures?)\b", re.I
 )

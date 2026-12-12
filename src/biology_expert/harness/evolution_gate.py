@@ -28,6 +28,10 @@ BASE_EXPORTS = {"NAME", "SUMMARY", "VISUAL_CONVENTIONS", "PROMPT", "EXAMPLE_SPEC
 BEHAVIOR_EXPORTS = {"CAPABILITIES", "BEHAVIOR_PROBES"}
 EXPORTS = BASE_EXPORTS | BEHAVIOR_EXPORTS | {"VISUAL_LIMITS"}
 REQUIRED = {"compile_ir": 4, "draw_frame": 3, "audit": 2}
+DEFAULT_BANNED_TOPIC_TOKENS = frozenset({
+    "dna","rna","mrna","trna","rrna","helix","replication","transcription","pollen","bee","stigma",
+    "polymerase","helicase","nucleotide","chromosome","gene","protein","ribosome",
+})
 
 
 def words(value):

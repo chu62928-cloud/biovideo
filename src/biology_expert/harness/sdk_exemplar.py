@@ -248,3 +248,154 @@ def audit(video, r):
     finally:
         samples.cap.release()
 """
+
+
+# This source is a CI fixture and documentation for the author. The registry never
+# loads it as a production primitive.
+_SPAN_COLORS = {"reference":"#A8A8A8", "output":"#2588EB", "attachment":"#F8C034", "connector":"#59406F"}
+_SPAN_SPEC = {
+    "separation":[0,1], "attachment":[0,1], "growth":[0,1],
+    "separation_window":[.10,.28], "attachment_window":[.37,.52], "growth_window":[.62,.87],
+    "opposite_direction":True, "colors":_SPAN_COLORS,
+    "label_events":[{"target_id":role,"text":f"{role.title()} track","start_frac":0}
+                    for role in ("upper","lower")],
+}
+_SPAN_GROWTH = _SPAN_SPEC | {"separation":[1,1],"attachment":[0,0],"growth":[0,1],
+                            "separation_window":[0,1],"attachment_window":[0,1],"growth_window":[0,.82]}
+SEPARATION_EXEMPLAR_MANIFEST = {
+    "name":"parallel_detach_dock",
+    "summary":"Two aligned paths detach along their whole span, receive optional short marks, and extend their own output.",
+    "visual_conventions":"Draw paired paths with crossbars, then remove the crossbars as the full paths separate. "
+                         "A short independent mark can approach the inner face of each path. Each full output hugs its own path.",
+    "prompt":"Use three endpoint pairs separation, attachment, growth and corresponding timing pairs ending in _window. "
+             "Static phases use equal endpoints and full windows; post-cut shots can start with existing detached paths or marks. "
+             "Set attachment endpoints to zero when the shot needs no marks. opposite_direction places the two origins "
+             "at opposite horizontal ends. colors has reference, output, attachment and connector. The path label IDs are upper and lower.",
+    "example_spec":_SPAN_SPEC,
+    "capabilities":["continuous_track","full_span_separation","independent_attachment",
+                    "template_guided_growth","independent_stage_control"],
+    "behavior_probes":{
+        "reference_colors":[_SPAN_COLORS["reference"]], "product_color":_SPAN_COLORS["output"],
+        "attachment_color":_SPAN_COLORS["attachment"], "connector_color":_SPAN_COLORS["connector"],
+        "disjoint_color_counts":{_SPAN_COLORS[role]:2 for role in ("reference","output")},
+        "separate_only_spec":_SPAN_SPEC | {"attachment":[0,0],"growth":[0,0],
+                                          "attachment_window":[0,1],"growth_window":[0,1]},
+        "dual_full_duplex_spec":_SPAN_GROWTH,
+        "attachment_off_spec":_SPAN_GROWTH,
+        "attachment_only_spec":_SPAN_GROWTH | {"attachment":[0,1],"attachment_window":[.38,.66],
+                                               "growth":[0,0],"growth_window":[0,1]},
+        "full_sequence_spec":_SPAN_SPEC,
+    },
+    "visual_limits":{
+        "max_reference_colors":1, "max_output_colors":1, "max_attachment_colors":1, "max_managed_labels":2,
+        "supports_extra_sprites":True, "supports_direction_arrows":False,
+        "supports_independent_object_translation":False,
+        "grammar_constraints":[
+            "Move both continuous tracks apart across their entire length. Connectors only link the paired starting tracks.",
+            "Each track can receive one independent short mark toward its inner face. Draw no other independent object.",
+            "Extend output on each detached path; keep a clear empty band between the two completed pairs.",
+        ],
+    },
+}
+SEPARATION_EXEMPLAR_LOGIC = """def validate_payload(payload):
+    c = ValidationCollector()
+    fields = "separation attachment growth separation_window attachment_window growth_window colors opposite_direction"
+    if not c.check_fields(payload, NAME, fields):
+        c.raise_if_any(NAME)
+    for key in ("separation", "attachment", "growth"):
+        values = payload[key]
+        c.add(isinstance(values,list) and len(values) == 2 and all(fraction(v) for v in values),
+              f"{key} needs two normalized endpoint values")
+        window = payload[key + "_window"]
+        c.add(isinstance(window,list) and len(window) == 2 and all(fraction(v) for v in window)
+              and window[0] < window[1], f"{key}_window needs two increasing normalized values")
+    c.add(type(payload["opposite_direction"]) is bool, "opposite_direction must be a boolean")
+    colors = payload["colors"]
+    keys = ("reference","output","attachment","connector")
+    if c.add(isinstance(colors,dict) and set(colors) == set(keys), "Use the four role colors"):
+        rgb = {}
+        for key in keys:
+            value = colors[key]
+            if c.add(isinstance(value,str) and len(value) == 7 and value[0] == "#" and
+                     all(ch in "0123456789abcdefABCDEF" for ch in value[1:]), f"colors.{key} must be #RRGGBB"):
+                rgb[key] = [int(value[i:i+2],16) for i in (1,3,5)]
+        for i,key in enumerate(keys):
+            for other in keys[i+1:]:
+                if key in rgb and other in rgb:
+                    c.add(max(abs(x-y) for x,y in zip(rgb[key],rgb[other])) >= 60,
+                          f"colors.{key} {colors[key]} and colors.{other} {colors[other]} need RGB channel diff >=60")
+    c.raise_if_any(NAME)
+    return ["upper","lower"]
+
+def compile_ir(ir, scene, folder, ctx):
+    spec = validate(ir, labels_required=bool(scene.get("diagram_labels")))
+    anchors = {"upper":(355,290),"lower":(355,430)}
+    slots = allocate_label_slots([{"id":e["target_id"],"text":e["text"],"target":anchors[e["target_id"]],"side":"left"}
+                                 for e in spec.get("label_events",[])])
+    objects = [{"id":key,"role":"track"} | slots.get(key,{}) for key in anchors]
+    return compile_scene(spec,scene,folder,ctx,{"objects":objects,"control":spec},draw_frame)
+
+def phase(spec,key,t):
+    start,end = spec[key+"_window"]
+    first,last = spec[key]
+    return first+(last-first)*max(0,min(1,(t-start)/(end-start)))
+
+def draw_frame(draw,r,t):
+    spec = r["control"]
+    color = spec["colors"]
+    separation = phase(spec,"separation",t)
+    docking = phase(spec,"attachment",t)
+    growth = phase(spec,"growth",t)
+    top,bottom = [round(360+s*(14+88*separation)) for s in (-1,1)]
+    if separation < .15:
+        for x in range(400,896,26):
+            draw.line((x,top,x,bottom),fill=color["connector"],width=4)
+    for index,y in enumerate((top,bottom)):
+        inward = 1 if index == 0 else -1
+        backwards = index == 1 and spec["opposite_direction"]
+        origin,end = (900,380) if backwards else (380,900)
+        step = -1 if backwards else 1
+        if docking > 0:
+            other = origin + round(24*docking)*step
+            dy = round(y+inward*(14+16*(1-docking)))
+            draw.rectangle((min(origin,other),dy-4,max(origin,other),dy+4),fill=color["attachment"])
+        start = origin + step*25 if docking >= .99 else origin
+        if growth > 0:
+            tip = round(start + growth*(end-start))
+            py = y + inward*14
+            draw.line((start,py,tip,py),fill=color["output"],width=9)
+    draw.line((380,top,900,top),fill=color["reference"],width=11)
+    draw.line((380,bottom,900,bottom),fill=color["reference"],width=11)
+
+def audit(video,r):
+    spec = r["control"]
+    samples = Samples(video)
+    try:
+        def metrics(t):
+            image = samples.frame(t)[184:536,376:906]
+            ref = np.where(mask(image,spec["colors"]["reference"]))[0]
+            return [int(ref.size),float(np.percentile(ref,95)-np.percentile(ref,5)) if ref.size else 0,
+                    int(np.count_nonzero(mask(image,spec["colors"]["attachment"]))),
+                    int(np.count_nonzero(mask(image,spec["colors"]["output"])))]
+
+        events = []
+        for i,key in enumerate(("separation","attachment","growth"),1):
+            start,end = spec[key+"_window"]
+            first,last = spec[key]
+            before,after = metrics(max(0,start-.04)),metrics(min(1,end+.04))
+            change = last-first
+            observed = after[i]-before[i]
+            valid = min(before[0],after[0]) > 300
+            if i == 1:
+                valid = valid and (abs(observed) < 7 if abs(change) <= .05 else observed*change > 8)
+            elif max(first,last) == 0:
+                valid = valid and max(before[i],after[i]) <= 15
+            elif abs(change) > .05:
+                valid = valid and observed*change > 24
+            else:
+                valid = valid and min(before[i],after[i]) >= 20
+            events.append({"id":key,"passed":bool(valid),"observed":[before[i],after[i]]})
+        return {"passed":all(event["passed"] for event in events),"events":events}
+    finally:
+        samples.cap.release()
+"""

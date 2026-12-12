@@ -13,17 +13,17 @@ from .archetypes import ArchetypeRegistry
 from .blind_fidelity import REPORT_NAME, bound_pass, read_report
 from .conformance import conformance_passed
 from .behavior_checks import DELAYED_PROBE, PROBE_NAMES, valid_local_window
-from .evolution_gate import HOST_PRELUDE_CODE, HOST_PRELUDE_SYMBOLS
+from .evolution_gate import DEFAULT_BANNED_TOPIC_TOKENS, HOST_PRELUDE_CODE, HOST_PRELUDE_SYMBOLS, words
+from .behavior_profiles import SEPARATION_SELECTORS
 from .primitive_module import assemble_primitive_module, normalize_manifest, read_primitive_metadata
 from .evolved_runtime import DEFAULT_PRIMITIVES, SandboxError, sandbox_call
 from .sdk_exemplar import (CONTROLLED_EXEMPLAR_LOGIC, CONTROLLED_EXEMPLAR_MANIFEST,
-                           EXEMPLAR_LOGIC_CODE, EXEMPLAR_MANIFEST)
+                           EXEMPLAR_LOGIC_CODE, EXEMPLAR_MANIFEST,
+                           SEPARATION_EXEMPLAR_LOGIC, SEPARATION_EXEMPLAR_MANIFEST)
 from .sdk_reference import sdk_signatures
 from .visual_limits import CHANNEL_SIDES, legacy_visual_limits
 
 DEFAULT_MANIFEST = {"version":1,"max_core_plugins":8,"primitives":[]}
-BIOLOGY = {"dna","rna","mrna","trna","rrna","helix","replication","transcription","pollen","bee","stigma",
-           "polymerase","helicase","nucleotide","chromosome","gene","protein","ribosome"}
 GAP_MODES = {"CAPABILITY_GAP","LAYOUT_CONFLICT","L1_UNEXPRESSIBLE"}
 STAGE_REPAIR_LIMIT = 4
 TOTAL_REPAIR_LIMIT = 2 * STAGE_REPAIR_LIMIT
@@ -37,6 +37,13 @@ class GapTicket:
     missing_topology: str
     required_invariants: tuple[str,...]
     banned_topic_tokens: tuple[str,...]
+    required_capabilities: tuple[str,...] = ()
+
+
+def _public_ticket(ticket):
+    data = asdict(ticket)
+    del data["banned_topic_tokens"]
+    return data
 
 
 def _read(path, default):
@@ -103,12 +110,17 @@ def extract_gap_ticket(path, *, topic=None):
     text = " ".join([str(trigger),*invariants])
     # Preserve identifiers grounded in the diagnostic, and prohibit common molecular nouns across topics.
     symbols = {x.lower() for x in re.findall(r"\b[A-Z][A-Z0-9]{1,9}\b",text)}
-    bans = tuple(sorted(BIOLOGY | symbols | set(data.get("banned_topic_tokens",[]))))
+    bans = tuple(sorted(DEFAULT_BANNED_TOPIC_TOKENS | symbols | set(data.get("banned_topic_tokens",[]))))
     failure = release.get("failure") or {}
     missing = data.get("missing_topology") or "\n".join(invariants) or failure.get("reason") or "\n".join(
         str(s.get("reason") or "") for s in statuses) or "\n".join(errors)
+    needed = data.get("required_capabilities", [])
+    if not isinstance(needed, list) or any(not isinstance(v, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", v) for v in needed):
+        raise ValueError("required_capabilities must be a list of abstract identifiers")
+    if not invariants:
+        invariants = tuple(str(line) for line in data.get("required_invariants", []))
     return GapTicket(str(trigger),mode,next((x for x in observed if isinstance(x,str)),None),
-                     str(missing)[:5000],invariants,bans)
+                     str(missing)[:5000],invariants,bans,tuple(sorted(set(needed))))
 
 
 def check_redundancy(ticket, registry, ask, *, max_core_plugins=8, replacing=None):
@@ -119,7 +131,7 @@ def check_redundancy(ticket, registry, ask, *, max_core_plugins=8, replacing=Non
                    "Assess topology only. Return JSON {decision:CREATE_NEW|EXTEND_EXISTING,closest,reason}. "
                    "Existing primitives must express all required visible relationships to qualify. "
                    "A chain of rigid labeled nodes does not itself depict changing pairwise alignment or local separation.",
-                   {"ticket":asdict(ticket),"installed":available})
+                   {"ticket":_public_ticket(ticket),"installed":available})
     if (not isinstance(decision,dict) or decision.get("decision") not in ("CREATE_NEW","EXTEND_EXISTING")
             or decision.get("closest") not in available):
         raise ValueError("Primitive matching requires a valid decision and installed closest primitive")
@@ -130,7 +142,7 @@ def build_sdk_reference() -> str:
     return "\n".join(f"{name}{signature}" for name, signature in sdk_signatures().items())
 
 
-def _author_instruction(require_behavior=False):
+def _author_instruction(require_behavior=False, *, separation=False):
     manifest = CONTROLLED_EXEMPLAR_MANIFEST if require_behavior else EXEMPLAR_MANIFEST
     logic = CONTROLLED_EXEMPLAR_LOGIC if require_behavior else EXEMPLAR_LOGIC_CODE
     behavior = """
@@ -178,13 +190,38 @@ edits to channels and opening_mode. Plan a full positive example with measurable
 controlled example is a calibration fixture. Your candidate must cover the actual ticket's required
 invariants, not just reproduce these fixtures. Avoid colors close to the canvas or label colors.
 """ if require_behavior else ""
+    if separation:
+        manifest, logic = SEPARATION_EXEMPLAR_MANIFEST, SEPARATION_EXEMPLAR_LOGIC
+        behavior = """
+Use the detached-path behavior profile. Declare all five capabilities shown in the live example, and
+the five named behavior probes. Keep one shared reference hue, one shared output hue, one hue for
+the independent short marks, and one connector hue. Declare max_attachment_colors=1, exactly two
+managed labels and supports_extra_sprites=true, restricted to one short docking mark on each track.
+All four colors must differ by at least 60 in a maximum RGB channel. Keep the main strokes on top.
+Use the same colors and geometry parameters across probes. All probes are actual compiler inputs.
+In the first probe, paired tracks have visible connectors at .05. By .95 the tracks must be fully
+separate at every x. Produce two continuous independent track components with a vertical gap of at
+least 80 pixels. In the dual completion probe, preserve that gap and clear the middle 40 percent
+between track centroids of all these colors, with at most 15 residual pixels. Each output is a separate
+component beside its own track and the output groups must be at least 60 pixels apart.
+The marks-off probe must show no marks at all five sampled times, while the outputs complete.
+The marks-only probe starts detached and has zero early mark pixels, two short components after
+the delay, and no output. Their components must remain near their own track and have a length
+below a quarter of their track length and between 60 and 1800 pixels each.
+Provide separation, attachment and growth plus independent normalized windows. Keep the three
+full sequence windows ordered and separated, finishing each by .90. A repeat shot can carry the prior
+endpoint as its initial value. Opposite direction, if provided, needs a true test probe. The host
+measures origins and growth centroids on opposing halves. Prefer the proven example's coordinate
+ranges and distinct visible figures. The audit must check the parameters of the actual probe using
+pixel evidence and correctly reject frozen, reversed and erased footage.
+"""
     return f"""Output one JSON object with manifest and logic_code.
 Write ZERO import statements in logic_code. The host inserts this prelude verbatim:
 ```python
 {HOST_PRELUDE_CODE}```
 Pre-bound symbols: {", ".join(sorted(HOST_PRELUDE_SYMBOLS))}.
 Start logic_code with validate_payload(payload). Write that function, compile_ir, draw_frame, and audit.
-Keep topology generic. Domain words belong in the manifest prose and human-facing labels.
+Keep topology, prose, labels and code domain-neutral. Use descriptive generic visual terms.
 
 Live callable signatures (qualified class methods require an instance):
 ```text
@@ -245,8 +282,9 @@ class PrimitiveArchitect:
         self.require_visual_limits = require_visual_limits or require_behavior
 
     def synthesize(self, ticket, match, previous, errors):
-        return self.ask("primitive_synthesis",_author_instruction(self.require_behavior),
-                        {"ticket":asdict(ticket),"match":match,"reserved_names":match.get("reserved_names", []),
+        separation = bool(SEPARATION_SELECTORS & set(ticket.required_capabilities))
+        return self.ask("primitive_synthesis",_author_instruction(self.require_behavior, separation=separation),
+                        {"ticket":_public_ticket(ticket),"match":match,"reserved_names":match.get("reserved_names", []),
                          "previous":previous,"feedback":errors})
 
 
@@ -290,13 +328,17 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
                                           registered_names | registry.plugin_names())
             if getattr(architect, "require_visual_limits", False) and manifest.visual_limits is None:
                 raise ValueError("Declare explicit visual_limits for the proposed primitive")
+            needed = set(ticket.required_capabilities)
+            if not needed <= set(manifest.capabilities):
+                raise ValueError("Declare all the ticket's measured capabilities: " + ", ".join(sorted(needed)))
             if require_behavior and manifest.behavior_probes is None:
-                raise ValueError("Controlled evolution requires all four behavior probes")
-            if require_behavior and DELAYED_PROBE not in manifest.behavior_probes:
+                raise ValueError("Controlled evolution requires the selected capability profile's behavior probes")
+            local = "local_opening" in manifest.capabilities
+            if require_behavior and local and DELAYED_PROBE not in manifest.behavior_probes:
                 raise ValueError("Controlled evolution requires delayed_onset_spec for Check 12")
-            if require_behavior and "connector_color" not in manifest.behavior_probes:
+            if require_behavior and local and "connector_color" not in manifest.behavior_probes:
                 raise ValueError("Controlled paired-path evolution requires a distinct connector_color for Check 11")
-            if require_behavior and not all(valid_local_window(manifest.behavior_probes[key].get("local_window"))
+            if require_behavior and local and not all(valid_local_window(manifest.behavior_probes[key].get("local_window"))
                                             for key in PROBE_NAMES[1:3]):
                 raise ValueError("Check 13 requires valid local_window fractions on the single-local and dual-full probes")
             name = manifest.name
@@ -308,6 +350,8 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
                 record_stripped=lambda imports: log("stripped_redundant_imports",
                     {"attempt": attempt, "name": name, "imports": imports}),
             ).encode()
+            if SEPARATION_SELECTORS & set(manifest.capabilities) and words(source.decode()) & set(ticket.banned_topic_tokens):
+                raise ValueError("Generated source contains a restricted topic term; use only abstract visual terminology")
             log("ast_pass",{"attempt":attempt,"name":name,"sha256":hashlib.sha256(source).hexdigest()})
             phase = "conformance"
             options = {"primitive_name":name}
@@ -315,7 +359,8 @@ def evolve_primitive(path, architect, *, directory=DEFAULT_PRIMITIVES, topic=Non
                 options["destination"] = Path(verification_dir)/f"attempt-{attempt}"
             verification = sandbox_call(source,"verify",**options)
             log("conformance",{"attempt":attempt,"name":name,**verification})
-            if conformance_passed(verification, require_behavior=bool(manifest.behavior_probes)):
+            if conformance_passed(verification, require_behavior=bool(manifest.behavior_probes),
+                                  capabilities=manifest.capabilities):
                 break
             phase = verification.get("failed_stage") or phase
             feedback = {"stage":phase,"report":verification}
@@ -502,7 +547,7 @@ def audit_registry_governance(registry, benchmarks=(), *, directory=DEFAULT_PRIM
 def validate_merge_regression(merged_plugin, legacy_test_suites):
     """Replay each historical IR fixture through the trusted verifier."""
     source = Path(merged_plugin).read_bytes()
-    metadata = read_primitive_metadata(source.decode("utf-8"),BIOLOGY)
+    metadata = read_primitive_metadata(source.decode("utf-8"),DEFAULT_BANNED_TOPIC_TOKENS)
     suites = list(legacy_test_suites)
     if not suites:
         raise ValueError("Provide every historical IR fixture before replacing a primitive")

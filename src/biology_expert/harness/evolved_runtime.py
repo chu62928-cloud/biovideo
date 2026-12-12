@@ -77,7 +77,8 @@ def sandbox_call(source, operation, payload=None, *, video=None, destination=Non
             probes = job / "behavior_probes"
             if probes.is_dir() and not probes.is_symlink():
                 from .behavior_checks import DELAYED_PROBE, PROBE_NAMES
-                for key in (*PROBE_NAMES, DELAYED_PROBE, "reduced_full", "dual_local"):
+                from .behavior_profiles import SEPARATION_PROBES
+                for key in dict.fromkeys((*PROBE_NAMES, DELAYED_PROBE, "reduced_full", "dual_local", *SEPARATION_PROBES)):
                     probe = probes / key
                     if probe.is_dir() and not probe.is_symlink():
                         out = destination / "behavior_probes" / probe.name

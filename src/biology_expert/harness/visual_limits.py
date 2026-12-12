@@ -9,6 +9,7 @@ LIMIT_KEYS = frozenset((*COUNT_KEYS, *FLAG_KEYS, "grammar_constraints"))
 CHANNEL_SIDES = ("upper", "lower")
 GEOMETRY_FIELDS = {"realized_geometry_semantics", "unsupported_kinematics"}
 HOST_VISUAL_METADATA = GEOMETRY_FIELDS | {"single_channel_side"}
+OPTIONAL_VISUAL_LIMITS = HOST_VISUAL_METADATA | {"max_attachment_colors"}
 
 
 def visual_limits(reference_colors, output_colors, labels, *, extras=False, arrows=False, translation=False, grammar=()):
@@ -24,12 +25,12 @@ def legacy_visual_limits(managed_labels=5):
 
 
 def validate_visual_limits(value):
-    if not isinstance(value, dict) or value.keys() - HOST_VISUAL_METADATA != LIMIT_KEYS:
-        raise ValueError(f"visual_limits must declare {sorted(LIMIT_KEYS)} with optional {sorted(HOST_VISUAL_METADATA)}")
+    if not isinstance(value, dict) or value.keys() - OPTIONAL_VISUAL_LIMITS != LIMIT_KEYS:
+        raise ValueError(f"visual_limits must declare {sorted(LIMIT_KEYS)} with optional {sorted(OPTIONAL_VISUAL_LIMITS)}")
     if "single_channel_side" in value and value["single_channel_side"] not in CHANNEL_SIDES:
         raise ValueError("visual_limits.single_channel_side must be upper or lower")
-    for key in COUNT_KEYS:
-        if type(value[key]) is not int or value[key] < 0:
+    for key in (*COUNT_KEYS, "max_attachment_colors"):
+        if key in value and (type(value[key]) is not int or value[key] < 0):
             raise ValueError(f"visual_limits.{key} must be a nonnegative integer")
     for key in FLAG_KEYS:
         if type(value[key]) is not bool:

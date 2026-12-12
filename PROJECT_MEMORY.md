@@ -893,3 +893,10 @@ PCR 首次有效运行在分镜冻结前因并列省略句误拦终止，已用 
 PCR 规划预检返回 CAPABILITY_GAP。DeepSeek 20 次、97,645 词元，逐镜制片 0 次。
 核心证据审计结果为 paired_local_span_growth staging，符合新门禁的不同主题证据 0 份。
 收官四组离线回归通过 699 项。报告目录 /root/autodl-tmp/code2biovideo/runs/blind-fidelity-gate-WYaEXJ3m。
+
+
+## 按能力分派一致性检查
+
+基线 01227ca。局部开口家族维持 13 项原有门禁，整段分离与独立附着家族用 11 项门禁另测中央空带、独立产物、短块开关和分阶段时序。新增活体范例专用于离线验证与作者参考。进化只向模型提交抽象能力和视觉关系。
+
+先期四组离线回归 [156, 184, 151, 216]，共 707 项通过、0 失败、0 付费调用。运行目录 /root/autodl-tmp/code2biovideo/runs/capability-conformance-wHOjVJHV。

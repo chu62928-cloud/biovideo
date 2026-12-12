@@ -1174,6 +1174,10 @@ independent reference and output hues within max_reference_colors and max_output
 respectively. The combined bounds limit the entity colors promised in one visual state.
 With a shared hue, declare the same color for the corresponding named tracks. Distinguish identities with the available
 managed labels, using compact wording the label renderer can wrap. Respect max_managed_labels.
+When max_attachment_colors is declared, reserve that hue for the independently docked short marks.
+Use those marks only when the teaching goal or a locked visual event calls for them. When the requested
+outcome is separate completed pairs, require a clear gap across the full width and a trace next to
+each detached track. Keep colors and completed stage values continuous across a cut.
 When supports_extra_sprites, supports_direction_arrows or supports_independent_object_translation
 is false, omit that unsupported graphical element or motion from design, entity_style_guide and
 every visual_state or observable contract. Follow grammar_constraints for topology and motion.
