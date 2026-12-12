@@ -454,7 +454,18 @@
           "Open a selected local span and grow one or two output traces inside it along the exposed inner side of each reference in one shared output color.",
           "Use two managed path labels. Explain auxiliary shapes and cues in captions."
         ],
-        "single_channel_side": "upper"
+        "single_channel_side": "upper",
+        "realized_geometry_semantics": [
+          "Local opening symmetrically bows the two reference tracks outward into a central bubble while keeping both outer closed-flank endpoints fixed (fixed endpoints, NOT strictly straight unbowed tracks).",
+          "Both closed flanks open and close symmetrically around a fixed local_window; the opening cannot slide horizontally or rewind one flank while keeping the other flank open.",
+          "Output traces grow monotonically left-to-right within the opened span along the exposed inner face(s) without antiparallel polarity reversal or discrete segmented fragments."
+        ],
+        "unsupported_kinematics": [
+          "straight_unbowed_local_opening",
+          "asymmetric_flank_rewinding",
+          "traveling_window_translation",
+          "antiparallel_segmented_growth"
+        ]
       },
       "generalization_topics": [],
       "telemetry": {

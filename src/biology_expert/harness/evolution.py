@@ -209,7 +209,9 @@ Call compile_scene with the validated payload, scene, folder, ctx, and geometry.
 manifest contains name, summary, visual_conventions, prompt, example_spec and visual_limits.
 visual_limits contains integer max_reference_colors, max_output_colors and max_managed_labels, boolean
 supports_extra_sprites, supports_direction_arrows and supports_independent_object_translation, and
-grammar_constraints as a list of short generic strings. Only declare controls the actual compiler accepts.
+grammar_constraints as a list of short generic strings. Optionally declare realized_geometry_semantics
+as short statements of the actual rendered geometry and unsupported_kinematics as snake_case names
+of movements or geometry the compiler cannot realize. Only declare controls the actual compiler accepts.
 Do not promise separate colors when tracks or traces share a palette slot, additional shapes or arrows
 when the renderer lacks them, or managed labels for objects the validation does not return. Use an abstract snake_case
 name of 3–48 characters that is absent from reserved_names, including archived names. Describe every business field in prompt and include all top-level business

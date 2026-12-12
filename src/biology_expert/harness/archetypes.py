@@ -6,7 +6,7 @@ from pathlib import Path
 from dataclasses import dataclass, field
 
 from .primitive_module import read_primitive_metadata
-from .visual_limits import legacy_visual_limits, validate_visual_limits, visual_limits
+from .visual_limits import HOST_VISUAL_METADATA, legacy_visual_limits, validate_visual_limits, visual_limits
 from .evolved_runtime import DEFAULT_PRIMITIVES, bind_primitive
 from typing import Callable
 
@@ -186,10 +186,9 @@ class ArchetypeRegistry:
                     limits = validate_visual_limits(entry["visual_limits"])
                     declared = metadata.get("VISUAL_LIMITS")
                     if declared is not None:
-                        # A measured side can be added to registry metadata for a frozen module.
-                        comparable = limits if "single_channel_side" in declared else {
-                            key: value for key, value in limits.items() if key != "single_channel_side"
-                        }
+                        # Host observations can supplement fields absent from a frozen module.
+                        additions = HOST_VISUAL_METADATA - declared.keys()
+                        comparable = {key:value for key,value in limits.items() if key not in additions}
                         if declared != comparable:
                             raise ValueError("Registry visual_limits differ from the hashed module declaration")
                     metadata["VISUAL_LIMITS"] = limits

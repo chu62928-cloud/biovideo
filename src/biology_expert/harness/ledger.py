@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS cut_repairs(
  scene_id TEXT, fingerprint TEXT, feedback TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(scene_id,fingerprint));
 {REVIEW_SCHEMA}
+CREATE TABLE IF NOT EXISTS contract_reconciliations(
+ scene_id TEXT PRIMARY KEY, storyboard_scene_sha256 TEXT NOT NULL, result_json TEXT);
 CREATE TABLE IF NOT EXISTS tool_invocations(idempotency_key TEXT PRIMARY KEY,status TEXT,
  result_json TEXT,created_at INTEGER);
 """
@@ -64,6 +66,20 @@ class Ledger:
                 status='NEEDS_PRODUCE',active_candidate_id=NULL,approved_candidate_id=NULL,
                 best_candidate_id=NULL,draft='{}',sprites='{}',reason=NULL,updated_at=unixepoch()
                 WHERE scenes.storyboard_scene_sha256<>excluded.storyboard_scene_sha256""",(sid,sha,json.dumps(scene)))
+
+    def reconciliation(self, sid):
+        row = self.db.execute("SELECT * FROM contract_reconciliations WHERE scene_id=?", (sid,)).fetchone()
+        return dict(row) if row else None
+
+    def recent_l1_blockers(self, sid, contract_sha):
+        rows = list(self.db.execute("""SELECT l0_passed,l1_verdict,video_sha256,l1_report_json FROM candidates
+            WHERE scene_id=? AND storyboard_scene_sha256=? ORDER BY rowid DESC LIMIT 2""", (sid,contract_sha)))
+        if len(rows) != 2 or any(not row["l0_passed"] or row["l1_verdict"] != "REVISE" for row in rows):
+            return []
+        if rows[0]["video_sha256"] == rows[1]["video_sha256"]:
+            return []
+        return [[finding for finding in json.loads(row["l1_report_json"]).get("findings", [])
+                 if isinstance(finding, dict) and finding.get("blocking") is True] for row in reversed(rows)]
 
     def candidate(self, sid):
         row = self.db.execute("""SELECT c.* FROM candidates c JOIN scenes s

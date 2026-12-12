@@ -12,7 +12,7 @@ from ..overlay_composer import ffmpeg
 from .. import natural_motion
 from ..rigid_sprite import fetch_or_generate_sprite
 from ..scene_critic import critic, l0_check, normalize_fixed_layout_review, review_seconds, sample_sheet
-from ..scene_plan import validate_plan
+from ..scene_plan import VISUAL_LIMITS_RULES, contract_wording_paths, reconciled_wording, validate_plan, visual_limit_blockers
 from ..state import digest
 from ..textbook_figures import scoped_references
 from ..v6_state import load, save
@@ -126,6 +126,42 @@ class LessonServices:
              scene_timing_context(state["contract"]) | handoff)
         return change["scene"]
 
+    def reconcile_scene_contract(self, scene, limits, findings):
+        reply = self.lesson.ask("reconcile_scene_contract",
+            "Classify two visual rejections with the same contract. Return decision, reason, "
+            "blocking_kinematics (declared IDs), required_by_goal (boolean), edits (field-to-wording object), "
+            "and allowed_simplifications (list). Choose KEEP_CONTRACT for rendering parameters, color, timing "
+            "or uncertain evidence. Choose RECONCILE_WORDING for a proven wording conflict when the "
+            "supported portrayal and captions preserve the teaching goal. Change only supplied prose fields. "
+            "Choose CAPABILITY_GAP only when the actual request requires the unsupported topology on screen. "
+            "Preserve claim IDs, scene timing, labels, colors, identities and continuity. " + VISUAL_LIMITS_RULES,
+            {"request":self.lesson.task["request"],"scene":{k:v for k,v in scene.items() if k!="evidence_checklist"},
+             "claims":[row for row in self.facts["claims"] if row["id"] in scene["observable_contract"]["claim_ids"]],
+             "visual_limits":limits,"blocking_l1_findings":findings,
+             "editable_fields":sorted(contract_wording_paths(scene))})
+        if not isinstance(reply, dict):
+            raise ValueError("Unstructured reconciliation response")
+        decision = reply.get("decision")
+        reason = reply.get("reason")
+        if decision not in {"RECONCILE_WORDING","CAPABILITY_GAP","KEEP_CONTRACT"} or not isinstance(reason, str) or not reason.strip():
+            raise ValueError("Unstructured reconciliation response")
+        if decision == "RECONCILE_WORDING":
+            updated = reconciled_wording(scene, reply)
+            conflicts = visual_limit_blockers({"scenes":[updated]}, {scene["archetype"]:limits})
+            if conflicts:
+                raise ValueError("Reconciled wording still conflicts with the primitive: " + "; ".join(conflicts))
+            return {"decision":decision,"reason":reason,"scene":updated}
+        if decision == "CAPABILITY_GAP":
+            declared = set(limits.get("unsupported_kinematics", [])) | {
+                key for key, value in limits.items() if key.startswith("supports_") and value is False
+            }
+            missing = reply.get("blocking_kinematics")
+            if (reply.get("required_by_goal") is True and isinstance(missing,list) and missing
+                    and all(isinstance(item,str) and item in declared for item in missing)):
+                return {"decision":decision,"reason":reason,"missing_capabilities":missing}
+            return {"decision":"KEEP_CONTRACT","reason":"The required unsupported capability was not established."}
+        return {"decision":decision,"reason":reason}
+
     def validate_board(self,board):
         validate_plan(board,self.facts,self.lesson.task["duration"],self.lesson.task["backend"],
                       self.lesson.task.get("scene_max_duration"),budget_config=self.lesson.task.get("budget_overrides"))
@@ -198,6 +234,10 @@ def dispatch(lesson,board,facts):
     runner = LessonHarnessRunner(root,services,lesson.models,registry=registry,
                                  compiler_version=digest(fingerprint))
     result = runner.run()
+    gaps = [{"scene_id":row["scene_id"],"details":json.loads(row["reason"])}
+            for row in runner.ledger.db.execute("SELECT scene_id,reason FROM scenes WHERE status='CAPABILITY_GAP'")]
+    if gaps and not result["release_approved"]:
+        result.update(release_status="CAPABILITY_GAP",gaps=gaps)
     result.update(task_state="TERMINAL_APPROVED" if result["release_approved"] else "RESUMABLE")
     save(root/"result.json",result)
     return result

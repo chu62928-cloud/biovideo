@@ -973,6 +973,9 @@ def _validate_normalized_plan(value, normalizations, facts, total_duration, back
             forbidden = contract.get("forbidden_errors")
             if not isinstance(forbidden, list) or not forbidden or any(not _text(item) for item in forbidden):
                 report("observable_contract.forbidden_errors", forbidden, "a nonempty list of specific visual errors")
+            simplifications = contract.get("allowed_simplifications", [])
+            if not isinstance(simplifications, list) or any(not _text(item) for item in simplifications):
+                report("observable_contract.allowed_simplifications", simplifications, "a list of nonempty strings")
         for field in ("title", "design"):
             if not _text(scene.get(field)):
                 report(field, scene.get(field), "nonempty text")
@@ -1174,8 +1177,16 @@ managed labels, using compact wording the label renderer can wrap. Respect max_m
 When supports_extra_sprites, supports_direction_arrows or supports_independent_object_translation
 is false, omit that unsupported graphical element or motion from design, entity_style_guide and
 every visual_state or observable contract. Follow grammar_constraints for topology and motion.
-Move a permitted simplification to captions or condition text and use the frozen facts'
-allowed_simplifications. Preserve essential claims. Flag missing essential capabilities instead of
+Read realized_geometry_semantics as the geometry that will actually appear. Where endpoints are
+fixed but the tracks bow during local opening, 'fixed' describes the endpoints and lack of overall
+translation. Accept the curved span in audit. Do not require straight tracks or forbid the supported bow.
+Apply every unsupported_kinematics entry as a negative visual limit. If an opening is symmetric and
+fixed, show that supported motion and the supported single or dual output, then hold. Leave traveling
+windows or differential flank motion to explanatory text when allowed by the goal. If antiparallel or
+segmented growth is unsupported, state that the graphic is a conceptual illustration of complementary
+composition and omits separate directions and fragments. Record any such visual omission in
+observable_contract.allowed_simplifications as a list of strings, and describe the scientific detail in
+captions or condition text when relevant. Preserve essential claims. Flag missing essential capabilities instead of
 promising an unrenderable visual. In audit return REVISE when design or any other field violates a limit. Record that finding as blocking.
 Apply single_channel_side only to scenes that choose channels=1. Place the active template role and its
 managed label anchor on that side. The opposite reference may remain visible and labeled within the same
@@ -1376,7 +1387,7 @@ no dependency is needed."""
 
 
 def visual_limit_blockers(storyboard, plugin_limits):
-    from .harness.visual_limits import explicit_extra_sprite, explicit_object_translation
+    from .harness.visual_limits import conflicting_kinematics, explicit_extra_sprite, explicit_object_translation
 
     def texts(value):
         if isinstance(value, str):
@@ -1397,9 +1408,10 @@ def visual_limit_blockers(storyboard, plugin_limits):
             ("supports_extra_sprites", explicit_extra_sprite),
             ("supports_independent_object_translation", explicit_object_translation),
         ) if limits.get(key) is False]
-        if shot.get("modality_route") != DIAGRAM or not checks:
+        unsupported = limits.get("unsupported_kinematics", [])
+        if shot.get("modality_route") != DIAGRAM or not (checks or unsupported):
             continue
-        styles = scope_entity_style_guide(shot, storyboard.get("entity_style_guide", []))
+        styles = scope_entity_style_guide(shot, shot.get("entity_style_guide") or storyboard.get("entity_style_guide", []))
         fields = {"design":shot.get("design"), "entity_style_guide":[e["geometry"] for e in styles],
                   "visual_state":[state.get("visual_state") for state in shot.get("states", [])],
                   "observable_contract":shot.get("observable_contract")}
@@ -1411,7 +1423,61 @@ def visual_limit_blockers(storyboard, plugin_limits):
                     blockers.append(f"{sid} {field}: {plugin} has {capability}=false. "
                                     f"Remove the visual promise '{match}' and keep the supported geometry. "
                                     "Explain the context in captions or condition strips using permitted simplifications.")
+        fields["forbidden_errors"] = (shot.get("observable_contract") or {}).get("forbidden_errors")
+        for capability in unsupported:
+            for field, value in fields.items():
+                match = next((hit for text in texts(value)
+                              if (hit := conflicting_kinematics(text, capability, forbidden=field=="forbidden_errors"))), None)
+                if match:
+                    blockers.append(f"{sid} {field}: UNSAT {capability}. Visual instruction '{match}' "
+                                    "conflicts with realized_geometry_semantics. Align the visual wording to the "
+                                    "realized geometry. Record any permitted omission in allowed_simplifications.")
     return blockers
+
+
+def contract_wording_paths(scene):
+    """Writable prose fields, with all claim bindings and timing retained."""
+    fields = {"design":("design",)}
+    for collection, keys in (
+        ("states", ("visual_state","condition_label")),
+        ("captions", ("text",)),
+        ("entity_style_guide", ("geometry",)),
+    ):
+        for index, _ in enumerate(scene.get(collection, [])):
+            for key in keys:
+                fields[f"{collection}[{index}].{key}"] = (collection,index,key)
+    for key in ("initial_state","visible_action","end_state","forbidden_errors"):
+        fields[f"observable_contract.{key}"] = ("observable_contract",key)
+    if (scene.get("observable_contract") or {}).get("transition"):
+        for key in ("cue","allowed_change"):
+            fields[f"observable_contract.transition.{key}"] = ("observable_contract","transition",key)
+    return fields
+
+
+def reconciled_wording(scene, reply):
+    paths = contract_wording_paths(scene)
+    edits = reply.get("edits")
+    omissions = reply.get("allowed_simplifications")
+    if (not isinstance(edits, dict) or not edits or not edits.keys() <= paths.keys()
+            or not isinstance(omissions, list) or not omissions or any(not _text(item) for item in omissions)):
+        raise ValueError("Require scoped wording edits and explicit allowed_simplifications")
+    updated = deepcopy(scene)
+    for field, value in edits.items():
+        if field == "observable_contract.forbidden_errors":
+            if not isinstance(value, list) or not value or any(not _text(item) for item in value):
+                raise ValueError("Require a nonempty list of forbidden_errors")
+        elif not _text(value):
+            raise ValueError("Require nonempty wording")
+        *parents, key = paths[field]
+        target = updated
+        for parent in parents:
+            target = target[parent]
+        target[key] = value
+    if updated == scene:
+        raise ValueError("No wording was changed")
+    contract = updated["observable_contract"]
+    contract["allowed_simplifications"] = list(dict.fromkeys([*contract.get("allowed_simplifications", []),*omissions]))
+    return updated
 
 
 class CapabilityGap(ValueError):

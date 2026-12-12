@@ -2,7 +2,7 @@
 from copy import deepcopy
 
 FIELDS = {"archetype", "unsupported_reason", "continuity_from_scene_id", "design", "captions", "states", "diagram_labels", "events", "route_reason", "modality_route", "visual_scale", "view_mode"}
-CONTRACT = {"causal_links", "claim_ids", "initial_state", "visible_action", "end_state", "forbidden_errors", "relations",
+CONTRACT = {"causal_links", "claim_ids", "initial_state", "visible_action", "end_state", "forbidden_errors", "allowed_simplifications", "relations",
             "entity_states", "transition", "presentation", "required_geometry", "visible_relations", "relative_width", "time_jump"}
 
 

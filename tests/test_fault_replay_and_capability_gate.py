@@ -747,3 +747,91 @@ def test_label_contract_blocks_an_early_valid_anchor(declarations):
         validate_draft(SimpleNamespace(validate=dict), {"label_events":[label]}, scene=scene)
     label["start_frac"] = .625
     assert validate_draft(SimpleNamespace(validate=dict), {"label_events":[label]}, scene=scene)
+
+
+@pytest.mark.parametrize(("action","capability"), [
+    ("Inner rungs dissolve while both fixed tracks remain stationary.", "straight_unbowed_local_opening"),
+    ("The local span opens ahead while the trailing flank closes.", "asymmetric_flank_rewinding"),
+])
+def test_visual_contract_rejects_unsupported_movement_and_preserves_omissions(action, capability):
+    from biology_expert.scene_plan import visual_limit_blockers
+
+    name = "paired_local_span_growth"
+    plugin = ArchetypeRegistry(True).plugins[name]
+    assert plugin.source_sha256 == "0dbe77e5abade063176ae5cda9c09207736cb19e6d6d27b0a3f9cc73e7802358"
+    assert plugin.visual_limits["single_channel_side"] == "upper"
+    assert plugin.visual_limits["realized_geometry_semantics"]
+    scene = {"scene_id":"scene_01","archetype":name,"modality_route":"PROGRAMMATIC_DIAGRAM",
+             "observable_contract":{"visible_action":action}}
+    def blockers():
+        return visual_limit_blockers({"scenes":[scene]}, {name:plugin.visual_limits})
+
+    assert any(capability in error and "UNSAT" in error for error in blockers())
+    scene["observable_contract"] = {
+        "visible_action":"The tracks bow in the affected span and retain fixed endpoints.",
+        "allowed_simplifications":[action],
+        "forbidden_errors":["Do not slide the opening window along the tracks."],
+    }
+    assert blockers() == []
+
+
+@pytest.mark.parametrize("decision", ["RECONCILE_WORDING", "CAPABILITY_GAP", "KEEP_CONTRACT"])
+def test_one_reconciliation_for_two_distinct_l1_rejections(tmp_path, decision):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from biology_expert.harness.production import LessonServices
+    from biology_expert.v6_state import save
+    from test_harness_loop import Fixture
+
+    host = Fixture(tmp_path)
+    name = "mock_aperture"
+    plugin = host.registry.plugins[name]
+    limits = plugin.visual_limits | {"unsupported_kinematics":["straight_unbowed_local_opening"]}
+    host.registry.plugins[name] = replace(plugin,visual_limits=limits)
+    old = {"scene_id":"a","archetype":name,"modality_route":"PROGRAMMATIC_DIAGRAM","duration":4,
+           "design":"A paired structure opens while rails remain straight.",
+           "observable_contract":{"claim_ids":["c1"],"initial_state":"Paths paired",
+                                  "visible_action":"Rails remain straight as the span opens.",
+                                  "end_state":"The span remains open.",
+                                  "forbidden_errors":["Invisible opening"]}}
+    save(tmp_path/"storyboard.json",{"scenes":[old,{"scene_id":"b"}]})
+    host.restart()
+
+    decisions = []
+    def ask(purpose, prompt, context):
+        decisions.append(purpose)
+        assert len(context["blocking_l1_findings"]) == 2
+        assert all(len(row)==1 and row[0]["blocking"] for row in context["blocking_l1_findings"])
+        assert context["visual_limits"] == limits
+        return {"decision":decision,"reason":"Fixture decision","required_by_goal":True,
+                "blocking_kinematics":["straight_unbowed_local_opening"],
+                "edits":{"design":"A paired structure opens with two bowed rails.",
+                         "observable_contract.visible_action":"The span bows as it opens."},
+                "allowed_simplifications":["Illustrate only the paired shape."]}
+
+    service = LessonServices(SimpleNamespace(root=tmp_path,ask=ask,task={"request":"Show a paired opening"}), {"claims":[{"id":"c1"}]})
+    host.reconcile_scene_contract = service.reconcile_scene_contract
+    for number in (1,2):
+        sha = host.candidate("a",version=number)
+        host.runner.ingest_review_result("a",sha,"l1","REVISE",
+            {"verdict":"REVISE","findings":[{"blocking":True,"issue":"The bowed rails violate the wording"}]})
+        if number==1:
+            assert host.runner.tools.reconcile_if_needed("a") is None and not decisions
+
+    if decision!="CAPABILITY_GAP":
+        host.actions=[("update_scene_spec",{"scene_id":"a","archetype":name,"spec":{"version":3}}),
+                      ("render_and_check_l0",{"scene_id":"a"})]
+        host.verdicts=["PASS"]
+    host.runner.producer.run(host.runner,"a")
+    expected = "CAPABILITY_GAP" if decision=="CAPABILITY_GAP" else "APPROVED"
+    assert host.runner.ledger.scene("a")["status"] == expected
+    saved = host.runner.inspect("a",full=True)["contract"]
+    assert saved["duration"] == old["duration"]
+    assert saved["observable_contract"]["claim_ids"] == ["c1"]
+    if decision=="RECONCILE_WORDING":
+        assert saved["observable_contract"]["allowed_simplifications"] == ["Illustrate only the paired shape."]
+    else:
+        assert saved == old
+    host.restart()
+    assert host.runner.tools.reconcile_if_needed("a") is None
+    assert decisions == ["reconcile_scene_contract"]

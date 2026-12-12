@@ -22,9 +22,27 @@ class SceneProducerAgent:
         previous_stalled_call = None
         production_steps = 0
         correction_steps = 0
-        while production_steps < self.max_steps:
-            if runner.ledger.scene(sid)["status"] in TERMINAL:
+        while True:
+            status = runner.ledger.scene(sid)["status"]
+            if status in TERMINAL:
                 return
+            try:
+                reconciliation = runner.tools.reconcile_if_needed(sid)
+            except BudgetExhausted as error:
+                runner.stop(sid,str(error))
+                return
+            if reconciliation:
+                decision = reconciliation["decision"]
+                if decision in {"CAPABILITY_GAP","STOP_AFTER_RECONCILIATION"}:
+                    return
+                if decision == "RECONCILE_WORDING":
+                    production_steps = min(production_steps, max(0,self.max_steps-3))
+                    stalled = 0
+                    previous_stalled_call = None
+                    observations.clear()
+                observations.append({"tool":"reconcile_scene_contract","result":reconciliation})
+            if production_steps >= self.max_steps and status != "RENDERED_L0_PASS":
+                break
             before = runner.state_key(sid)
             state = runner.inspect(sid)
             manifest = runner.registry.capability_manifest()
@@ -81,12 +99,5 @@ class SceneProducerAgent:
                 runner.stop(sid,f"{stalled} steps without state progress")
                 return
             previous_stalled_call = call if stalled else None
-        if runner.ledger.scene(sid)["status"]=="RENDERED_L0_PASS":
-            if self.models.ledger.remaining("qwen",sid,"l1_review")<=0:
-                return
-            try:
-                runner.invoke(sid,"request_l1_review",{"scene_id":sid})
-            except BudgetExhausted:
-                return
         if runner.ledger.scene(sid)["status"] not in TERMINAL:
             runner.stop(sid,"producer step budget exhausted")

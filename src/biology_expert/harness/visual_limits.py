@@ -7,6 +7,8 @@ FLAG_KEYS = (
 )
 LIMIT_KEYS = frozenset((*COUNT_KEYS, *FLAG_KEYS, "grammar_constraints"))
 CHANNEL_SIDES = ("upper", "lower")
+GEOMETRY_FIELDS = {"realized_geometry_semantics", "unsupported_kinematics"}
+HOST_VISUAL_METADATA = GEOMETRY_FIELDS | {"single_channel_side"}
 
 
 def visual_limits(reference_colors, output_colors, labels, *, extras=False, arrows=False, translation=False, grammar=()):
@@ -22,8 +24,8 @@ def legacy_visual_limits(managed_labels=5):
 
 
 def validate_visual_limits(value):
-    if not isinstance(value, dict) or value.keys() - {"single_channel_side"} != LIMIT_KEYS:
-        raise ValueError(f"visual_limits must declare {sorted(LIMIT_KEYS)} with optional single_channel_side")
+    if not isinstance(value, dict) or value.keys() - HOST_VISUAL_METADATA != LIMIT_KEYS:
+        raise ValueError(f"visual_limits must declare {sorted(LIMIT_KEYS)} with optional {sorted(HOST_VISUAL_METADATA)}")
     if "single_channel_side" in value and value["single_channel_side"] not in CHANNEL_SIDES:
         raise ValueError("visual_limits.single_channel_side must be upper or lower")
     for key in COUNT_KEYS:
@@ -35,7 +37,16 @@ def validate_visual_limits(value):
     clauses = value["grammar_constraints"]
     if not isinstance(clauses, list) or not clauses or any(not isinstance(rule, str) or not rule.strip() for rule in clauses):
         raise ValueError("visual_limits.grammar_constraints must list nonempty generic geometry clauses")
-    return value | {"grammar_constraints": [rule.strip() for rule in clauses]}
+    additional = {}
+    for key in GEOMETRY_FIELDS & value.keys():
+        entries = value[key]
+        if not isinstance(entries, list) or any(not isinstance(item, str) or not item.strip() for item in entries):
+            raise ValueError(f"visual_limits.{key} must be a list of nonempty strings")
+        entries = [item.strip() for item in entries]
+        if key == "unsupported_kinematics" and any(not re.fullmatch(r"[a-z][a-z0-9_]*", item) for item in entries):
+            raise ValueError("visual_limits.unsupported_kinematics uses snake_case capabilities")
+        additional[key] = list(dict.fromkeys(entries))
+    return value | {"grammar_constraints": [rule.strip() for rule in clauses]} | additional
 
 
 _EXTRA_OBJECT = re.compile(
@@ -88,3 +99,59 @@ def explicit_extra_sprite(text):
 def explicit_object_translation(text):
     """Recognize rigid movement promises while allowing local expansion and path growth."""
     return _explicit_promise(text, _TRANSLATION)
+
+
+_STRAIGHT = re.compile(
+    r"\b(?:strictly|perfectly|absolutely|entirely)\s+straight\b"
+    r"|\b(?:stay|remain|keep)\b(?:\s+[\w-]+){0,3}\s+(?:straight|unbowed)\b"
+    r"|\bonly\s+(?:the\s+)?(?:rungs?\s+(?:dissolv\w*|fad\w*|disappear\w*)|rung dissolution)\b"
+    r"|\b(?:rungs?|crossbars?)\s+(?:dissolv\w*|fad\w*|disappear\w*)[^.;]+"
+    r"\bwhile\b[^.;]+(?:tracks?|rails?|reference paths?)\s+(?:stay put|stay stationary|remain stationary)\b",
+    re.I,
+)
+_BOW = re.compile(r"\b(?:bow(?:s|ed|ing)?|curv(?:e|es|ed|ing)|bend(?:s|ing)?|bubble(?:s|d)?)\b", re.I)
+_OTHER_BOW = re.compile(
+    r"\b(?:separate|independent|detached|sliding|traveling|overlay|sprite|initially|before the opening)\b", re.I
+)
+_BAN_BOW = re.compile(
+    r"\b(?:no|without|never|must not|do not|forbid(?:den|s)?|avoid|prohibit(?:ed|s)?)\b"
+    r"(?:\s+[\w-]+){0,5}\s+(?:bow(?:s|ed|ing)?|curv(?:e|es|ed|ing)|bend(?:s|ing)?|bubble(?:s|d)?)\b",
+    re.I,
+)
+_ASYMMETRIC = re.compile(
+    r"\b(?:rewind(?:s|ing)?|rewound|reclos(?:e|es|ed|ing)|clos(?:e|es|ed|ing)|tighten(?:s|ed|ing)?)"
+    r"(?:\s+[\w-]+){0,3}\s+behind\b"
+    r"|\b(?:trailing|rear|left)\s+flanks?\b(?:\s+[\w-]+){0,4}\s+"
+    r"(?:rewind(?:s|ing)?|rewound|reclos(?:e|es|ed|ing)|clos(?:e|es|ed|ing))\b"
+    r"|\b(?:flanks?\s+behind|span\s+ahead)\b[^.;]{0,100}\b(?:rewound|closed|closes?|open(?:s|ed)?)\b",
+    re.I,
+)
+_ANTIPARALLEL_GROWTH = re.compile(
+    r"\b(?:grow\w*|extend\w*|assembl\w*|elongat\w*)\s+(?:in\s+)?(?:opposite|antiparallel)\s+directions?\b"
+    r"|\b(?:segmented|discontinuous|reverse[- ]direction)\s+(?:growth|synthesis|extension)\b"
+    r"|\b(?:grow\w*|extend\w*|assembl\w*)\b(?:\s+[\w-]+){0,4}\s+(?:in|as)\s+(?:short\s+)?(?:separate\s+)?fragments\b",
+    re.I,
+)
+KINEMATIC_PATTERNS = {
+    "straight_unbowed_local_opening": _STRAIGHT,
+    "asymmetric_flank_rewinding": _ASYMMETRIC,
+    "traveling_window_translation": _TRANSLATION,
+    "antiparallel_segmented_growth": _ANTIPARALLEL_GROWTH,
+}
+
+
+def conflicting_kinematics(text, capability, *, forbidden=False):
+    pattern = KINEMATIC_PATTERNS.get(capability)
+    if pattern is None:
+        return None
+    if capability == "straight_unbowed_local_opening":
+        if _CAPTION_ONLY.search(text):
+            return None
+        if not _OTHER_BOW.search(text):
+            if forbidden and not _OMISSION.search(text) and (match := _BOW.search(text)):
+                return match.group()
+            if match := _BAN_BOW.search(text):
+                return match.group()
+        if forbidden:
+            return _explicit_promise(text, pattern)
+    return None if forbidden else _explicit_promise(text, pattern)

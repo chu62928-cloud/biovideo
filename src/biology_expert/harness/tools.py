@@ -504,6 +504,51 @@ class SceneTools:
             report = {"verdict":"SERVICE_INTERRUPTED","reason":str(error)}
         return self.runner.ingest_review_result(sid,candidate["video_sha256"],"l1",report["verdict"],report)
 
+    def reconcile_if_needed(self, sid):
+        reconcile = getattr(self.runner.services, "reconcile_scene_contract", None)
+        if reconcile is None:
+            return None
+        row = self.ledger.scene(sid)
+        scene = json.loads(row["contract"])
+        archetype = scene.get("archetype")
+        if archetype not in self.runner.registry.compiled_plugins():
+            return None
+        contract_sha = row["storyboard_scene_sha256"]
+        past = self.ledger.reconciliation(sid)
+        if past is not None:
+            result = json.loads(past["result_json"] or "{}")
+            if result.get("reconciled_sha256")==contract_sha and row["status"]=="REVISE":
+                candidate = self.ledger.candidate(sid)
+                if candidate.get("l1_verdict")=="REVISE":
+                    self.runner.stop(sid, "Reconciled contract candidate was rejected at L1")
+                    return {"decision":"STOP_AFTER_RECONCILIATION"}
+            return None
+        findings = self.ledger.recent_l1_blockers(sid, contract_sha)
+        if len(findings)!=2 or not all(findings):
+            return None
+        with self.ledger.lock,self.ledger.db:
+            reserved = self.ledger.db.execute(
+                "INSERT OR IGNORE INTO contract_reconciliations VALUES(?,?,NULL)", (sid,contract_sha)).rowcount
+        if not reserved:
+            return None
+
+        limits = self.runner.registry.plugins[archetype].visual_limits
+        try:
+            result = reconcile(scene, limits, findings)
+            if result["decision"]=="RECONCILE_WORDING":
+                updated = result.pop("scene")
+                self.runner.replace_scene(updated)
+                result["reconciled_sha256"] = self.ledger.scene(sid)["storyboard_scene_sha256"]
+            elif result["decision"]=="CAPABILITY_GAP":
+                self.runner.stop(sid, json.dumps(result), "CAPABILITY_GAP")
+        except ValueError as error:
+            result = {"decision":"KEEP_CONTRACT","reason":str(error)}
+        with self.ledger.db:
+            self.ledger.db.execute("UPDATE contract_reconciliations SET result_json=? WHERE scene_id=?",
+                                   (json.dumps(result),sid))
+        self.ledger.snapshot({"tool_name":"reconcile_scene_contract","scene_id":sid,"observation":result})
+        return result
+
     def escalate_to_director(self,sid,reason,conflicting_requirements):
         scene = self.runner.services.revise(self.runner.inspect(sid,full=True),reason,conflicting_requirements,
                                             self.runner.registry.capability_manifest())
