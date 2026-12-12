@@ -106,9 +106,12 @@ def finite_decimal(raw):
     return value
 
 
-def proportion(numerator, denominator):
-    return {"n": numerator, "d": denominator,
-            "rate": numerator / denominator if denominator else None}
+def proportion(numerator, denominator, pending=0):
+    values = {"n": numerator, "d": denominator,
+              "rate": numerator / denominator if denominator and not pending else None}
+    if pending:
+        values["pending"] = pending
+    return values
 
 
 def distribution(rows, field):
@@ -136,13 +139,15 @@ def summarize(rows):
     severe_release = sum(row["human"] == "severe" for row in released)
     human_release = sum(row["human"] in {"qualified", "severe", "gray"} for row in released)
     independent = sum(task_result(row) == "通过" for row in started)
+    pending = sum(task_result(row) == "待定" for row in started)
+    unknown_service = sum(row["service_interrupted"] is None for row in started)
     costs = [finite_decimal(row["cost_cny"]) for row in started if row.get("cost_cny") is not None]
     cost_sum = sum(costs, Decimal(0)) if costs else None
     total = cost_sum if costs and len(costs) == len(started) else None
     rates = {
         "启动": proportion(len(started), len(rows)),
         "自动交付": proportion(len(released), len(started)),
-        "独立合格交付": proportion(independent, len(started)),
+        "独立合格交付": proportion(independent, len(started), pending),
         "复核错片放行": proportion(sum(row["system_review"] == "pass" for row in severe), len(severe)),
         "复核好片误拒": proportion(sum(row["system_review"] == "fail" for row in qualified), len(qualified)),
         "已知严重错片中未测": proportion(sum(row not in measured for row in severe), len(severe)),
@@ -154,7 +159,7 @@ def summarize(rows):
         "交付片人审覆盖": proportion(human_release, len(released)),
         "人审灰区": proportion(sum(row["human"] == "gray" for row in clips), len(clips)),
         "人审待定": proportion(sum(row["human"] is None for row in clips), len(clips)),
-        "服务中断": proportion(sum(row["service_interrupted"] is True for row in started), len(started)),
+        "服务中断": proportion(sum(row["service_interrupted"] is True for row in started), len(started), unknown_service),
         "服务中断状态未知": proportion(sum(row["service_interrupted"] is None for row in started), len(started)),
     }
     return {
@@ -162,10 +167,10 @@ def summarize(rows):
         "distributions": {key: distribution(started, field) for key, field in (
             ("端到端时延（秒）", "elapsed_seconds"), ("队列等待（秒）", "queue_seconds"),
             ("传输层重试（次）", "transport_retries"), ("模型请求记录（条）", "model_calls"))},
-        "cost": {"billed_known": len(costs), "started": len(started), "qualifying_videos": independent,
+        "cost": {"billed_known": len(costs), "started": len(started), "qualifying_videos": None if pending else independent,
                  "known_subtotal_cny": str(cost_sum) if cost_sum is not None else None,
                  "total_cny": str(total) if total is not None else None,
-                 "per_qualified_cny": str(total / independent) if total is not None and independent else None},
+                 "per_qualified_cny": str(total / independent) if total is not None and independent and not pending else None},
     }
 
 
@@ -190,10 +195,11 @@ def reliability(rows):
             runs = [topic[arm] for topic in selected]
             all_pass = sum(row.count("通过") == 3 for row in runs)
             any_pass = sum("通过" in row for row in runs)
-            output[arm] = {"all_three": proportion(all_pass, len(runs)),
-                           "at_least_one": proportion(any_pass, len(runs)),
-                           "all_three_pending": sum("未过" not in row and "待定" in row for row in runs),
-                           "at_least_one_pending": sum("通过" not in row and "待定" in row for row in runs)}
+            pending_all = sum("未过" not in row and "待定" in row for row in runs)
+            pending_any = sum("通过" not in row and "待定" in row for row in runs)
+            output[arm] = {"all_three": proportion(all_pass, len(runs), pending_all),
+                           "at_least_one": proportion(any_pass, len(runs), pending_any),
+                           "all_three_pending": pending_all, "at_least_one_pending": pending_any}
         duos = [pair for topic in selected for pair in zip(topic["baseline"], topic["intervention"])]
         output["paired_runs"] = {
             "baseline_only": duos.count(("通过", "未过")),
@@ -248,6 +254,8 @@ def table(headers, rows):
 
 
 def show_rate(rate):
+    if rate.get("pending"):
+        return f"待定 {rate['pending']} 项（已确认 {rate['n']} 项，共 {rate['d']} 项）"
     number = rate["rate"]
     return f"{rate['n']}/{rate['d']}" + (f"（{number:.1%}）" if number is not None else "（无分母）")
 
@@ -265,6 +273,8 @@ def page(data):
         f"评分一致 {teacher['agreement']} 条，分歧 {teacher['disagreements']} 条，"
         f"待仲裁 {teacher['arbitration_pending']} 条。</p>",
     ]
+    if data["scope"] == "historical":
+        overview.append("<p>本批从历史获批影片中选取，用于复核已发布内容。自动交付比例只描述入选样本。</p>")
     if fingerprints := data.get("input_sha256"):
         overview.append("<details><summary>输入文件校验码</summary>"
                         + table(("输入", "SHA-256"), fingerprints.items()) + "</details>")
@@ -282,6 +292,7 @@ def page(data):
         overview.append(table(("账单覆盖", "已核费用小计（元）", "全批总费用（元）", "独立合格交付数", "每部独立合格片（元）"),
                               [(f"{bill['billed_known']}/{bill['started']}", bill["known_subtotal_cny"],
                                 bill["total_cny"], bill["qualifying_videos"],
+                                "待定" if bill["qualifying_videos"] is None else
                                 "无合格交付" if bill["qualifying_videos"] == 0 else bill["per_qualified_cny"])]))
     if series := data["reliability"]:
         overview.append("<h2>按题统计三次可靠性</h2><p>通过须同时满足自动交付和教师独立合格。"

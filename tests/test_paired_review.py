@@ -5,7 +5,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments/paired_review"))
 from plan import ARMS, CATEGORIES, schedule
-from report import apply_observations, reliability, summarize
+from report import apply_observations, reliability, show_rate, summarize
 from teacher import consensus, finish_score
 
 
@@ -80,6 +80,13 @@ def test_confusion_rates_do_not_hide_unmeasured_or_unbilled_tasks():
     assert rates["复核未测（已有片）"]["rate"] == 0.25
     assert rates["交付片中严重错误（已完成人审）"]["n"] == 2
     assert rates["服务中断"]["n"] == 1 and rates["服务中断状态未知"]["n"] == 1
+    assert rates["服务中断"]["rate"] is None
+    pending_review = summarize([done | dict(human=None, cost_cny="1.5"), done | dict(cost_cny="1")])
+    rate = pending_review["rates"]["独立合格交付"]
+    assert rate == dict(n=1, d=2, pending=1, rate=None)
+    assert "待定" in show_rate(rate) and "%" not in show_rate(rate)
+    assert pending_review["cost"]["qualifying_videos"] is None
+    assert pending_review["cost"]["per_qualified_cny"] is None
     assert report["cost"]["known_subtotal_cny"] == "0.30"
     assert report["cost"]["total_cny"] is None and report["cost"]["per_qualified_cny"] is None
 
@@ -96,6 +103,7 @@ def test_reliability_counts_topics_and_keeps_pending_separate():
     assert result["overall"]["baseline"]["all_three"]["n"] == 11
     assert result["overall"]["baseline"]["all_three"]["d"] == 12
     assert result["overall"]["baseline"]["all_three_pending"] == 1
+    assert result["overall"]["baseline"]["all_three"]["rate"] is None
     assert result["categories"][CATEGORIES[0]]["intervention"]["all_three"]["n"] == 3
     assert result["overall"]["intervention"]["at_least_one"]["n"] == 12
     assert result["overall"]["paired_runs"] == dict(baseline_only=1, intervention_only=0,
