@@ -360,7 +360,7 @@
       "name": "paired_local_span_growth",
       "module_file": "paired_local_span_growth.py",
       "sha256": "0dbe77e5abade063176ae5cda9c09207736cb19e6d6d27b0a3f9cc73e7802358",
-      "status": "core",
+      "status": "staging",
       "created_from_gap": {
         "trigger_topic": "Show how paired tracks open locally while one or two output paths grow along their exposed templates.",
         "failure_mode": "L1_UNEXPRESSIBLE",
@@ -489,7 +489,37 @@
           "video_sha256": "7784af0c69a9584083de0264a19f8af25acbd84e260395e6eec16ec6d84d16ad",
           "primitive_sha256": "0dbe77e5abade063176ae5cda9c09207736cb19e6d6d27b0a3f9cc73e7802358"
         }
-      ]
+      ],
+      "core_audit": {
+        "name": "paired_local_span_growth",
+        "status": "staging",
+        "reason": "Fewer than two qualifying blind PASS releases",
+        "accepted_evidence": [],
+        "blind_reviews": [
+          {
+            "run_directory": "/root/autodl-tmp/code2biovideo/runs/seamless-cut-gate-bS0cxoRR/part2-retry/dna-replication",
+            "expected_video_sha256": "3ef06cd49d6f775d670d608945e573aa90369e5385fb1b87049ac65461fcf071",
+            "video_sha256": "3ef06cd49d6f775d670d608945e573aa90369e5385fb1b87049ac65461fcf071",
+            "verdict": "FAIL",
+            "failure_types": [
+              "TEXT_ONLY_SUBSTITUTION"
+            ],
+            "summary": "The video accurately depicts the local opening of the parental duplex and the template-guided growth of new strands. However, it fails to visually portray the formation of two separate daughter DNA molecules as requested. The final frames show a single composite structure rather than two distinct double helices, relying on text to convey the existence of the second molecule, which constitutes a text-only substitution for a core requested event.",
+            "reason": "blind_fidelity_report.json must record a PASS for the approved movie SHA-256: /root/autodl-tmp/code2biovideo/runs/seamless-cut-gate-bS0cxoRR/part2-retry/dna-replication"
+          },
+          {
+            "run_directory": "/root/autodl-tmp/code2biovideo/runs/condition-visual-gate-OkmHgSWG/retry/part2/pcr-amplification",
+            "expected_video_sha256": "7784af0c69a9584083de0264a19f8af25acbd84e260395e6eec16ec6d84d16ad",
+            "video_sha256": "7784af0c69a9584083de0264a19f8af25acbd84e260395e6eec16ec6d84d16ad",
+            "verdict": "FAIL",
+            "failure_types": [
+              "ACTIVE_MISCONCEPTION"
+            ],
+            "summary": "The video incorrectly depicts PCR denaturation as a local bubble formation rather than complete strand separation, and fails to visually demonstrate the production of two separate double-stranded copies, instead showing a single composite structure.",
+            "reason": "blind_fidelity_report.json must record a PASS for the approved movie SHA-256: /root/autodl-tmp/code2biovideo/runs/condition-visual-gate-OkmHgSWG/retry/part2/pcr-amplification"
+          }
+        ]
+      }
     }
   ]
 }

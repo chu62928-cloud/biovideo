@@ -879,3 +879,17 @@ PCR 首次有效运行在分镜冻结前因并列省略句误拦终止，已用 
 基线 `7403c4c`。规划前冻结核心可见事件。按插件能力和分镜用词分别判断能力缺口与文字替代。成片终审独立使用题干、教材和带时标抽帧。推广登记核对盲测 SHA-256，核心证据审计支持离线回退。初轮离线回归后才启动历史成片回放，无重渲染。
 
 先期四组离线回归 [156, 176, 151, 216]，共 699 项通过、0 失败、0 付费调用。运行目录 /root/autodl-tmp/code2biovideo/runs/blind-fidelity-gate-WYaEXJ3m。
+
+## 盲测终审对照回放与核心登记复核
+
+六部历史获批成片按同一盲测规则复核，无重渲染。Qwen 共 6 次、24,513 词元。
+- A 组 pcr-amplification，FAIL。The video incorrectly depicts PCR denaturation as a local bubble formation rather than complete strand separation, and fails to visually demonstrate the production of two separate double-stranded copies, instead showing a single composite structure.
+- A 组 dna-replication，FAIL。The video accurately depicts the local opening of the parental duplex and the template-guided growth of new strands. However, it fails to visually portray the formation of two separate daughter DNA molecules as requested. The final frames show a single composite structure rather than two distinct double helices, relying on text to convey the existence of the second molecule, which constitutes a text-only substitution for a core requested event.
+- B 组 food-chain，PASS。The video faithfully demonstrates the transfer of energy from grass (producer) to a rabbit (primary consumer) and then to a hawk (secondary consumer). It uses directional arrows and moving markers to visualize energy flow and explicitly illustrates the reduction of available energy at each trophic level due to heat loss, which aligns perfectly with the provided scientific evidence regarding food chains and thermodynamics.
+- B 组 pupil-response，PASS。The teaching video accurately explains and diagrams how the iris changes pupil size in response to light intensity. It correctly visualizes the constriction of the pupil under bright light (iris contraction) and the dilation of the pupil under dim light (iris relaxation). The labels and on-screen text align with the provided anatomical and physiological evidence regarding the autonomic nervous system's role in this mechanism. No misconceptions or missing core entities were found.
+- B 组 dialysis-membrane，PASS。The video successfully uses two fluid compartments to explain dialysis. It visually demonstrates urea diffusing from the blood side to the dialysate side down its concentration gradient until equilibrium is reached, while simultaneously showing that large protein molecules are retained on the blood side due to the membrane's selective permeability. This aligns perfectly with the provided evidence on diffusion and membrane transport.
+- B 组 osmosis-wilt，PASS。The video successfully demonstrates a plant wilting in salty surroundings and provides a scientifically accurate schematic explanation of osmosis. It correctly visualizes water moving from an area of higher water concentration (inside the cell) to an area of lower water concentration/higher solute concentration (outside the cell) across a selectively permeable membrane, leading to a loss of turgor pressure and wilting.
+
+PCR 规划预检返回 CAPABILITY_GAP。DeepSeek 20 次、97,645 词元，逐镜制片 0 次。
+核心证据审计结果为 paired_local_span_growth staging，符合新门禁的不同主题证据 0 份。
+收官四组离线回归通过 699 项。报告目录 /root/autodl-tmp/code2biovideo/runs/blind-fidelity-gate-WYaEXJ3m。
