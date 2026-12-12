@@ -904,3 +904,13 @@ PCR 规划预检返回 CAPABILITY_GAP。DeepSeek 20 次、97,645 词元，逐镜
 首轮空目录试跑的需求提取把末态以外的延伸过程和未请求的微观辅助动作加入硬要求。修订通用判定并在选型阶段复用冻结能力集合。两题从空目录重试，沿用同一自主合成原语。
 
 范围复测通过选型门禁。PCR 在分镜冻结时仍因提取出的逐单位细节被要求实画而停机。新增题干粒度核验，约束未请求的逐单位动作锁定。主产物轨与可选停靠短块各自按独立画面角色审核。
+
+## 整段分离与短块停靠验收
+
+自主登记 paired_rung_separation_docking_growth，SHA-256 d2a6be95ba087f67c47a71dbcf89b53c022e0a9cf4f355b16bba09d138f10ee0。新条目 staging，历史条目 archived。所有送出提示词及新源码匹配受限词 0，沙箱通过 11 项。
+
+- pcr-amplification，发布状态 RESUMABLE，盲测 未进入。各提供方用量和逐镜结果见结构化报告。
+- dna-replication，发布状态 VIDEO_APPROVED，盲测 PASS。各提供方用量和逐镜结果见结构化报告。
+- pollination-transfer，发布状态 CAPABILITY_GAP，盲测 未进入。各提供方用量和逐镜结果见结构化报告。
+
+收官四组离线回归通过 708 项。报告目录 /root/autodl-tmp/code2biovideo/runs/capability-conformance-wHOjVJHV。
