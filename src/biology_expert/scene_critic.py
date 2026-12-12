@@ -461,7 +461,10 @@ incorrect depiction is a visual defect.
 For a revision, identify the observed state of the named object, the expected state at the
 same time and the smallest change whose success can be verified in a new render.
 Assess only the scene's frozen claims. Require causal conditions to be visible before function where declared.
-When observable_contract.transition.cue is declared, the first condition strip displays "<transition.cue> · <condition_label>". This system prefix is valid.
+When observable_contract.transition.cue is declared, the compositor adds it for up to two seconds at the
+handoff state onset. The opening shot uses the second state if present. A cue already at the start of
+the condition label is displayed once as part of that label. The brief system cue can end while the
+condition label continues in the same state.
 A caption or condition label must match the current biological state, and stale state labels fail.
 For a quantitative diagram, also check that
 visual encodings do not imply invented measurements. For uncertainty use a local time range.

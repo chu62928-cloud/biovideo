@@ -54,12 +54,25 @@ def condition_label_fits(text):
     return not any(cue["zone"] == "condition" for cue in report["unplaced"])
 
 
+def _condition_text(text, cue=""):
+    parts = [" ".join(part.split()) for part in text.split("·") if part.strip()]
+    prefix = [" ".join(part.split()) for part in cue.split("·") if part.strip()]
+    if prefix and not re.match(re.escape(" · ".join(prefix).casefold()) + r"(?!\w)",
+                               " · ".join(parts).casefold()):
+        parts = prefix + parts
+    result = []
+    for part in parts:
+        if not result or result[-1].casefold() != part.casefold():
+            result.append(part)
+    return " · ".join(result)
+
+
 def measure_layout(scene):
     states = scene.get("states", [])
     cues = [{"zone": "compact_title" if states else "title", "start": 0,
              "end": scene["duration"], "text": scene["title"]}]
     cues.extend({"zone": "condition", "start": state["start"], "end": state["end"],
-                 "state_id": state["state_id"], "text": state["condition_label"]}
+                 "state_id": state["state_id"], "text": _condition_text(state["condition_label"])}
                 for state in states)
     transition = scene.get("observable_contract", {}).get("transition")
     if transition:
@@ -67,13 +80,15 @@ def measure_layout(scene):
             first_shot = scene.get("scene_index", 0 if scene.get("scene_id") == "scene_01" else None) == 0
             cue_index = 2 if first_shot and len(states) >= 2 else 1
             condition = cues[cue_index]
-            end = min(condition["start"] + 2, condition["end"], scene["duration"])
-            cues[cue_index] = condition | {"text": transition["cue"] + "  ·  " + condition["text"], "end": end}
-            if end < condition["end"]:
-                cues.insert(cue_index + 1, condition | {"start": end})
+            text = _condition_text(condition["text"], transition["cue"])
+            if text != condition["text"]:
+                end = min(condition["start"] + 2, condition["end"], scene["duration"])
+                cues[cue_index] = condition | {"text": text, "end": end}
+                if end < condition["end"]:
+                    cues.insert(cue_index + 1, condition | {"start": end})
         else:
             cues[0]["zone"] = "compact_title"
-            cues.append({"zone": "condition", "text": transition["cue"], "start": 0,
+            cues.append({"zone": "condition", "text": _condition_text(transition["cue"]), "start": 0,
                          "end": min(2, scene["duration"])})
     cues.extend(cue | {"zone": "subtitle"} for cue in scene["captions"])
     canvas = Image.new("L", (WIDTH, HEIGHT))

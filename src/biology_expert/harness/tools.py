@@ -18,6 +18,7 @@ COLOR_FIELD = re.compile(r"\bcolors\.([\w-]+)")
 DRAFT_STRUCTURE_ERROR = re.compile(r"missing=|extra=|requires two fractions|\bexpected\b|\brequires?\b|\bmust be\b", re.I)
 AUXILIARY_ROLES = {"connector", "auxiliary", "grid", "divider", "guide", "accent"}
 PRIMARY_ROLES = {"reference", "output", "attachment", "primary", "main"}
+ADDITIVE_COLOR_CONTROLS = {"output": "growth", "attachment": "attachment"}
 REFERENCE_ROLE = re.compile(
     r"\b(?:reference|parental|(?:non[- ]?)?template) (?:tracks?|rails?|paths?|strands?|structures?)\b", re.I
 )
@@ -33,7 +34,8 @@ HANDOFF_RULES = (
     "For a same-primitive cut use previous_scene_handoff. Start each carried state at its prior terminal value. "
     "To hold it, write [end, end] and use a full-span window [0.0, 1.0]. Continue new changes from end. "
     "Replay an earlier state only when this scene explicitly declares a reset or replay. "
-    "Prefer reusing the approved colors and compatible scalar settings. "
+    "Prefer reusing colors of visible carried roles and compatible scalar settings. "
+    "Use the current storyboard palette when a previously disabled role becomes visible. "
     "Never copy *_window or label_events.start_frac from the previous scene; "
     "recompute all fractions using THIS scene's duration. "
 )
@@ -215,7 +217,7 @@ def _locked_color_keys(colors, palette):
     return {key for key, value in colors.items() if key in names or _rgb(value) in unnamed_rgb}
 
 
-def _repair_palette(colors, error, palette):
+def _repair_palette(colors, error, palette, inactive_colors):
     rgb_values = {key: rgb for key, value in colors.items() if (rgb := _rgb(value)) is not None}
     conflict_keys = set()
     for line in str(error).splitlines():
@@ -227,14 +229,16 @@ def _repair_palette(colors, error, palette):
                                  if left != key and _rgb_distance(left_rgb, rgb) < 65)
 
     locked = _locked_color_keys(colors, palette)
-    auxiliary, unlocked = [], []
+    inactive, auxiliary, unlocked = [], [], []
     for key in sorted((conflict_keys & rgb_values.keys()) - locked):
         role = set(re.split(r"[_-]", key.casefold()))
-        if role & AUXILIARY_ROLES:
+        if key in inactive_colors:
+            inactive.append(key)
+        elif role & AUXILIARY_ROLES:
             auxiliary.append(key)
         elif locked and not role & PRIMARY_ROLES:
             unlocked.append(key)
-    for key in auxiliary + unlocked:
+    for key in inactive + auxiliary + unlocked:
         used = [rgb for other, rgb in rgb_values.items() if other != key]
         replacement = next(_contrasting_colors(used), None)
         if replacement and replacement != colors[key]:
@@ -277,15 +281,21 @@ def _reference_placeholder_issue(plugin, ir, locked_palette, scene):
     return None
 
 
-def validate_draft(plugin, ir, *, locked_palette=(), auto_adjusted_colors=None, scene=None):
+def validate_draft(plugin, ir, *, locked_palette=(), auto_adjusted_colors=None,
+                   auto_normalized_windows=None, scene=None):
     errors = _check_label_timing(ir, scene) if scene is not None else []
     if palette_issue := _reference_placeholder_issue(plugin, ir, locked_palette, scene):
         errors.append(palette_issue)
+    normalized = {}
     for key, initial_and_final in ir.items():
         if key.endswith("_window") or not _numeric_pair(initial_and_final):
             continue
-        window = ir.get(f"{key}_window")
+        window_key = f"{key}_window"
+        window = ir.get(window_key)
         if _numeric_pair(window) and window[0] > .05 and abs(initial_and_final[1] - initial_and_final[0]) < 1e-6:
+            if initial_and_final == [0, 0] and window[0] < window[1] <= 1:
+                normalized[window_key] = {"from": window, "to": [0.0, 1.0]}
+                continue
             errors.append(
                 f"{key}={initial_and_final} is static and contradicts delayed {key}_window={window}; "
                 f"use a changing range such as [0.0, 1.0] to animate at {window[0]}, "
@@ -293,7 +303,10 @@ def validate_draft(plugin, ir, *, locked_palette=(), auto_adjusted_colors=None, 
             )
     if errors:
         raise ValueError("\n".join(errors))
+    ir = ir | {key: change["to"] for key, change in normalized.items()}
     original = ir
+    inactive_colors = {color for color, control in ADDITIVE_COLOR_CONTROLS.items()
+                       if _numeric_pair(ir.get(control)) and ir[control] == [0, 0]}
     adjustments = {}
     first_error = last_error = None
     for attempt in range(3):
@@ -306,7 +319,7 @@ def validate_draft(plugin, ir, *, locked_palette=(), auto_adjusted_colors=None, 
             colors = ir.get("colors")
             if attempt == 2 or not isinstance(colors, dict) or not COLOR_CONTRAST_ERROR.search(str(error)):
                 break
-            repair = _repair_palette(colors, error, locked_palette)
+            repair = _repair_palette(colors, error, locked_palette, inactive_colors)
             if repair is None:
                 break
             key, replacement = repair
@@ -315,6 +328,8 @@ def validate_draft(plugin, ir, *, locked_palette=(), auto_adjusted_colors=None, 
         else:
             if auto_adjusted_colors is not None:
                 auto_adjusted_colors.update(adjustments)
+            if auto_normalized_windows is not None:
+                auto_normalized_windows.update(normalized)
             return validated
 
     message = str(first_error)
@@ -377,6 +392,9 @@ RESULTS = {
 }
 RESULTS["update_scene_spec"]["properties"].update(
     auto_adjusted_colors={"type":"object","additionalProperties":schema(**{"from":TEXT,"to":TEXT})},
+    auto_normalized_windows={"type":"object","additionalProperties":schema(**{
+        key: {"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2} for key in ("from","to")
+    })},
     message=TEXT, next_tool={"const":"render_and_check_l0"}, draft_already_saved={"type":"boolean"},
 )
 
@@ -460,9 +478,10 @@ class SceneTools:
         if palette is None:
             guide = full_contract.get("entity_style_guide", [])
             palette = locked_layer_palette(full_contract, guide)
-        adjusted = {}
+        adjusted, normalized = {}, {}
         valid = validate_draft(plugin, {k:v for k,v in spec.items() if k not in stripped},
                                locked_palette=palette, auto_adjusted_colors=adjusted,
+                               auto_normalized_windows=normalized,
                                scene=full_contract if archetype in self.runner.registry.compiled_plugins() else None)
         draft = {"archetype":archetype,"spec":valid}
         changed = self._draft_change(sid,"draft",draft)
@@ -485,8 +504,10 @@ class SceneTools:
                 event_windows.append({"event":f"{group}[{index}]"} | {
                     k:row[k] for k in ("id","from","to","node_id","target_id","start_frac","end_frac") if k in row})
         return {"ok":True,"candidate_fingerprint":fp,"previously_rejected":rejected,
-                "state_windows":state_windows,"event_windows":event_windows,"stripped_envelope_keys":stripped} | (
-                    {"auto_adjusted_colors":adjusted} if adjusted else {}) | render_hint
+                "state_windows":state_windows,"event_windows":event_windows,"stripped_envelope_keys":stripped} | {
+                    key: value for key, value in (("auto_adjusted_colors", adjusted),
+                                                  ("auto_normalized_windows", normalized)) if value
+                } | render_hint
 
     def render_and_check_l0(self,sid):
         fp = self.runner.fingerprint(sid)

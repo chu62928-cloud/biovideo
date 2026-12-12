@@ -18,7 +18,7 @@ DELAYED_TIMES = (.05, .35, .95)
 PROBE_NAMES = ("separate_only_spec", "single_channel_local_spec", "dual_channel_full_spec", "hold_completed_spec")
 
 
-def build_stage_roi_mask(frame_shape, object_registry):
+def build_stage_roi_mask(frame_shape, object_registry, frame_index=None):
     height, width = frame_shape[:2]
     x1, y1, x2, y2 = ZONES["stage"]
     roi = np.zeros((height, width), dtype=np.uint8)
@@ -29,6 +29,7 @@ def build_stage_roi_mask(frame_shape, object_registry):
         roi[max(0, top-4):max(0, bottom+5), max(0, left-4):max(0, right+5)] = 0
 
     objects = {row["id"]: row for row in object_registry.get("objects", [])}
+    aligned = object_registry.get("aligned_managed_leaders", {}).get(str(frame_index), {})
     for event in object_registry.get("events", []):
         if event.get("kind") in {"label", "legend"} and event.get("box"):
             left, top, right, bottom = event["box"]
@@ -38,7 +39,18 @@ def build_stage_roi_mask(frame_shape, object_registry):
     for obj in objects.values():
         if obj.get("role") in {"label", "legend"} and obj.get("box"):
             exclude_box(obj["box"])
-        line = obj.get("endpoints") if obj.get("role") == "leader" else obj.get("leader")
+        is_leader = obj.get("role") == "leader"
+        if aligned_line := aligned.get(obj.get("target") if is_leader else obj["id"]):
+            if is_leader:
+                a, b, c, d = map(round, aligned_line)
+                # Mask the visual stroke and codec halo, stopping inside the
+                # four-pixel gap so the nearby mechanism stays measurable.
+                left, right = max(0, min(a, c) - 2), min(width, max(a, c) + 3)
+                clipped = np.ascontiguousarray(roi[:, left:right])
+                cv2.line(clipped, (a-left, b), (c-left, d), 0, thickness=8)
+                roi[:, left:right] = clipped
+            continue
+        line = obj.get("endpoints") if is_leader else obj.get("leader")
         if line:
             a, b, c, d = map(round, line)
             cv2.line(roi, (a, b), (c, d), 0, thickness=10)
@@ -52,7 +64,8 @@ def read_probe(video, registry, palette, *, times=TIMES):
         frames = {}
         for t in times:
             image = cv2.cvtColor(samples.frame(t), cv2.COLOR_BGR2RGB)
-            roi = build_stage_roi_mask(image.shape, registry)
+            index = round(np.clip(t, 0, 1) * (samples.count - 1))
+            roi = build_stage_roi_mask(image.shape, registry, index)
             scores = []
             for color in palette:
                 target = np.array(list(bytes.fromhex(color[1:])), dtype=np.int16)

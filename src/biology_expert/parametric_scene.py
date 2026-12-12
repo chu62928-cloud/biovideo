@@ -86,7 +86,8 @@ def allocate_label_slots(anchors):
                 edge = (x2 + 2 if side == "left" else x1 - 2, (y1+y2)/2)
             else:
                 edge = ((x1+x2)/2, y2 + 2 if side == "top" else y1 - 2)
-            layout[key] = dict(slot=list(slot), leader=[*edge, tx, ty], managed_label=True, leader_color=color)
+            layout[key] = dict(slot=list(slot), leader=[*edge, tx, ty], managed_label=True,
+                               leader_color=color, leader_side=side)
         pending = overflow
     return layout
 
@@ -166,6 +167,46 @@ def particle(draw, x, y, species):
         draw.ellipse(box, fill=species["color"])
 
 
+def _managed_leader_line(image, event, obj):
+    line = obj["leader"]
+    side = obj.get("leader_side")
+    if side not in {"left", "right"}:
+        return line
+
+    x, y = map(round, line[-2:])
+    gap = 4
+    left, top = max(0, x - gap), max(TITLE_HEIGHT, y - 1)
+    right, bottom = min(WIDTH, x + gap + 1), min(TITLE_HEIGHT + STAGE_HEIGHT, y + 2)
+    if np.any(np.asarray(image.crop((left, top, right, bottom))) != BG):
+        return line
+
+    # Search into the stage on the anchor's side of the midline, before any
+    # labels are painted. Bound the search so a missing target stays missing.
+    radius = 96
+    middle = TITLE_HEIGHT + STAGE_HEIGHT // 2
+    top = max(TITLE_HEIGHT if y < middle else middle, y - radius)
+    bottom = min(middle if y < middle else TITLE_HEIGHT + STAGE_HEIGHT, y + radius + 1)
+    direction = 1 if side == "left" else -1
+    left = x if side == "left" else max(0, x - radius)
+    right = min(WIDTH, x + radius + 1) if side == "left" else x + 1
+    foreground = np.any(np.asarray(image.crop((left, top, right, bottom))) != BG, axis=2)
+    columns = np.flatnonzero(foreground.any(axis=0))
+    if not columns.size:
+        return line
+
+    column = columns[0] if side == "left" else columns[-1]
+    rows = np.flatnonzero(foreground[:, column])
+    runs = np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)
+    # Prefer the continuous stroke over a small mark at the same edge.
+    center = lambda run: top + (int(run[0]) + int(run[-1])) / 2
+    target_y = round(center(min(runs, key=lambda run: (-len(run), abs(center(run) - y)))))
+    target_x = int(left + column - direction * gap)
+    start_x = event["box"][2 if side == "left" else 0] + direction * 2
+    if (target_x - start_x) * direction <= 0:
+        return line
+    return [start_x, event["center"][1], target_x, target_y]
+
+
 class RasterScene:
     def __init__(self, frame, registry):
         self.frame = frame
@@ -180,7 +221,10 @@ class RasterScene:
         managed = [event for event in visible_labels if event.get("managed_label")]
         objects = {row["id"]: row for row in self.registry["objects"]}
         if managed:
-            self._draw_managed_leaders(image, managed, visible_labels, objects)
+            aligned_leaders = {}
+            self._draw_managed_leaders(image, managed, visible_labels, objects, aligned_leaders)
+            if aligned_leaders:
+                image.info["aligned_managed_leaders"] = aligned_leaders
         for event in visible_labels:
             obj = objects[event["target"]]
             if "leader" in obj and not event.get("managed_label"):
@@ -204,12 +248,15 @@ class RasterScene:
         return image
 
     @staticmethod
-    def _draw_managed_leaders(image, labels, visible_labels, objects):
+    def _draw_managed_leaders(image, labels, visible_labels, objects, aligned_leaders):
         layer = Image.new("RGBA", image.size)
         draw = ImageDraw.Draw(layer)
         for event in labels:
             obj = objects[event["target"]]
-            draw.line(obj["leader"], fill=obj["leader_color"], width=2)
+            line = _managed_leader_line(image, event, obj)
+            if line != obj["leader"]:
+                aligned_leaders[event["target"]] = line
+            draw.line(line, fill=obj["leader_color"], width=2)
         # Clear every visible label box, including legacy boxes in mixed scenes.
         for event in visible_labels:
             draw.rectangle(event["box"], fill=(0, 0, 0, 0))
@@ -221,14 +268,21 @@ class RasterScene:
         check(frames >= 2, "Insufficient duration")
         command = ["ffmpeg","-v","error","-y","-f","rawvideo","-pix_fmt","rgb24","-s",
                    f"{WIDTH}x{HEIGHT}","-r",str(FPS),"-i","-",*encode_args(),str(target)]
+        aligned_frames = {}
         with subprocess.Popen(command, stdin=subprocess.PIPE) as pipe:
             try:
                 for i in range(frames):
-                    pipe.stdin.write(self.image(i/(frames-1)).tobytes())
+                    image = self.image(i/(frames-1))
+                    pipe.stdin.write(image.tobytes())
+                    if aligned := image.info.get("aligned_managed_leaders"):
+                        aligned_frames[str(i)] = aligned
             finally:
                 pipe.stdin.close()
             if pipe.wait():
                 raise RuntimeError("Parameterized video encoding failed")
+        if aligned_frames:
+            self.registry["aligned_managed_leaders"] = aligned_frames
+            save(folder/"object_registry.json", self.registry)
         return target
 
 
