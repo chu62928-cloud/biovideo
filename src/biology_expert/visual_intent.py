@@ -27,6 +27,9 @@ binding directly to a reference needs no handoff. Continuous growth without indi
 units uses template_guided_growth alone. Use directed_relation only for explicit directed links between
 discrete nodes. Use particle_redistribution only for requested movement of a particle population.
 Use antiparallel_segmented_growth only for requested opposing or discontinuous extension.
+Give every visual_requirement the minimum concrete movement that satisfies the exact request.
+For an output trace forming along a track, describe the visible advancing trace. Add no mandatory
+tool, intermediate transport, or unit-by-unit cadence drawn solely from the evidence or process name.
 Use other tags only where required by the user and never reduce the requested visuals to text.
 Return omittable_details as strings. The mechanisms may be drawn with simple geometric marks."""
 
@@ -39,6 +42,7 @@ _OMISSION = re.compile(
     r"(?:in|by|as|via|through|using)\s+(?:the\s+)?(?:a\s+)?(?:labels?|captions?|subtitles?|text|condition (?:strip|bar)))\b",
     re.I,
 )
+_UNIT_CADENCE = re.compile(r"\b(?:one[ -]by[ -]one|one at a time|unit[ -]by[ -]unit)\b", re.I)
 _CLAUSES = re.compile(r"[;.!?\n]+|\b(?:but|however|rather than|whereas)\b", re.I)
 _STOP = set("a an the and or orients of for in on to each at with show visible separate independent entity physical action using".split())
 
@@ -57,7 +61,7 @@ def textbook_excerpts(facts):
     return excerpts
 
 
-def _intent(reply, known):
+def _intent(reply, known, *, request=None):
     if not isinstance(reply, dict):
         raise ValueError("Expected an object with visual events and omittable details")
     events = reply.get("non_negotiable_visual_events")
@@ -76,8 +80,12 @@ def _intent(reply, known):
         capabilities = event.get("required_capabilities", [])
         if not isinstance(capabilities, list) or any(not isinstance(x, str) or x not in known for x in capabilities):
             raise ValueError("Event capabilities must be entries in known_visual_requirements")
-        if _OMISSION.search(event["visual_requirement"]):
+        requirement = event["visual_requirement"]
+        if _OMISSION.search(requirement):
             raise ValueError("A required visual event needs positive on-screen wording")
+        if request is not None and _UNIT_CADENCE.search(requirement) and not _UNIT_CADENCE.search(request):
+            raise ValueError("Preserve the requested visible growth. Require a per-unit cadence only "
+                             "when the original request explicitly calls for it.")
         ids.add(key)
         normalized.append({k: event[k].strip() for k in required} | {"required_capabilities": sorted(set(capabilities))})
     return {"non_negotiable_visual_events": normalized, "omittable_details": details}
@@ -100,7 +108,7 @@ def freeze_visual_intent(root, request, facts, ask, record=None):
     prompt = INTENT_PROMPT
     for _ in range(2):
         try:
-            intent = _intent(ask("non_negotiable_visual_events", prompt, context), VISUAL_CAPABILITIES)
+            intent = _intent(ask("non_negotiable_visual_events", prompt, context), VISUAL_CAPABILITIES, request=request)
         except ValueError as error:
             prompt = INTENT_PROMPT + "\nCorrect the format: " + str(error)
         else:

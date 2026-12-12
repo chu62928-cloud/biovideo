@@ -147,3 +147,23 @@ def test_audit_core_demotes_without_rewriting_a_module(tmp_path):
     assert result["blind_reviews"][1]["verdict"] == "FAIL"
     assert NAME not in ArchetypeRegistry(primitive_dir=registry).plugins
     assert digest(registry/(NAME+".py")) == SHA
+
+
+
+def test_extractor_retries_unrequested_per_unit_cadence(tmp_path):
+    import copy
+
+    calls = []
+    first = copy.deepcopy(INTENT)
+    item = first["non_negotiable_visual_events"][0]
+    item["visual_requirement"] = "Show one advancing path by adding elements one-by-one."
+    item["required_capabilities"] = ["template_guided_growth"]
+    final = copy.deepcopy(first)
+    final["non_negotiable_visual_events"][0]["visual_requirement"] = "Show the output trace extending along its reference."
+
+    def ask(purpose, prompt, context):
+        calls.append(prompt)
+        return first if len(calls) == 1 else final
+
+    assert freeze_visual_intent(tmp_path, "Show a trace forming along its reference.", {}, ask) == final
+    assert len(calls) == 2 and "per-unit cadence" in calls[-1]

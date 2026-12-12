@@ -1175,6 +1175,9 @@ respectively. The combined bounds limit the entity colors promised in one visual
 With a shared hue, declare the same color for the corresponding named tracks. Distinguish identities with the available
 managed labels, using compact wording the label renderer can wrap. Respect max_managed_labels.
 When max_attachment_colors is declared, reserve that hue for the independently docked short marks.
+The short-mark allowance applies only to independently docked marks. Explicitly declared output
+traces are primary path geometry and may grow along the reference while a distinct mark stays docked.
+Evaluate the supported trace and short mark as separate roles under their respective limits.
 Use those marks only when the teaching goal or a locked visual event calls for them. When the requested
 outcome is separate completed pairs, require a clear gap across the full width and a trace next to
 each detached track. Keep colors and completed stage values continuous across a cut.
