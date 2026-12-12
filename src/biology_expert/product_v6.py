@@ -223,23 +223,43 @@ class LessonRun:
         return context
 
     def run(self):
+        from .harness.blind_fidelity import REPORT_NAME, bound_pass, fidelity_status, read_report
+        from .harness.production import review_lesson_fidelity
+        from .visual_intent import freeze_visual_intent
+
         previous = load(self.root / "result.json", {})
-        if previous.get("task_state") in TERMINAL:
-            if previous["task_state"] != "TERMINAL_APPROVED" or (
-                previous.get("video_path") and self.valid_artifact(previous, "video_path", "video_sha256")
-            ):
+        if previous.get("task_state") == "TERMINAL_FAILED":
+            return previous
+        if (previous.get("task_state") == "TERMINAL_APPROVED" and previous.get("video_path")
+                and self.valid_artifact(previous, "video_path", "video_sha256")):
+            sha = previous["video_sha256"]
+            if bound_pass(read_report(self.root), sha):
                 return previous
+            movie = self.root / previous["video_path"]
+            report = review_lesson_fidelity(self, load(self.root / "fact_sheet.json", {}), movie)
+            if bound_pass(report, sha):
+                return previous
+            status = fidelity_status(report)
+            result = previous | {"task_state": "RESUMABLE", "release_status": status, "release_approved": False,
+                                 "acceptance_status": "REVISE", "artifact_class": "UNVERIFIED_DRAFT",
+                                 "failure": {"stage": "blind_fidelity_review", "reason": status,
+                                             "report": REPORT_NAME}}
+            self.state.finish(result)
+            return result
         stage, failure, video, media = "research", None, None, None
         try:
             facts = freeze_facts(self.root, self.task, self.ask, self.state.event)
+            stage = "planning"
+            intent = freeze_visual_intent(self.root, self.task["request"], facts, self.ask, self.state.event)
             self.morphology_report = build_morphology_reference(self.root, self.task, facts, self.models, self.state.event)
             blueprint = self.morphology_report["visual_morphology_reference"]
             evidence = verified_events(self.root, facts)
             stage = "planning"
             storyboard_path = self.root / "storyboard.json"
             storyboard = load(storyboard_path)
-            if storyboard is None:
-                storyboard = plan(self.task, facts, self.ask, self.state.event, morphology_reference=blueprint,
+            if storyboard is None or storyboard.get("visual_intent") != intent:
+                storyboard = plan(self.task, facts, self.ask, self.state.event, visual_intent=intent,
+                                  morphology_reference=blueprint,
                                   **({"event_references": evidence} if evidence else {}))
                 if self.task.get("require_mixed") and not any(
                         scene["modality_route"] == GENERATIVE for scene in storyboard["scenes"]):
@@ -299,6 +319,9 @@ class LessonRun:
             failure = {"stage": stage, "type": type(error).__name__, "reason": str(error)[:1400]}
             self.state.event(stage, "FAILED", failure)
             (self.root / "failure_traceback.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        if (media or {}).get("blind_fidelity", {}).get("verdict") in ("FAIL", "UNMEASURED"):
+            fidelity = media["blind_fidelity"]
+            failure = {"stage": "blind_fidelity_review", "reason": fidelity_status(fidelity), "report": REPORT_NAME}
         working = self.state.data["scenes"]
         approved = bool(video and video.name == "final_video.mp4" and working and
                         all(candidate["passed"] and candidate.get("l0", {}).get("passed") is True
@@ -310,7 +333,8 @@ class LessonRun:
         outcome = {
             "task_state": "TERMINAL_APPROVED" if approved else
                           "TERMINAL_FAILED" if terminal_failure else "RESUMABLE",
-            "release_status": "FALLBACK_APPROVED" if approved and fallback else
+            "release_status": failure["reason"] if failure and failure["stage"] == "blind_fidelity_review" else
+                              "FALLBACK_APPROVED" if approved and fallback else
                               "VIDEO_APPROVED" if approved else "VIDEO_CANDIDATE" if video else "RENDER_FAILED",
             "generation_status": "RENDERED" if video else "NOT_RENDERED",
             "release_approved": approved,
@@ -2130,9 +2154,14 @@ observation is required or the schematic cannot demonstrate any original require
             info["continuity"] = {"passed": report["passed"], "report": self.relative(folder / "report.json")}
             self.state.event("cut_continuity", "PASS" if report["passed"] else "REVISE", info["continuity"])
             if report["passed"] and assembly is None:
-                approved_path = destination / "final_video.mp4"
-                target.replace(approved_path)
-                target = approved_path
+                from .harness.production import review_lesson_fidelity
+
+                fidelity = review_lesson_fidelity(self, load(self.root / "fact_sheet.json", {}), target)
+                info["blind_fidelity"] = fidelity
+                if fidelity["verdict"] == "PASS":
+                    approved_path = destination / "final_video.mp4"
+                    target.replace(approved_path)
+                    target = approved_path
         if missing:
             save(self.root / "draft_assembly.json", {"placeholder_scenes": missing})
         return target, info

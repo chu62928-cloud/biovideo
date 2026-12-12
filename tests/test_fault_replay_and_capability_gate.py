@@ -185,8 +185,10 @@ def test_lesson_returns_structured_gap_before_dispatch(tmp_path, monkeypatch):
                                  models=SimpleNamespace(ledger=SimpleNamespace(summary=lambda: {})))
 
     def ask(purpose, instruction, context):
-        assert purpose == "lesson_archetype"
-        return {"archetype":"flow_chain", "required_capabilities":["contact_transfer"]}
+        assert purpose == "non_negotiable_visual_events"
+        return {"non_negotiable_visual_events":[{"event_id":"contact","subject_or_action":"contact transfer",
+            "visual_requirement":"Show visible contact transfer.", "required_capabilities":["contact_transfer"]}],
+            "omittable_details":[]}
 
     monkeypatch.setattr(lesson, "ask", ask)
     result = lesson.run()

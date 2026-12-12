@@ -302,7 +302,7 @@ class PhaseModels:
         from openai import OpenAI
 
         _require(("DASHSCOPE_API_KEY", "QWEN_BASE_URL", "QWEN_MODEL"))
-        model = os.environ["QWEN_MODEL"]
+        model = "qwen3.8-max" if purpose == "blind_fidelity_review" else os.environ["QWEN_MODEL"]
         thinking = {"enable_thinking":purpose=="l1_review"}
         if thinking["enable_thinking"]:
             thinking["thinking_budget"]=512

@@ -1504,16 +1504,39 @@ def reconciled_wording(scene, reply):
 
 
 class CapabilityGap(ValueError):
-    def __init__(self, required, available):
+    def __init__(self, required, available, *, conflicts=()):
         self.details = {"required_capabilities": sorted(required),
                         "available_capabilities": available,
                         "recommended_interface": {"capabilities": sorted(required)}}
+        if conflicts:
+            self.details["non_negotiable_visual_events"] = list(conflicts)
         super().__init__("No eligible plugin supports the required visual capabilities: " + ", ".join(sorted(required)))
 
 
-def plan(task, facts, ask, event=None, *, morphology_reference=(), event_references=()):
+def check_visual_intent_capabilities(intent, manifest):
+    from .visual_intent import unsupported_events
+
+    if blocked := unsupported_events(intent, manifest):
+        needed = {key for row in blocked for key in row.get("required_capabilities", ())}
+        raise CapabilityGap(needed, {key: plugin["capabilities"] for key, plugin in manifest.items()},
+                            conflicts=blocked)
+
+
+def storyboard_visual_intent_blockers(board, intent, manifest):
+    from .visual_intent import omission_blockers
+
+    scenes = board["scenes"]
+    names = {s.get("archetype") or ("natural_motion" if s.get("modality_route") == GENERATIVE else None)
+             for s in scenes}
+    check_visual_intent_capabilities(intent, {name: manifest[name] for name in names if name in manifest})
+    return omission_blockers(board, intent)
+
+
+def plan(task, facts, ask, event=None, *, morphology_reference=(), event_references=(),
+         visual_intent=None, preflight_only=False):
     from .harness.archetypes import ArchetypeRegistry, VISUAL_CAPABILITIES
     from .harness.visual_limits import FLAG_KEYS
+    intent = visual_intent or {}
     registry = ArchetypeRegistry()
     manifest = registry.capability_manifest()
     compiled_names = registry.compiled_plugins()
@@ -1552,13 +1575,14 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
             eligible = {"natural_motion"}
         else:
             eligible = registry.plugin_names()
+        check_visual_intent_capabilities(intent, {name: manifest[name] for name in sorted(eligible)})
         required = frozenset()
         preferences = frozenset()
         matching = set(eligible)
         selection_context = {"request": task["request"], "capabilities": capabilities,
                              "plugin_support": support, "known_visual_requirements": sorted(VISUAL_CAPABILITIES),
                              "visual_limits": plugin_limits, "known_visual_features": FLAG_KEYS,
-                             "render_strategy": task.get("render_strategy", "auto")}
+                             "render_strategy": task.get("render_strategy", "auto"), **deepcopy(intent)}
         def selection_problem(reply, choice):
             nonlocal required, matching, preferences
             requirements = reply.get("required_capabilities", [])
@@ -1573,6 +1597,8 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
             matching = registry.compatible_plugins(required, eligible)
             if required and not matching:
                 raise CapabilityGap(required, {key: support[key] for key in sorted(eligible)})
+            if choice in eligible:
+                check_visual_intent_capabilities(intent, {choice: manifest[choice]})
             if required and choice not in {"observation_then_mechanism", None} and choice not in matching:
                 return "Required capabilities need one of these plugins: " + ", ".join(sorted(matching))
             if (selection_context["render_strategy"] != "natural_motion"
@@ -1594,6 +1620,7 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
             "An opening within a continuous track requires continuous_track and local_opening. "
             "New paths that grow along existing source paths require continuous_track and template_guided_growth "
             "even when the requested lesson contains several successive phases. "
+            "Preserve every locked non_negotiable_visual_events entry on screen. "
             "Use an empty array for no additional mechanism requirements. Infer the list even when no plugin "
             "matches it. Do not replace mechanism requirements with a generic external observation. "
             "Use JSON null for several compiled plugins. Set the flag true only for a requested naked-eye external "
@@ -1641,6 +1668,13 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
         prompt = _legacy_plan_prompt(manifest) + VISUAL_LIMITS_RULES + prompt
         if auto_route:
             prompt += "\n" + AUTO_TEACHING_ROUTE
+    check_visual_intent_capabilities(intent, chosen if fastpath else manifest)
+    if preflight_only:
+        return {"status": "VISUAL_INTENT_FEASIBLE", **deepcopy(intent),
+                "eligible_plugins": sorted(chosen if fastpath else manifest)}
+    if intent:
+        prompt += (" Show each non_negotiable_visual_events item as a visible object or event. "
+                   "Only omit genuinely auxiliary details. Do not move a required visual into captions or labels.")
     feedback, last_valid_proposal, last_invalid_proposal, previous_hash = None, None, None, None
     scoped = []
     semantic_feedback = None
@@ -1652,7 +1686,8 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
         attempt += 1
         context = {"task": task, "facts": facts, "timing": timing, "feedback": feedback,
                    "visible_measurement_capabilities": VISIBLE_CAPABILITIES,
-                   "visual_limits": {key: plugin_limits[key] for key in chosen} if fastpath else plugin_limits}
+                   "visual_limits": {key: plugin_limits[key] for key in chosen} if fastpath else plugin_limits,
+                   **deepcopy(intent)}
         if fastpath:
             context.pop("visible_measurement_capabilities")
             context.update(plugin_context)
@@ -1879,9 +1914,13 @@ coherent, explain the dependency in replan_reason.""",
             audit_context["primary_archetype"] = primary
         if morphology_reference:
             audit_context["visual_morphology_reference"] = morphology_reference
+        audit_context.update(deepcopy(intent))
         if fastpath:
             audit_context.update(plugin_context)
-            raw_audit = ask("scene_plan_review", PLUGIN_AUDIT_PROMPT, audit_context)
+            fidelity = ("\nIndependently require visible coverage of each non_negotiable_visual_events item. "
+                        "Treat title, labels and captions without a corresponding object or action as a blocking omission."
+                        if intent else "")
+            raw_audit = ask("scene_plan_review", PLUGIN_AUDIT_PROMPT + fidelity, audit_context)
         else:
             raw_audit = ask("scene_plan_review", PLAN_AUDIT + VISUAL_LIMITS_RULES + (AUTO_TEACHING_ROUTE if auto_route else "") + "\nCheck each shot against the request spans in fact_sheet.lesson_scope. Check that any depicted onset was requested and the final outcome stays within the endpoint.\n" + SPECIMEN_GUIDANCE + "\n" + VISIBLE_CAPABILITIES + "\nThe continuity_from_scene_id field is a generated-video input frame pointer. An adjacent diagram inherits subject states via entity_states. Evaluate diagram cuts using the prior ending and next opening only. A null generated-video pointer on diagrams is required. When blockers can be fixed locally, include repair_targets:[{issue:1-based blocker index,scene_id,field}] covering each blocker. Choose field exclusively from " + ", ".join(sorted(FIELDS | {"observable_contract." + k for k in CONTRACT})) + ". Only cite frozen claims. Include each dependent field that needs correction. For global replanning omit targets.\nReject unsupported allowed_projection exceptions. Use renderer_evidence when present. Relative width is measured directly on rendered pixels for either backend; it does not require compiler-bound contours.  If a diagram depends on visible branch entry or a shared interface that fits the visible_relations schema, require its declaration; do not accept a visual claim with no measurable relation. A required contact or separation measurement needs compiler-bound contours; flag a conflicting freeform or generated route. Distinguish required scientific relationships from an arbitrary drafting choice. The subject must be recognizable from its identifying landmarks without reading the labels. Flag a route mismatch that prevents the stated teaching goal; request a feasible representation or split complementary goals across shots while retaining every fact. For separately narrated cause and effect, compare causal_links with the claims, captions and actual entity-state times. Flag missing drivers or omitted links for causal steps that need to be visibly distinguished. Evaluate whether recognizable geometry or measurable precision is the teaching objective; require a feasible renderer and explicit route reason." + "\n" + DIAGRAM_CAPABILITIES + "\nCheck declared presentation against required visible spatial relations and simultaneous comparisons. Reject a sequential substitute for an essential simultaneous comparison. Compare each entity opening, timed change and end to the prose initial_state, visible_action and end_state in the same shot. Reject contradictory requirements for the same contour or gate, including a static state paired with an approach, opening or release." + "\n" + MODALITY_BUDGET_GUIDANCE, audit_context)
         audit = _grade_plan_audit(raw_audit)
@@ -1890,6 +1929,7 @@ coherent, explain the dependency in replan_reason.""",
             audit["decision"] = "REVISE"
             audit["blocker_issues"].extend(conflicts)
         limit_blockers = visual_limit_blockers(storyboard, plugin_limits)
+        limit_blockers.extend(storyboard_visual_intent_blockers(storyboard, intent, manifest))
         if limit_blockers:
             audit["decision"] = "REVISE"
             audit["blocker_issues"].extend(limit_blockers)
@@ -1898,7 +1938,7 @@ coherent, explain the dependency in replan_reason.""",
         if audit["decision"] == "PASS":
             if any(c.get("support") for c in facts["claims"]):
                 attach_evidence_questions(storyboard, facts, ask, event)
-            return storyboard | {"review": audit}
+            return storyboard | {"review": audit} | ({"visual_intent": deepcopy(intent)} if intent else {})
         scoped = [] if limit_blockers else repair_scope(raw_audit, storyboard)
         if conflicts and not limit_blockers and (scoped or not raw_audit.get("blocker_issues")):
             for conflict in conflicts:

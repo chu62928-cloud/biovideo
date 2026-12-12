@@ -19,6 +19,7 @@ VISUAL_CAPABILITIES = frozenset({
     "directed_relation", "external_observation", "aperture_change", "continuous_track",
     "local_opening", "particle_redistribution", "selective_transport", "particle_adhesion",
     "contact_transfer", "template_guided_growth", "independent_stage_control",
+    "independent_attachment", "full_span_separation", "antiparallel_segmented_growth",
 })
 
 

@@ -108,6 +108,8 @@ def make_published(root, topic):
     write("result.json",dict(release_approved=True,release_status="VIDEO_APPROVED",video_sha256=hashlib.sha256(media).hexdigest()))
     write("task.json",{"request":topic})
     write("evolved_primitive_binding.json",{NAME:SHA})
+    write("blind_fidelity_report.json",{"video_sha256":hashlib.sha256(media).hexdigest(),
+                                       "verdict":"PASS","failure_types":[]})
     with sqlite3.connect(root/"harness_state.sqlite") as db:
         db.executescript("""
         CREATE TABLE scenes(contract,status,approved_candidate_id);

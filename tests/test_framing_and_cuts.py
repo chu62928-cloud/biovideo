@@ -165,10 +165,16 @@ def test_cut_format_retry_preserves_candidate_and_repair_budget(cut_media,tmp_pa
 
     services = LessonServices(SimpleNamespace(root=root,stitch=stitch,relative=str),{})
     monkeypatch.setattr(services,"prepare",lambda _:{"scenes":scenes})
+    blind_calls = []
+    def review_fidelity(lesson, facts, assembly):
+        blind_calls.append(assembly)
+        return {"verdict":"PASS","video_sha256":digest(assembly)}
+    monkeypatch.setattr("biology_expert.harness.production.review_lesson_fidelity", review_fidelity)
     fx.continuity = services.continuity
     result = fx.runner.run()
     assert result["release_status"] == ("CUT_REVIEW_REQUIRED" if bad_attempts == 3 else "VIDEO_APPROVED")
     assert len(calls) == min(bad_attempts+1,3) and len(set(calls)) == 1
+    assert blind_calls == ([movie] if bad_attempts < 3 else [])
     assert fx.runner.ledger.db.execute("SELECT COUNT(*) FROM cut_repairs").fetchone()[0] == 0
     assert all(fx.runner.ledger.scene(sid)["status"] == "APPROVED" for sid in ("a","b"))
 

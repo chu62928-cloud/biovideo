@@ -116,8 +116,13 @@ def test_managed_natural_course(tmp_path,monkeypatch,mixed):
             assert checked["passed"],checked
             return out,dict(continuity=checked)
         return out,dict(continuity=dict(passed=True))
-    lesson=SimpleNamespace(root=tmp_path,task={},ask=None,relative=lambda p:str(p.relative_to(tmp_path)),
-                           overlay=OverlayComposer(),wan=Wan(),models=Models(),stitch=stitch)
+    from biology_expert.v6_state import RunState
+
+    models = Models()
+    models.vision = lambda *_: {"verdict":"PASS", "failure_types":[], "findings":[], "summary":"Visible motion"}
+    lesson=SimpleNamespace(root=tmp_path,task={"request":"Show a visible movement"},ask=None,
+                           relative=lambda p:str(p.relative_to(tmp_path)),state=RunState(tmp_path),
+                           overlay=OverlayComposer(),wan=Wan(),models=models,stitch=stitch)
     monkeypatch.setattr("biology_expert.preflight.preflight_env_check",lambda *_:None)
     monkeypatch.setattr(natural_motion,"review_keyframe",lambda *args:{"passed":True})
     monkeypatch.setattr(LessonServices,"review",lambda *args:{"verdict":"PASS"})

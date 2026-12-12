@@ -12,12 +12,17 @@ from ..overlay_composer import ffmpeg
 from .. import natural_motion
 from ..rigid_sprite import fetch_or_generate_sprite
 from ..scene_critic import critic, l0_check, normalize_fixed_layout_review, review_seconds, sample_sheet
-from ..scene_plan import VISUAL_LIMITS_RULES, contract_wording_paths, reconciled_wording, validate_plan, visual_limit_blockers
+from ..scene_plan import (
+    VISUAL_LIMITS_RULES, contract_wording_paths, reconciled_wording, storyboard_visual_intent_blockers,
+    validate_plan, visual_limit_blockers,
+)
+from ..visual_intent import textbook_excerpts
 from ..state import digest
 from ..textbook_figures import scoped_references
 from ..v6_state import load, save
 from .archetypes import ArchetypeRegistry
 from .runner import LessonHarnessRunner
+from .blind_fidelity import REPORT_NAME, bound_pass, fidelity_status, read_report, run_blind_fidelity_review
 from .tools import HANDOFF_RULES, previous_scene_handoff, scene_timing_context
 
 
@@ -163,6 +168,9 @@ class LessonServices:
         return {"decision":decision,"reason":reason}
 
     def validate_board(self,board):
+        if blockers := storyboard_visual_intent_blockers(
+                board, board.get("visual_intent", {}), ArchetypeRegistry().capability_manifest()):
+            raise ValueError(" ".join(blockers))
         validate_plan(board,self.facts,self.lesson.task["duration"],self.lesson.task["backend"],
                       self.lesson.task.get("scene_max_duration"),budget_config=self.lesson.task.get("budget_overrides"))
 
@@ -176,7 +184,12 @@ class LessonServices:
         self.assembly,info = self.lesson.stitch(scenes,replacements=replacements,assembly=folder)
         outcome = info["continuity"]
         if outcome["passed"]:
-            return outcome
+            report = review_lesson_fidelity(self.lesson, self.facts, self.assembly)
+            finding = {"report": REPORT_NAME, "video_sha256": report["video_sha256"], "verdict": report["verdict"]}
+            if report["verdict"] != "PASS":
+                return outcome | {"passed": False, "cut_continuity_passed": True, "blind_fidelity": finding,
+                                  "release_blocker": fidelity_status(report)}
+            return outcome | {"blind_fidelity": finding}
         report = load(self.root/outcome["report"])
         pairs=[[a["scene_id"],b["scene_id"]] for a,b in zip(scenes,scenes[1:])]
         defects=[]
@@ -202,9 +215,21 @@ class LessonServices:
         ffmpeg("-xerror","-i",video,"-map","0:v:0","-f","null","-")
 
 
+def review_lesson_fidelity(lesson, facts, movie):
+    report = run_blind_fidelity_review(lesson.models, movie, lesson.task["request"],
+                                       textbook_excerpts(facts), lesson.root)
+    lesson.state.event("blind_fidelity_review", report["verdict"], {
+        "report": REPORT_NAME, "video_sha256": report["video_sha256"], "failure_types": report["failure_types"]
+    })
+    return report
+
+
 def dispatch(lesson,board,facts):
     registry = ArchetypeRegistry()
     root = lesson.root
+    if blockers := storyboard_visual_intent_blockers(
+            board, board.get("visual_intent", {}), registry.capability_manifest()):
+        raise ValueError(" ".join(blockers))
     gaps=[]
     for scene in board["scenes"]:
         route=scene.get("modality_route")
@@ -233,10 +258,18 @@ def dispatch(lesson,board,facts):
         fingerprint.append(evolved)
     runner = LessonHarnessRunner(root,services,lesson.models,registry=registry,
                                  compiler_version=digest(fingerprint))
+    previous = load(root/"result.json", {})
+    if previous.get("release_approved") and not bound_pass(read_report(root), previous.get("video_sha256")):
+        save(root/"result.json", previous | {"release_approved": False, "task_state": "RESUMABLE",
+                                             "release_status": "BLIND_FIDELITY_UNMEASURED"})
     result = runner.run()
+    if blocker := result.get("continuity", {}).get("release_blocker"):
+        result["release_status"] = blocker
+        result["failure"] = {"stage": "blind_fidelity_review", "reason": blocker,
+                             **result["continuity"]["blind_fidelity"]}
     gaps = [{"scene_id":row["scene_id"],"details":json.loads(row["reason"])}
             for row in runner.ledger.db.execute("SELECT scene_id,reason FROM scenes WHERE status='CAPABILITY_GAP'")]
-    if gaps and not result["release_approved"]:
+    if gaps and not result["release_approved"] and not result.get("failure"):
         result.update(release_status="CAPABILITY_GAP",gaps=gaps)
     result.update(task_state="TERMINAL_APPROVED" if result["release_approved"] else "RESUMABLE")
     save(root/"result.json",result)

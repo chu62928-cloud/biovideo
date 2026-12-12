@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 
 from biology_expert.harness.archetypes import ArchetypeRegistry
-from biology_expert.harness.evolution import (TOTAL_REPAIR_LIMIT, PrimitiveArchitect, audit_registry_governance,
+from biology_expert.harness.evolution import (TOTAL_REPAIR_LIMIT, PrimitiveArchitect, audit_core_primitives, audit_registry_governance,
                                                evolve_primitive, promote_primitive)
 from biology_expert.v6_models import PhaseModels
 
@@ -19,6 +19,7 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--gap",type=Path)
     action.add_argument("--promote")
+    action.add_argument("--audit-core", nargs="?", const="*", help="Offline evidence audit, optionally for one core primitive")
     action.add_argument("--governance",action="store_true")
     parser.add_argument("--out",type=Path,help="New directory for synthesis ledger and logs")
     parser.add_argument("--topic",help="Topic entry in a multi-topic diagnostic")
@@ -74,6 +75,8 @@ def main():
         (args.out/"result.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
     elif args.promote:
         result = promote_primitive(args.promote,args.runs)
+    elif args.audit_core:
+        result = audit_core_primitives(None if args.audit_core == "*" else args.audit_core)
     else:
         result = audit_registry_governance(ArchetypeRegistry(include_staging=False),args.benchmarks)
     print(json.dumps(result,ensure_ascii=False,indent=2))

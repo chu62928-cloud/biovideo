@@ -10,6 +10,7 @@ import tempfile
 from filelock import FileLock
 
 from .archetypes import ArchetypeRegistry
+from .blind_fidelity import REPORT_NAME, bound_pass, read_report
 from .conformance import conformance_passed
 from .behavior_checks import DELAYED_PROBE, PROBE_NAMES, valid_local_window
 from .evolution_gate import HOST_PRELUDE_CODE, HOST_PRELUDE_SYMBOLS
@@ -362,6 +363,8 @@ def approved_evidence(run, name, sha):
     digest = hashlib.sha256(video.read_bytes()).hexdigest()
     if digest != result.get("video_sha256"):
         raise ValueError(f"Approved movie digest mismatch: {run}")
+    if not bound_pass(read_report(run), digest):
+        raise ValueError(f"{REPORT_NAME} must record a PASS for the approved movie SHA-256: {run}")
     topic = task.get("request")
     if not isinstance(topic,str) or not topic.strip():
         raise ValueError(f"Run lacks an authored teaching goal: {run}")
@@ -375,6 +378,53 @@ def approved_evidence(run, name, sha):
     return {"topic":topic,"run_directory":str(run.resolve()),"video_sha256":digest,"primitive_sha256":sha}
 
 
+def _distinct_evidence(evidence):
+    return (len({" ".join(row["topic"].casefold().split()) for row in evidence}) >= 2
+            and len({row["video_sha256"] for row in evidence}) >= 2)
+
+
+def audit_core_primitives(name=None, *, directory=DEFAULT_PRIMITIVES):
+    """Revalidate actual release files without model calls, demoting unsupported entries atomically."""
+    directory = Path(directory)
+    with FileLock(str(directory/"registry_manifest.lock")):
+        manifest = _manifest(directory)
+        registry = ArchetypeRegistry(include_staging=False, primitive_dir=directory)
+        targets = [row for row in manifest["primitives"]
+                   if row["status"] == "core" and (name is None or row["name"] == name)]
+        outcomes = []
+        for entry in targets:
+            accepted, reviews = [], []
+            for old in entry.get("approval_evidence", []):
+                path = old.get("run_directory")
+                if not path:
+                    reviews.append({"reason": "Missing run_directory"})
+                    continue
+                report = read_report(path)
+                row = {"run_directory": path, "expected_video_sha256": old.get("video_sha256")}
+                if isinstance(report, dict):
+                    row.update({key: report.get(key) for key in ("video_sha256", "verdict", "failure_types", "summary")})
+                try:
+                    verified = approved_evidence(path, entry["name"], entry["sha256"])
+                    if any(verified[key] != old.get(key) for key in ("topic", "video_sha256", "primitive_sha256")):
+                        raise ValueError("Recorded approval evidence differs from persisted release")
+                    accepted.append(verified)
+                except (OSError, ValueError, sqlite3.Error) as error:
+                    row["reason"] = str(error)
+                reviews.append(row)
+            plugin = registry.plugins.get(entry["name"])
+            intact = plugin is not None and plugin.source_sha256 == entry["sha256"]
+            passed = intact and _distinct_evidence(accepted)
+            reason = ("Two independent blind PASS releases verified" if passed else
+                      "Fewer than two qualifying blind PASS releases" if intact else "Primitive integrity check failed")
+            outcome = {"name": entry["name"], "status": "core" if passed else "staging", "reason": reason,
+                       "accepted_evidence": accepted, "blind_reviews": reviews}
+            entry.update(status=outcome["status"], core_audit=outcome)
+            outcomes.append(outcome)
+        if outcomes:
+            _save_manifest(directory, manifest)
+    return {"results": outcomes}
+
+
 def promote_primitive(name, runs, *, directory=DEFAULT_PRIMITIVES):
     directory = Path(directory)
     with FileLock(str(directory/"registry_manifest.lock")):
@@ -384,7 +434,7 @@ def promote_primitive(name, runs, *, directory=DEFAULT_PRIMITIVES):
         if not entry or not plugin or plugin.source_sha256 != entry["sha256"]:
             raise ValueError("Promotion requires the registered, intact staged primitive")
         evidence = [approved_evidence(run,name,entry["sha256"]) for run in runs]
-        if len({" ".join(e["topic"].casefold().split()) for e in evidence}) < 2 or len({e["video_sha256"] for e in evidence}) < 2:
+        if not _distinct_evidence(evidence):
             raise ValueError("Promotion requires two distinct passing teaching topics and movies")
         if len(ArchetypeRegistry(include_staging=False,primitive_dir=directory).plugin_names()) >= manifest["max_core_plugins"]:
             raise ValueError("Core registry is full; consolidate before promotion")
