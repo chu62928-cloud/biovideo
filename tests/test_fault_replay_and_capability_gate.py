@@ -893,3 +893,13 @@ def test_schema_example_gray_cannot_override_locked_reference_color(palette):
     assert validate_draft(plugin, draft, locked_palette={"reference":"#AAAAAA"}) == draft
     aligned = {"colors":draft["colors"] | {"reference":"#2F6DB3"}}
     assert validate_draft(plugin, aligned, locked_palette=palette) == aligned
+
+
+
+def test_coordinated_passive_omission_does_not_promise_extra_sprites():
+    from biology_expert.harness.visual_limits import explicit_extra_sprite
+
+    assert explicit_extra_sprite("Extra sprites and direction arrows are omitted.") is None
+    assert explicit_extra_sprite("Extra sprites, direction arrows and markers are not rendered.") is None
+    assert explicit_extra_sprite("Extra sprites move while direction arrows are omitted.") == "Extra sprites"
+    assert explicit_extra_sprite("Extra sprites and direction arrows are visible.") == "Extra sprites"

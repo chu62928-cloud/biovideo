@@ -80,13 +80,23 @@ _CLAUSE = re.compile(
 _NEGATED_ITEM = re.compile(r"\b(?:not(?!\s+only\b)|rather than|instead of)\s+(?:(?:a|an|the|any)\s+)?$", re.I)
 
 
+_PASSIVE_OMISSION = re.compile(
+    r"^(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)"
+    r"[\w-]+(?:\s+[\w-]+){0,4}){0,3}\s+(?:is|are|was|were|remain(?:s)?)\s+"
+    r"(?:(?:intentionally|explicitly)\s+)?"
+    r"(?:omitted|excluded|absent|not\s+(?:shown|drawn|rendered|included))\b",
+    re.I,
+)
+
+
 def _explicit_promise(text, pattern):
     # A comma can separate items in one negated list. Contrast or a new action ends that scope.
     for clause in _CLAUSE.split(text):
         for match in pattern.finditer(clause):
-            before, after = clause[:match.start()], clause[match.end():match.end()+28]
+            before, after = clause[:match.start()], clause[match.end():]
             if not (_OMISSION.search(before) or _NEGATED_ITEM.search(before)
-                    or _OMISSION.search(after) or _CAPTION_ONLY.search(clause)):
+                    or _OMISSION.search(after[:28]) or _PASSIVE_OMISSION.match(after)
+                    or _CAPTION_ONLY.search(clause)):
                 return match.group()
     return None
 
