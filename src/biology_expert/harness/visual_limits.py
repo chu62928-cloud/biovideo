@@ -101,6 +101,94 @@ def explicit_object_translation(text):
     return _explicit_promise(text, _TRANSLATION)
 
 
+_OUTPUT = r"(?:outputs?|products?|traces?)"
+_TRACK = r"(?:tracks?|rails?|paths?|strands?|templates?)"
+_REGION = r"(?:bubbles?|openings?|open span|gaps?|interiors?|cavit(?:y|ies)|pores?|voids?)"
+_HUE = re.compile(r"#[0-9a-f]{6}\b", re.I)
+_OUTPUT_COUNT = re.compile(
+    rf"\b(single|sole|one|1|two|dual|both|2|multiple|paired)\s+(?:[\w-]+\s+){{0,3}}?{_OUTPUT}\b", re.I
+)
+_ARTICLE_OUTPUT_GROWTH = re.compile(
+    rf"\b(?:an?|the)\s+(?:[\w-]+\s+){{0,3}}?(?:output|product|trace)\s+"
+    r"(?:grow\w*|extend\w*|assembl\w*|lengthen\w*|emerg\w*)\b", re.I
+)
+_TEMPLATE_ROLE = re.compile(r"\btemplate\b(?![- ]?(?:guided|bound))", re.I)
+_NON_TEMPLATE = re.compile(r"\bnon[- ]?template\b|\b(?:passive|inactive|opposite|other) template\b", re.I)
+_REGION_NAME = re.compile(rf"\b{_REGION}\b", re.I)
+_OPENING_GEOMETRY = re.compile(
+    rf"\b(?:local|central|symmetric|fixed|open|interior|between|bound(?:ed)?|bow\w*|{_TRACK})\b", re.I
+)
+_REGION_FILL = re.compile(
+    rf"\b(?:{_REGION}\s+(?:region\s+)?(?:is\s+|has\s+|with\s+)?"
+    r"(?:filled|tinted|shaded|pale|colored|coloured|background fill)"
+    rf"|(?:fill(?:s|ed|ing)?|tint(?:s|ed|ing)?|shad(?:e|es|ed|ing))\s+(?:(?:the|a|pale|interior)\s+){{0,3}}{_REGION}"
+    r"|(?:pale|solid|region|background|interior)\s+fill)\b", re.I
+)
+
+
+def single_output_in(shot, state_texts):
+    """Infer one active output only from a channel count or affirmative growth wording."""
+    channels = shot.get("channels")
+    if type(channels) is int:
+        return channels == 1
+    descriptions = [shot.get("design") or "", *state_texts]
+    counts = {match.group(1).lower() for value in descriptions
+              for clause in _CLAUSE.split(value) for match in _OUTPUT_COUNT.finditer(clause)
+              if not (_OMISSION.search(clause[:match.start()]) or _CAPTION_ONLY.search(clause))}
+    single = {"single", "sole", "one", "1"}
+    return (not counts - single and (bool(counts) or any(
+        _explicit_promise(value, _ARTICLE_OUTPUT_GROWTH) for value in descriptions)))
+
+
+def conflicting_template_side(styles, state_texts, wrong_side):
+    aliases = "lower|bottom" if wrong_side == "lower" else "upper|top"
+    side = rf"(?:{aliases})"
+    role = r"(?:active template|template|reference)"
+    geometry_side = re.compile(
+        rf"\b{side}\s+(?:{role}\s+)?{_TRACK}\b|\b{_TRACK}\s*(?:[,(/]\s*|(?:is\s+)?on\s+(?:the\s+)?)"
+        rf"{side}\b|^\s*{side}(?:\s+side)?\s*$", re.I
+    )
+    for row in styles:
+        name, geometry = row.get("entity", "").replace("_", " "), row.get("geometry", "")
+        if _TEMPLATE_ROLE.search(name) and not _NON_TEMPLATE.search(name):
+            if _explicit_promise(geometry, geometry_side):
+                return "entity_style_guide", name
+    named_template = re.compile(
+        rf"\b{side}\s+(?:\(\s*)?(?:active\s+)?template\b"
+        rf"|\b(?:active\s+)?template\s+(?:(?:is|runs|lies|sits|placed|bound|on|the|at|uses)\s+){{0,5}}"
+        rf"{side}\s+{_TRACK}\b", re.I
+    )
+    output_binding = re.compile(
+        rf"\b{_OUTPUT}\s+(?:grow\w*|extend\w*|assembl\w*|lengthen\w*)"
+        r"(?:\s+[\w-]+){0,3}\s+(?:along|on|against|inside)\b"
+        r"\s+(?:(?!(?:upper|lower|top|bottom|and|while)\b)[\w'-]+\s+){0,8}?"
+        rf"{side}\s+(?:{role}\s+)?{_TRACK}\b", re.I
+    )
+    for value in state_texts:
+        if match := (_explicit_promise(value, named_template) or _explicit_promise(value, output_binding)):
+            return "visual_state", match
+    return None
+
+
+def unsupported_region_fill(styles, state_texts):
+    for value in state_texts:
+        if match := _explicit_promise(value, _REGION_FILL):
+            return "visual_state", match
+    ordinary_hues = {row.get("color", "").lower() for row in styles
+                     if not _REGION_NAME.search(row.get("entity", ""))}
+    for row in styles:
+        name = row.get("entity", "")
+        geometry = row.get("geometry", "")
+        if match := _explicit_promise(geometry, _REGION_FILL):
+            return "entity_style_guide", match
+        hue = row.get("color", "").lower()
+        if (_REGION_NAME.search(name) and _OPENING_GEOMETRY.search(geometry)
+                and _HUE.fullmatch(hue) and ordinary_hues and hue not in ordinary_hues
+                and not re.search(r"\b(?:outline|rim|edge|border|perimeter|contour)[ -]only\b", geometry, re.I)):
+            return "entity_style_guide", f"{name} in {hue.upper()}"
+    return None
+
+
 _STRAIGHT = re.compile(
     r"\b(?:strictly|perfectly|absolutely|entirely)\s+straight\b"
     r"|\b(?:stay|remain|keep)\b(?:\s+[\w-]+){0,3}\s+(?:straight|unbowed)\b"

@@ -835,3 +835,61 @@ def test_one_reconciliation_for_two_distinct_l1_rejections(tmp_path, decision):
     host.restart()
     assert host.runner.tools.reconcile_if_needed("a") is None
     assert decisions == ["reconcile_scene_contract"]
+
+
+@pytest.mark.parametrize(("design","states","style","expected"), [
+    ("One product trace grows along the exposed face.",
+     ["A product trace grows along the inner face of the upper track while the lower track stays visible."],
+     [{"entity":"Template strand","geometry":"continuous fixed reference track, lower, bows outward",
+       "color":"#2F6DB3"}], "single_channel_side=upper"),
+    ("One product trace grows along the exposed face.",
+     ["A product trace grows along the inner face of the lower track."], [], "single_channel_side=upper"),
+    ("One product trace grows along the exposed face.",
+     ["A product trace grows along the inner face of the upper track while the lower track stays visible."],
+     [{"entity":"Nontemplate strand","geometry":"lower track","color":"#2F6DB3"}], None),
+    ("Two product traces grow along the exposed faces.", [],
+     [{"entity":"Template strand","geometry":"lower track","color":"#2F6DB3"}], None),
+    ("Open the paired tracks.", ["The paired tracks bow out and the bubble region is pale."], [],
+     "independent interior fill"),
+    ("Open the paired tracks.", [],
+     [{"entity":"Local bubble","geometry":"symmetric span between bowed reference tracks","color":"#F2E6F2"},
+      {"entity":"Reference track","geometry":"paired path","color":"#2F6DB3"}], "independent interior fill"),
+    ("Open the paired tracks.", ["The hollow opening has no pale fill."],
+     [{"entity":"Local bubble","geometry":"central opening bounded by the reference tracks","color":"#2F6DB3"},
+      {"entity":"Reference track","geometry":"paired path","color":"#2F6DB3"}], None),
+])
+def test_visual_limits_bind_active_side_and_exclude_independent_region_fill(design, states, style, expected):
+    from biology_expert.harness.visual_limits import visual_limits
+    from biology_expert.scene_plan import visual_limit_blockers
+
+    limits = visual_limits(1, 1, 2) | {"single_channel_side":"upper"}
+    scene = {"scene_id":"scene_01", "archetype":"fixture", "modality_route":"PROGRAMMATIC_DIAGRAM",
+             "design":design, "states":[{"visual_state":state} for state in states], "entity_style_guide":style}
+    board = {"scenes":[scene]}
+    errors = visual_limit_blockers(board, {"fixture":limits})
+    if expected:
+        assert len(errors) == 1 and expected in errors[0]
+    else:
+        assert errors == []
+
+
+@pytest.mark.parametrize("palette", [
+    {"reference":"#2F6DB3"},
+    [{"entity_name":"Template strand","geometry":"continuous fixed reference track","color":"#2F6DB3"},
+     {"entity_name":"Product trace","geometry":"along the template track","color":"#C2308B"}],
+])
+def test_schema_example_gray_cannot_override_locked_reference_color(palette):
+    from types import SimpleNamespace
+    from biology_expert.harness.tools import validate_draft
+
+    calls = []
+    draft = {"colors":{"reference":"#a8a8a8","output":"#2588EB"}}
+    plugin = SimpleNamespace(validate=lambda spec: calls.append(spec) or spec,
+                             visual_limits={"max_reference_colors":1},
+                             example_specs={"default":{"colors":{"reference":"#A8A8A8"}}})
+    with pytest.raises(ValueError, match=r"colors\.reference=#a8a8a8.*locked reference color #2F6DB3"):
+        validate_draft(plugin, draft, locked_palette=palette)
+    assert not calls
+    assert validate_draft(plugin, draft, locked_palette={"reference":"#AAAAAA"}) == draft
+    aligned = {"colors":draft["colors"] | {"reference":"#2F6DB3"}}
+    assert validate_draft(plugin, aligned, locked_palette=palette) == aligned

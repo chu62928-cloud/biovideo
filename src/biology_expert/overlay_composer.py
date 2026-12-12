@@ -63,15 +63,18 @@ def measure_layout(scene):
                 for state in states)
     transition = scene.get("observable_contract", {}).get("transition")
     if transition:
-        end = min(2, scene["duration"], states[0]["end"] if states else scene["duration"])
         if states:
-            condition = cues[1]
-            cues[1] = condition | {"text": transition["cue"] + "  ·  " + condition["text"], "end": end}
+            first_shot = scene.get("scene_index", 0 if scene.get("scene_id") == "scene_01" else None) == 0
+            cue_index = 2 if first_shot and len(states) >= 2 else 1
+            condition = cues[cue_index]
+            end = min(condition["start"] + 2, condition["end"], scene["duration"])
+            cues[cue_index] = condition | {"text": transition["cue"] + "  ·  " + condition["text"], "end": end}
             if end < condition["end"]:
-                cues.append(condition | {"start": end})
+                cues.insert(cue_index + 1, condition | {"start": end})
         else:
             cues[0]["zone"] = "compact_title"
-            cues.append({"zone": "condition", "text": transition["cue"], "start": 0, "end": end})
+            cues.append({"zone": "condition", "text": transition["cue"], "start": 0,
+                         "end": min(2, scene["duration"])})
     cues.extend(cue | {"zone": "subtitle"} for cue in scene["captions"])
     canvas = Image.new("L", (WIDTH, HEIGHT))
     draw = ImageDraw.Draw(canvas)

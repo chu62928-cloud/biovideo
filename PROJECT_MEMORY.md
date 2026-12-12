@@ -852,3 +852,9 @@ Part 1 已推送 `bf04e68`。回放上一轮首镜已记录草稿，两份仅配
 - 传粉在分镜前因缺少接触转移能力返回 `CAPABILITY_GAP`，逐镜制片调用 0。DeepSeek 6 次、18,631 词元，Qwen 1 次、1,925 词元。三题跨镜审核及跨镜返修均为 0。
 - 复制是唯一已获批原语晋升证据，视频 SHA-256 为 `3ef06cd49d6f775d670d608945e573aa90369e5385fb1b87049ac65461fcf071`。原语 SHA-256 仍为 `0dbe77e5abade063176ae5cda9c09207736cb19e6d6d27b0a3f9cc73e7802358`，状态仍为 `staging`。三题报告在服务器 `/root/autodl-tmp/code2biovideo/runs/contract-kinematics-gate-HuLlArvz/contract-kinematics-results.json`。
 - 最终四组离线回归通过 678 项，四组退出码均为 0。
+
+## 首镜条件提示及绘制合同校验
+
+基线 `9659d81`。首镜条件提示移至第二状态。宿主按插件声明拦截单产物模板错侧、独立开口填充和从示例复制的参考轨占位灰。历史回放检出 2/2 条转录分镜承诺与 2/2 份占位灰草稿，8 条历史正例加复制题两镜共 0/10 误拦。PCR 首镜状态条 0–3 秒维持初态，转场提示只在 3–5 秒出现。
+
+四组先期离线回归 [148, 176, 151, 215]，合计 690 项通过、0 失败、0 付费 API。记录位于 `runs/condition-visual-gate-OkmHgSWG/part1-verified/`。宿主启动器及冻结原语源码字节与基线一致。

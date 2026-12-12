@@ -1192,6 +1192,9 @@ Apply single_channel_side only to scenes that choose channels=1. Place the activ
 managed label anchor on that side. The opposite reference may remain visible and labeled within the same
 label budget. This field places one output when only one is needed. When the storyboard requires two
 outputs, use a registered two-channel mode if available, with its documented shared or separate timing.
+Explicitly name one output trace and its template side in single-channel designs.
+When extra sprites are disabled and only one reference hue and one output hue are supported, describe
+an opening interior as empty space bounded by the reference geometry. Do not assign it an independent fill color.
 In audit, count actual diagram_labels and additional on-screen labels explicitly promised by the design.
 Entity identities in the style guide do not automatically add on-screen labels.
 For supports_independent_object_translation=false, reject an opening window that shifts along the tracks
@@ -1387,7 +1390,10 @@ no dependency is needed."""
 
 
 def visual_limit_blockers(storyboard, plugin_limits):
-    from .harness.visual_limits import conflicting_kinematics, explicit_extra_sprite, explicit_object_translation
+    from .harness.visual_limits import (
+        conflicting_kinematics, conflicting_template_side, explicit_extra_sprite, explicit_object_translation,
+        single_output_in, unsupported_region_fill,
+    )
 
     def texts(value):
         if isinstance(value, str):
@@ -1409,13 +1415,30 @@ def visual_limit_blockers(storyboard, plugin_limits):
             ("supports_independent_object_translation", explicit_object_translation),
         ) if limits.get(key) is False]
         unsupported = limits.get("unsupported_kinematics", [])
-        if shot.get("modality_route") != DIAGRAM or not (checks or unsupported):
+        side = limits.get("single_channel_side")
+        restricted_fill = (limits.get("supports_extra_sprites") is False
+                           and limits.get("max_reference_colors") == limits.get("max_output_colors") == 1)
+        if shot.get("modality_route") != DIAGRAM or not (checks or unsupported or side):
             continue
         styles = scope_entity_style_guide(shot, shot.get("entity_style_guide") or storyboard.get("entity_style_guide", []))
+        local_styles = shot.get("entity_style_guide") or styles
+        state_texts = [state.get("visual_state") or "" for state in shot.get("states", [])]
         fields = {"design":shot.get("design"), "entity_style_guide":[e["geometry"] for e in styles],
                   "visual_state":[state.get("visual_state") for state in shot.get("states", [])],
                   "observable_contract":shot.get("observable_contract")}
         sid = shot.get("scene_id", f"scene_{index:02}")
+        if side in ("upper", "lower") and single_output_in(shot, state_texts):
+            wrong_side = "upper" if side == "lower" else "lower"
+            if mismatch := conflicting_template_side(local_styles, state_texts, wrong_side):
+                field, subject = mismatch
+                blockers.append(f"{sid} {field}: {subject} binds the single output to the {wrong_side} track. "
+                                f"Use the {side} track for the active template and align the managed labels "
+                                f"with single_channel_side={side}.")
+        if restricted_fill and (fill := unsupported_region_fill(local_styles, state_texts)):
+            field, description = fill
+            blockers.append(f"{sid} {field}: unsupported independent interior fill '{description}'. "
+                            "Describe a hollow opening bounded by the reference geometry. "
+                            "Remove the separate fill color from the visual states and style guide.")
         for field, value in fields.items():
             for capability, detect in checks:
                 match = next((match for text in texts(value) if (match := detect(text))), None)

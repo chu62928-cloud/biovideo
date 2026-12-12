@@ -44,6 +44,30 @@ def test_transition_visible_at_first_frame_with_original_timed_condition():
         (0, 2, "Replay  ·  At rest".replace("  ", " ")), (2, 4, "At rest")]
 
 
+
+@pytest.mark.parametrize(("identity", "expected"), [
+    ({"scene_id": "scene_01"}, [(0, 3, "s1", False), (3, 5, "s2", True), (5, 8, "s2", False)]),
+    ({"scene_index": 0}, [(0, 3, "s1", False), (3, 5, "s2", True), (5, 8, "s2", False)]),
+    ({"scene_id": "scene_02"}, [(0, 2, "s1", True), (2, 3, "s1", False), (3, 8, "s2", False)]),
+])
+def test_multistate_transition_cue_follows_first_or_incoming_change(identity, expected):
+    scene = {
+        **identity, "duration": 8, "title": "Local opening", "captions": [],
+        "states": [
+            {"state_id":"s1", "start":0, "end":3, "condition_label":"Intact paired DNA with closed flanks"},
+            {"state_id":"s2", "start":3, "end":8, "condition_label":"Heat opens a fixed local span symmetrically"},
+        ],
+        "observable_contract":{"transition":{"kind":"condition_change", "cue":"Heat opens DNA span"}},
+    }
+    layout = measure_layout(scene)
+    assert not layout["unplaced"] and not layout["overlap_count"]
+    conditions = [el for el in layout["elements"] if el["zone"] == "condition"]
+    assert [(el["start"], el["end"], el["state_id"], el["text"].startswith("Heat opens DNA span ·"))
+            for el in conditions] == expected
+    if expected[0][-1] is False:
+        assert conditions[0]["text"] == "Intact paired DNA with closed flanks"
+
+
 def reviewed():
     return {"checks": {name: {"before": "left evidence", "after": "right evidence",
                               "status": "PASS"} for name in DIMENSIONS}}

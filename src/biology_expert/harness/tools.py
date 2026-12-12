@@ -18,6 +18,10 @@ COLOR_FIELD = re.compile(r"\bcolors\.([\w-]+)")
 DRAFT_STRUCTURE_ERROR = re.compile(r"missing=|extra=|requires two fractions|\bexpected\b|\brequires?\b|\bmust be\b", re.I)
 AUXILIARY_ROLES = {"connector", "auxiliary", "grid", "divider", "guide", "accent"}
 PRIMARY_ROLES = {"reference", "output", "primary", "main"}
+REFERENCE_ROLE = re.compile(
+    r"\b(?:reference|parental|(?:non[- ]?)?template) (?:tracks?|rails?|paths?|strands?|structures?)\b", re.I
+)
+PRODUCT_ROLE = re.compile(r"\b(?:new|output|product|synthesized|growing|complementary)\b", re.I)
 SCHEMA_ANCHOR_RULE = (
     "Use ONLY these exact keys and value types; do not invent extra keys. "
     "Submit them inside update_scene_spec.spec. The host binds archetype. "
@@ -238,8 +242,45 @@ def _repair_palette(colors, error, palette):
     return None
 
 
+def _locked_reference_rgb(palette):
+    if isinstance(palette, dict):
+        return _rgb(palette.get("reference"))
+    explicit, inferred = set(), set()
+    for row in palette:
+        if not isinstance(row, dict) or (rgb := _rgb(row.get("color"))) is None:
+            continue
+        name = row.get("entity_name", row.get("entity", "")).replace("_", " ")
+        geometry = row.get("geometry", "")
+        if "reference" in (row.get("key"), row.get("role"), name.casefold()):
+            explicit.add(rgb)
+        elif not PRODUCT_ROLE.search(name) and (REFERENCE_ROLE.search(name) or
+                (not PRODUCT_ROLE.search(geometry) and REFERENCE_ROLE.search(geometry))):
+            inferred.add(rgb)
+    colors = explicit or inferred
+    return next(iter(colors)) if len(colors) == 1 else None
+
+
+def _reference_placeholder_issue(plugin, ir, locked_palette, scene):
+    if getattr(plugin, "visual_limits", {}).get("max_reference_colors") != 1:
+        return None
+    colors = ir.get("colors")
+    current = _rgb(colors.get("reference")) if isinstance(colors, dict) else None
+    example = getattr(plugin, "example_specs", {}).get("default", {}).get("colors", {})
+    if current is None or len(set(current)) != 1 or current != _rgb(example.get("reference")):
+        return None
+    locked = _locked_reference_rgb(locked_palette)
+    if locked is None and scene:
+        locked = _locked_reference_rgb(scene.get("entity_style_guide", []))
+    if locked and max(locked) - min(locked) >= 60 and _rgb_distance(current, locked) >= 60:
+        return (f"colors.reference={colors['reference']} copies the placeholder from EXAMPLE_SPEC. "
+                f"Use the storyboard's locked reference color #{bytes(locked).hex().upper()}.")
+    return None
+
+
 def validate_draft(plugin, ir, *, locked_palette=(), auto_adjusted_colors=None, scene=None):
     errors = _check_label_timing(ir, scene) if scene is not None else []
+    if palette_issue := _reference_placeholder_issue(plugin, ir, locked_palette, scene):
+        errors.append(palette_issue)
     for key, initial_and_final in ir.items():
         if key.endswith("_window") or not _numeric_pair(initial_and_final):
             continue
