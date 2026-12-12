@@ -1590,17 +1590,24 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
         def selection_problem(reply, choice):
             nonlocal required, matching, preferences
             requirements = reply.get("required_capabilities", [])
-            if (not isinstance(requirements, list)
-                    or any(not isinstance(key, str) or key not in VISUAL_CAPABILITIES for key in requirements)):
-                return "required_capabilities must be a list of known_visual_requirements."
-            required = frozenset(requirements)
+            if intent:
+                required = frozenset(key for row in intent["non_negotiable_visual_events"]
+                                     for key in row.get("required_capabilities", ()))
+            else:
+                if (not isinstance(requirements, list)
+                        or any(not isinstance(key, str) or key not in VISUAL_CAPABILITIES for key in requirements)):
+                    return "required_capabilities must be a list of known_visual_requirements."
+                required = frozenset(requirements)
             features = reply.get("required_visual_features", [])
             if not isinstance(features, list) or any(not isinstance(key, str) or key not in FLAG_KEYS for key in features):
                 return "required_visual_features must be a list of known_visual_features."
             preferences = frozenset(features)
             matching = registry.compatible_plugins(required, eligible)
             if required and not matching:
-                raise CapabilityGap(required, {key: support[key] for key in sorted(eligible)})
+                if not intent:
+                    raise CapabilityGap(required, {key: support[key] for key in sorted(eligible)})
+                # Each frozen event already has an eligible renderer. Allow a split across plugins.
+                matching = set(eligible)
             if choice in eligible:
                 check_visual_intent_capabilities(intent, {choice: manifest[choice]})
             if required and choice not in {"observation_then_mechanism", None} and choice not in matching:
@@ -1624,7 +1631,7 @@ def plan(task, facts, ask, event=None, *, morphology_reference=(), event_referen
             "An opening within a continuous track requires continuous_track and local_opening. "
             "New paths that grow along existing source paths require continuous_track and template_guided_growth "
             "even when the requested lesson contains several successive phases. "
-            "Preserve every locked non_negotiable_visual_events entry on screen. "
+            "When non_negotiable_visual_events are supplied, inherit their hard capabilities without adding new ones. "
             "Use an empty array for no additional mechanism requirements. Infer the list even when no plugin "
             "matches it. Do not replace mechanism requirements with a generic external observation. "
             "Use JSON null for several compiled plugins. Set the flag true only for a requested naked-eye external "

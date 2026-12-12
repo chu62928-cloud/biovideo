@@ -670,7 +670,7 @@ def test_evolution_persists_measured_single_channel_side(tmp_path, monkeypatch):
     assert archetypes.ArchetypeRegistry(True,primitive_dir=directory).plugins[entry["name"]].visual_limits["single_channel_side"] == "lower"
 
 
-def test_staged_local_span_loads_measured_single_channel_side():
-    plugin = archetypes.ArchetypeRegistry(True).plugins["paired_local_span_growth"]
+def test_staged_local_span_loads_measured_single_channel_side(frozen_local_span_plugin):
+    plugin = frozen_local_span_plugin
     assert plugin.source_sha256 == "0dbe77e5abade063176ae5cda9c09207736cb19e6d6d27b0a3f9cc73e7802358"
     assert plugin.visual_limits["single_channel_side"] == "upper"

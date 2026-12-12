@@ -11,15 +11,23 @@ Use the original wording and textbook quotations only. Return JSON with non_nego
 and omittable_details. Each event has event_id (unique snake_case), subject_or_action (short matchable
 noun or action phrase), visual_requirement (plain, positive on-screen instruction) and optional
 required_capabilities (list drawn from known_visual_requirements).
-Keep each explicitly requested core entity, interaction and outcome in the visual list, even if the lesson
-says 'explain' rather than 'show'. If two named objects bind, dock or attach as a requested mechanism,
-show distinct contacting entities and use independent_attachment. Use full_span_separation for whole
-paired structures separating, and local_opening for explicitly local separation. Use
-antiparallel_segmented_growth only for requested opposing or discontinuous extension.
-Use contact_transfer for movement between separate subjects that requires contact.
-Use template_guided_growth for visible growth along a template. Use other capability tags only
-when indispensable. Do not weaken an event to a label or caption. Omit accessory textures,
-unrequested actors or finer mechanisms only where the core representation remains accurate.
+Keep each explicitly requested core entity, interaction and outcome in the visual list, even when the
+lesson says 'explain'. Use the passages to verify the proposed depiction and stop at the original endpoint.
+Names inside the title of a process and evidence about an earlier or later process do not add visual actors
+or stages. Keep supporting agents, transport of each small unit, and later distribution optional when the
+user asks only to show the new structure growing and being formed. Preserve every explicitly requested
+interaction. Simple shapes may faithfully express the necessary motion.
+Use full_span_separation for complete separation of paired structures, local_opening for an explicitly local
+opening, and template_guided_growth for visible extension along a reference. The two final paired
+products are an outcome of that growth, so merely showing completed pairs does not require a separate
+docking action. Use independent_attachment for an individually visible short mark docking against a
+defined location on a reference. Use particle_adhesion for adhesion of loose particles as the requested
+mechanism. Use contact_transfer for a visible handoff or deposition between distinct subjects. A mark
+binding directly to a reference needs no handoff. Continuous growth without individually depicted moving
+units uses template_guided_growth alone. Use directed_relation only for explicit directed links between
+discrete nodes. Use particle_redistribution only for requested movement of a particle population.
+Use antiparallel_segmented_growth only for requested opposing or discontinuous extension.
+Use other tags only where required by the user and never reduce the requested visuals to text.
 Return omittable_details as strings. The mechanisms may be drawn with simple geometric marks."""
 
 _OMISSION = re.compile(

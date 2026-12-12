@@ -19,3 +19,20 @@ def sandbox_process_quota(monkeypatch):
             fcntl.flock(handle,fcntl.LOCK_EX)
             return original(args,*rest,**kwargs)
     monkeypatch.setattr(diagram_renderer.subprocess,"run",guarded)
+
+
+@pytest.fixture
+def frozen_local_span_plugin(tmp_path):
+    """Load a historical module through an isolated fixture registry."""
+    import json
+    from biology_expert.harness.archetypes import ArchetypeRegistry
+    from biology_expert.harness.evolved_runtime import DEFAULT_PRIMITIVES
+
+    manifest = json.loads((DEFAULT_PRIMITIVES/"registry_manifest.json").read_text())
+    name = "paired_local_span_growth"
+    record = next(row for row in manifest["primitives"] if row["name"] == name)
+    filename = record["module_file"]
+    (tmp_path/filename).write_bytes((DEFAULT_PRIMITIVES/filename).read_bytes())
+    isolated = manifest | {"primitives":[record | {"status":"staging"}]}
+    (tmp_path/"registry_manifest.json").write_text(json.dumps(isolated))
+    return ArchetypeRegistry(include_staging=True, primitive_dir=tmp_path).plugins[name]

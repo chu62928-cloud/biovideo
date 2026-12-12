@@ -759,11 +759,11 @@ def test_label_contract_blocks_an_early_valid_anchor(declarations):
     ("Inner rungs dissolve while both fixed tracks remain stationary.", "straight_unbowed_local_opening"),
     ("The local span opens ahead while the trailing flank closes.", "asymmetric_flank_rewinding"),
 ])
-def test_visual_contract_rejects_unsupported_movement_and_preserves_omissions(action, capability):
+def test_visual_contract_rejects_unsupported_movement_and_preserves_omissions(action, capability, frozen_local_span_plugin):
     from biology_expert.scene_plan import visual_limit_blockers
 
     name = "paired_local_span_growth"
-    plugin = ArchetypeRegistry(True).plugins[name]
+    plugin = frozen_local_span_plugin
     assert plugin.source_sha256 == "0dbe77e5abade063176ae5cda9c09207736cb19e6d6d27b0a3f9cc73e7802358"
     assert plugin.visual_limits["single_channel_side"] == "upper"
     assert plugin.visual_limits["realized_geometry_semantics"]

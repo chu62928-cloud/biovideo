@@ -135,9 +135,10 @@ def test_new_profile_accepts_frozen_requirements_and_keeps_contact_gap(monkeypat
     task=TASK|{"engine":"v6","duration":15,"request":"Show a paired process."}
     def ask(purpose,*_):
         assert purpose=="lesson_archetype"
-        return {"archetype":manifest.name,"required_capabilities":["full_span_separation","independent_attachment"]}
+        return {"archetype":manifest.name,"required_capabilities":["particle_adhesion","contact_transfer"]}
     reply=plan(task,{},ask,visual_intent={"non_negotiable_visual_events":events},preflight_only=True)
     assert reply["eligible_plugins"]==[manifest.name] and reply["non_negotiable_visual_events"]==events
+    # A downstream selector cannot expand the frozen requirements, even with known tags.
     transport = dict(event_id="deposit",subject_or_action="contact transfer",
                      visual_requirement="Deposit particles across distinct moving subjects.",required_capabilities=["contact_transfer"])
     with pytest.raises(CapabilityGap) as error:
